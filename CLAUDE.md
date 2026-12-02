@@ -17,15 +17,19 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
   The wrapper is pinned by `distributionSha256Sum`.
 - Fonts (Fraunces, Outfit, Space Mono, OFL) live in `app/src/main/assets/fonts/`, taken from google/fonts at a
   fixed commit (see `OFL-LICENSES.txt`).
-- When a build fails: `gh run view <id> --log-failed` and look for `e: file…` lines.
+- CI also boots an emulator and screenshots every screen over the demo vault (job `screens`, artifact
+  `screens`, plus `crashes.txt`). The hooks that drive it live only in `app/src/debug` (`DebugHooks`,
+  `ExtraShots`); release builds get the no-op in `app/src/release`. Add new screens to `.github/screens.sh`.
+- When a build fails: `gh api repos/TheProbyte/vault/actions/jobs/<job id>/logs` and look for `e: file…` lines.
 - Local check (if an Android SDK is around): `./gradlew testReleaseUnitTest assembleRelease`.
 
 ## Code
 
 - Plain Kotlin, one module, package `com.theprobyte.vault`. No Jetpack Compose, no AndroidX, no XML layouts,
   except `res/layout/fill_row.xml` (autofill's dropdown row must be a RemoteViews layout).
-- Dependencies: Bouncy Castle (Argon2id) only. Planned, and allowed when their milestone comes:
-  `androidx.autofill` (inline keyboard chips) and `androidx.credentials` (passkeys).
+- Dependencies: Bouncy Castle (Argon2id, PBKDF2), `zxing-core` (QR from a screenshot), `androidx.autofill`
+  (keyboard chips only), `androidx.credentials` (passkey provider only, Play Services part excluded).
+  Nothing else without asking.
 - Custom Views drawn on Canvas. Paints, RectFs and Paths are made once and reused. Redraw only while
   something is moving (`Spring` + `postInvalidateOnAnimation`).
 - Comments say what the person sees. Text lives inline (no strings.xml), in a short, warm, plain voice:
@@ -49,6 +53,12 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
 - Locking: `Session.checkExpiry` runs before anything is shown or filled (Android can hold back timers and
   the screen-off broadcast while Vault is paused). Copied secrets are cleared by timer, alarm, lock and screen off.
 - Changing the master password makes a new vault key (`VaultFile.rekey`).
+- Passkeys (`WebAuthn.kt`, `PasskeyService.kt`, FillActivity's `passkey*`): P-256 keys made on the phone,
+  kept in the vault in Bitwarden's shape; every use needs a fresh fingerprint or password (`verify`).
+  Only trusted browsers may name a website origin (`Browsers.allowlistJson`), and it must fit the rpId.
+- The demo vault (`Session.openDemo`, `DemoData`) is memory only: never saved, never offered to autofill
+  or passkeys, and screenshots are allowed only while it's open.
+- Automatic backups (`AutoBackup`) write the same encrypted .vault file to a folder the person picked.
 - Every window: `Secure.window` (hide overlay windows, accessibility-sensitive, filter obscured touches).
 - Crypto changes need a JVM unit test in `app/src/test` (see `CoreTest`). Never commit a real export or vault.
 
@@ -70,6 +80,12 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
 | `ThumbRing.kt` | Hold-and-slide bubbles around the thumb (Bloom's arc), with `Hold.attach` in ListScreen.kt |
 | `Sheet.kt` | `Page` (content + bottom dock), `Sheet` (pull-down-to-close), `HoldPill` (hold to confirm) |
 | `Glyphs.kt` | Hand-drawn line icons and `RoundButton` |
+| `Tile.kt` | An item's tile (app icon or letter), the same in the list and the detail header |
+| `Search.kt`, `Health.kt` | Forgiving search; password health (reused, weak, old) |
+| `AutoBackup.kt`, `AppIcons.kt` | Backups to a picked folder (and `Backups.saveCopy`); app icons |
+| `HealthScreen.kt`, `FoldersScreen.kt`, `UnlockScreen.kt` | Password health; folders; the locked dial |
+| `WebAuthn.kt`, `PasskeyService.kt` | Passkeys: keys, signatures, the Credential Manager provider |
+| `QrRead.kt`, `DemoData.kt` | 2FA from a QR screenshot; the demo vault's made-up items |
 
 ## Layout rules (thumb first)
 
