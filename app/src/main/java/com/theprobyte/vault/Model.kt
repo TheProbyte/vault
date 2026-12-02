@@ -64,6 +64,13 @@ class Item(
     /** Set when moved to Trash; emptied after 30 days. */
     var deleted: Long? = null,
 ) {
+    /** When it was last copied or filled, and how often: for "Recent" at the bottom of the list. */
+    var used: Long = 0L
+    var uses: Int = 0
+
+    /** Copied or filled just now. */
+    fun touch(now: Long = System.currentTimeMillis()) { used = now; uses++ }
+
     val username get() = login?.username.orEmpty()
 
     /** The site shown under the name: the first address, without https:// or a trailing slash. */
@@ -126,6 +133,8 @@ class Item(
         }
         o.put("created", created)
         o.put("updated", updated)
+        if (used > 0) o.put("used", used)
+        if (uses > 0) o.put("uses", uses)
         deleted?.let { o.put("deleted", it) }
         return o
     }
@@ -142,6 +151,8 @@ class Item(
                 notes = o.optString("notes"),
             )
             it.updated = o.optLong("updated", it.created)
+            it.used = o.optLong("used", 0L)
+            it.uses = o.optInt("uses", 0)
             it.deleted = if (o.has("deleted")) o.getLong("deleted") else null
             o.optJSONObject("login")?.let { lo ->
                 val l = Login(lo.optString("username"), lo.optString("password"), lo.optString("totp"))
@@ -184,6 +195,10 @@ class Item(
 class VaultData(val items: MutableList<Item> = ArrayList(), val folders: MutableList<String> = ArrayList()) {
 
     fun live(): List<Item> = items.filter { it.deleted == null }
+
+    /** The few used most recently (in the last 30 days), newest last: they sit right above the dock. */
+    fun recent(n: Int = 5, now: Long = System.currentTimeMillis()): List<Item> =
+        live().filter { it.used > 0 && it.used > now - 30L * 86_400_000 }.sortedByDescending { it.used }.take(n).reversed()
     fun trash(): List<Item> = items.filter { it.deleted != null }
     fun byId(id: String): Item? = items.firstOrNull { it.id == id }
 

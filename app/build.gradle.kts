@@ -46,6 +46,8 @@ android {
 dependencies {
     // Argon2id, for turning the master password into a key.
     implementation("org.bouncycastle:bcprov-jdk18on:1.79")
+    // Reading a 2FA QR code from a screenshot (offline, pure Java).
+    implementation("com.google.zxing:core:3.5.3")
     // Plain JVM tests: Android's own org.json is only a stub off the phone.
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

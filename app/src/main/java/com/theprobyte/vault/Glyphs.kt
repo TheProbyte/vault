@@ -16,7 +16,7 @@ import kotlin.math.sin
  */
 object Glyphs {
     enum class G { BACK, PLUS, MINUS, GEAR, SEARCH, USER, KEY, CODE, GLOBE, EDIT, STAR, STAR_FILLED, TRASH, CARD, NOTE,
-        DICE, MORE, FINGER, EYE, LOCK, CHECK, CLOSE, COPY, ID, RESTORE }
+        DICE, QR, FOLDER, MORE, FINGER, EYE, LOCK, CHECK, CLOSE, COPY, ID, RESTORE }
 
     private val path = Path()
     private val r = RectF()
@@ -85,6 +85,14 @@ object Glyphs {
                 for ((a, b) in listOf(9f to 9f, 15f to 15f, 12f to 12f, 15f to 9f, 9f to 15f)) circle(a, b, 1.25f)
                 p.style = Paint.Style.STROKE
             }
+            G.QR -> {
+                rect(4f, 4f, 10f, 10f, 1.5f); rect(14f, 4f, 20f, 10f, 1.5f); rect(4f, 14f, 10f, 20f, 1.5f)
+                p.style = Paint.Style.FILL
+                for ((a, b) in listOf(15f to 15f, 19f to 15f, 17f to 17.5f, 15f to 20f, 19.5f to 19.5f)) circle(a, b, 1.1f)
+                p.style = Paint.Style.STROKE
+            }
+            G.FOLDER -> { path.reset(); path.moveTo(x(3.5f), y(7f)); path.lineTo(x(9.5f), y(7f)); path.lineTo(x(11.5f), y(9f)); path.lineTo(x(20.5f), y(9f))
+                path.lineTo(x(20.5f), y(18.5f)); path.lineTo(x(3.5f), y(18.5f)); path.close(); c.drawPath(path, p) }
             G.MORE -> { p.style = Paint.Style.FILL; circle(6f, 12f, 1.7f); circle(12f, 12f, 1.7f); circle(18f, 12f, 1.7f); p.style = Paint.Style.STROKE }
             G.FINGER -> {
                 for ((i, rad) in listOf(2.2f, 4.8f, 7.4f).withIndex()) {

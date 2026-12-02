@@ -44,6 +44,9 @@ class DetailScreen(host: MainActivity, private val id: String) : Screen(host) {
 
     private fun item(): Item? = Session.data?.byId(id)
 
+    /** Copied something from this item: it moves into "Recent". */
+    private fun used() { item()?.let { Session.used(context, it) } }
+
     private fun build(animate: Boolean) {
         col.removeAllViews()
         page.dock.removeAllViews()
@@ -143,19 +146,19 @@ class DetailScreen(host: MainActivity, private val id: String) : Screen(host) {
     /** The dock's filled button: the thing you most often want from this kind of item. */
     private fun primary(it: Item): Pair<String?, () -> Unit> {
         it.login?.let { l ->
-            if (l.password.isNotEmpty()) return "Copy password" to { Clip.copy(context, "Password", l.password); QuickActions.copied(host, "Password") }
-            if (l.username.isNotEmpty()) return "Copy username" to { Clip.copy(context, "Username", l.username, sensitive = false); host.note("Username copied") }
+            if (l.password.isNotEmpty()) return "Copy password" to { Clip.copy(context, "Password", l.password); QuickActions.copied(host, "Password"); used() }
+            if (l.username.isNotEmpty()) return "Copy username" to { Clip.copy(context, "Username", l.username, sensitive = false); host.note("Username copied"); used() }
         }
-        it.card?.let { c -> if (c.number.isNotEmpty()) return "Copy number" to { Clip.copy(context, "Card number", c.number); QuickActions.copied(host, "Number") } }
-        if (it.kind == Kind.NOTE && it.notes.isNotEmpty()) return "Copy note" to { Clip.copy(context, "Note", it.notes); QuickActions.copied(host, "Note") }
+        it.card?.let { c -> if (c.number.isNotEmpty()) return "Copy number" to { Clip.copy(context, "Card number", c.number); QuickActions.copied(host, "Number"); used() } }
+        if (it.kind == Kind.NOTE && it.notes.isNotEmpty()) return "Copy note" to { Clip.copy(context, "Note", it.notes); QuickActions.copied(host, "Note"); used() }
         return null to {}
     }
 
     private fun moreActions(it: Item): List<ThumbRing.Action> {
         val out = ArrayList<ThumbRing.Action>()
         it.login?.let { l ->
-            if (l.username.isNotEmpty()) out.add(ThumbRing.Action("Copy username", Glyphs.G.USER, Retro.TEAL) { Clip.copy(context, "Username", l.username, sensitive = false); host.note("Username copied") })
-            Totp.parse(l.totp)?.let { t -> out.add(ThumbRing.Action("Copy code", Glyphs.G.CODE, Retro.ORANGE) { Clip.copy(context, "Code", t.code()); QuickActions.copied(host, "Code") }) }
+            if (l.username.isNotEmpty()) out.add(ThumbRing.Action("Copy username", Glyphs.G.USER, Retro.TEAL) { Clip.copy(context, "Username", l.username, sensitive = false); host.note("Username copied"); used() })
+            Totp.parse(l.totp)?.let { t -> out.add(ThumbRing.Action("Copy code", Glyphs.G.CODE, Retro.ORANGE) { Clip.copy(context, "Code", t.code()); QuickActions.copied(host, "Code"); used() }) }
             l.uris.firstOrNull { u -> Domains.isWeb(u.value) }?.let { u -> out.add(ThumbRing.Action("Open site", Glyphs.G.GLOBE, Retro.AVOCADO) { QuickActions.openSite(host, u.value) }) }
         }
         out.add(ThumbRing.Action(if (it.favorite) "Unfavorite" else "Favorite", if (it.favorite) Glyphs.G.STAR else Glyphs.G.STAR_FILLED) {
@@ -217,6 +220,7 @@ class DetailScreen(host: MainActivity, private val id: String) : Screen(host) {
                 Buzz.buzz(v, Buzz.Kind.CONFIRM); flash(p)
                 Clip.copy(context, caption, value, sensitive)
                 if (sensitive) QuickActions.copied(host, caption) else host.note("$caption copied")
+                used()
             }
         }
         return p
@@ -278,7 +282,7 @@ class DetailScreen(host: MainActivity, private val id: String) : Screen(host) {
         val dial = Dial(context).apply { mode = Dial.Mode.TOTP; totp = t; tickCount = 30 }
         box.addView(dial, LinearLayout.LayoutParams((64 * d).toInt(), (64 * d).toInt()))
         Ui.pressable(box, 0.97f)
-        box.setOnClickListener { v -> Buzz.buzz(v, Buzz.Kind.CONFIRM); flash(box); Clip.copy(context, "Code", t.code()); QuickActions.copied(host, "Code") }
+        box.setOnClickListener { v -> Buzz.buzz(v, Buzz.Kind.CONFIRM); flash(box); Clip.copy(context, "Code", t.code()); QuickActions.copied(host, "Code"); used() }
         return box
     }
 }

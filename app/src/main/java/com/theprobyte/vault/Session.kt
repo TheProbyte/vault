@@ -161,6 +161,28 @@ object Session {
         changed()
     }
 
+    /**
+     * Saves without telling the screens (for small things like "last used"), so nothing on screen jumps.
+     * Screens notice next time they come back into view.
+     */
+    fun saveQuiet(ctx: Context) {
+        if (demo) { version++; return }
+        val f = file ?: return
+        val k = key ?: return
+        val d = data ?: return
+        val json = d.toBytes()
+        val nf = try { f.withItems(k, json) } finally { Crypto.wipe(json) }
+        VaultFile.writeAtomic(vaultFile(ctx), nf.encode())
+        file = nf
+        version++
+    }
+
+    /** An item was copied or filled: it moves into "Recent". */
+    fun used(ctx: Context, item: Item) {
+        item.touch()
+        try { saveQuiet(ctx) } catch (e: Exception) {}
+    }
+
     /** Wraps the vault key with the fingerprint key the prompt just unlocked. */
     fun enableBio(ctx: Context, encrypt: Cipher) {
         val f = file ?: return

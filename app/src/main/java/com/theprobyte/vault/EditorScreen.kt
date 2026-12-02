@@ -160,7 +160,9 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         strength.setPadding((18 * d).toInt(), 0, 0, 0)
         showStrength()
         totp.setText(l.totp)
-        add(Ui.pill(context, "2FA setup key (optional)", totp))
+        // A screenshot of the site's QR code fills this in, so there's nothing to type.
+        val scan = RoundButton(context, Glyphs.G.QR) { scanQr() }.apply { size = 42 }
+        add(Ui.pill(context, "2FA setup key (optional)", totp, scan))
 
         form.addView(Ui.label(context, "Websites and apps"), Ui.lp(top = (6 * d).toInt(), bottom = (8 * d).toInt()))
         uriRows.clear()
@@ -240,6 +242,25 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         val bits = Generator.estimateBits(p)
         strength.text = "${Generator.strengthWord(bits)} · about ${bits.toInt()} bits"
         strength.setTextColor(Retro.strengthColor(Generator.strength(bits)))
+    }
+
+    /** Picks a screenshot with the 2FA QR code in it and reads the setup key from it. */
+    private fun scanQr() {
+        host.hideKeyboard()
+        host.openFile("image/*") { uri ->
+            if (uri == null) return@openFile
+            val text = try { QrRead.fromImage(context, uri) } catch (e: Exception) { null }
+            when {
+                text == null -> host.note("No QR code found in that picture")
+                text.startsWith("otpauth-migration:", true) -> host.note("That's an authenticator app's export, not a site's setup code")
+                Totp.parse(text) != null -> {
+                    totp.setText(text)
+                    Buzz.buzz(this, Buzz.Kind.CONFIRM)
+                    host.note("2FA added · codes will show once you save")
+                }
+                else -> host.note("That QR code isn't a 2FA setup code")
+            }
+        }
     }
 
     /** Opens the generator sheet over the editor. */

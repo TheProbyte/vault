@@ -38,6 +38,7 @@ object SettingsIndex {
         Entry(SettingsPage.SECURITY, "now", "Lock now", "lock now"),
         Entry(SettingsPage.FEEL, "clip", "Clear the clipboard after", "clipboard copy clear seconds"),
         Entry(SettingsPage.FEEL, "buzz", "Vibration", "haptics vibration buzz ripple"),
+        Entry(SettingsPage.FEEL, "search", "Open in search", "search keyboard start open"),
         Entry(SettingsPage.BACKUP, "save", "Save a copy", "backup save export drive file"),
         Entry(SettingsPage.BACKUP, "import", "Import from Bitwarden or Google", "import bitwarden google csv json"),
         Entry(SettingsPage.HELP, "demo", "Demo vault", "demo try screenshot fake sample"),
@@ -155,6 +156,7 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
         )))
         groups.add(SettingsUi.group(context, listOf(
             SettingsUi.link(context, "Backup and import", "Save a copy, bring logins in") { host.push(SettingsPageScreen(host, SettingsPage.BACKUP)) },
+            SettingsUi.link(context, "Folders", "Rename or remove them") { host.push(FoldersScreen(host)) },
             SettingsUi.link(context, if (trash.isEmpty()) "Trash" else "Trash (${trash.size})", "Deleted items stay for 30 days") { host.push(TrashScreen(host)) },
             SettingsUi.link(context, "Help", "Screenshots, crash log") { host.push(SettingsPageScreen(host, SettingsPage.HELP)) },
         )))
@@ -265,6 +267,8 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                         .apply { setPadding(0, (14 * d).toInt(), 0, (14 * d).toInt()) }),
                 )
                 list.addView(note("Locking, and the screen turning off, also clear anything Vault copied."), Ui.lp())
+                group(keep("search", Ui.row(context, "Open in search", "After unlocking, the keyboard is up and ready to find a login",
+                    Toggle(context, prefs.startInSearch) { v -> prefs.startInSearch = v })))
             }
             SettingsPage.BACKUP -> {
                 group(
@@ -297,20 +301,7 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
         }
     }
 
-    private fun backup() {
-        if (Session.demo) { host.note("That's the demo vault. Lock it to back up your real one."); return }
-        val name = "vault-backup-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) + ".vault"
-        host.createFile(name) { uri ->
-            if (uri == null) return@createFile
-            try {
-                val bytes = Session.backupBytes()
-                context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
-                host.note("Backup saved")
-            } catch (e: Exception) {
-                host.note("Couldn't save the backup")
-            }
-        }
-    }
+    private fun backup() = Backups.saveCopy(host)
 }
 
 /** Deleted items: bring one back, or hold to delete it for good. */

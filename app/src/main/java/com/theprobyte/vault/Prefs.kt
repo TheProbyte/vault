@@ -59,6 +59,24 @@ class Prefs(ctx: Context) {
         get() = int("genPinLength", 6)
         set(v) = put("genPinLength", v)
 
+    /** The setup card on the home screen: Chrome's step (it can't be detected), hidden by hand. */
+    var chromeDone: Boolean
+        get() = bool("chromeDone", false)
+        set(v) = put("chromeDone", v)
+    var setupHidden: Boolean
+        get() = bool("setupHidden", false)
+        set(v) = put("setupHidden", v)
+
+    /** When a backup was last saved (by hand or automatically). */
+    var lastBackupAt: Long
+        get() = sp.getLong("lastBackupAt", 0L)
+        set(v) = sp.edit().putLong("lastBackupAt", v).apply()
+
+    /** Open straight into search after unlocking. */
+    var startInSearch: Boolean
+        get() = bool("startInSearch", false)
+        set(v) = put("startInSearch", v)
+
     fun genOptions() = Generator.Options(
         useWords = genWords, wordCount = genWordCount, length = genLength, digits = genDigits, symbols = genSymbols,
         pin = genPin, pinLength = genPinLength,

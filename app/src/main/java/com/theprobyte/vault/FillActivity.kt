@@ -351,6 +351,7 @@ class FillActivity : Activity() {
             }
         }
         if (!any) { Toast.makeText(this, "That login has nothing to fill here", Toast.LENGTH_SHORT).show(); return cancel() }
+        Session.used(this, item)
         done = true
         setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, b.build()))
         finish()
@@ -361,6 +362,7 @@ class FillActivity : Activity() {
         val t = Totp.parse(item.login!!.totp) ?: return cancel()
         val b = Dataset.Builder(presentation("2FA code"))
         for (id in otps) b.setValue(id, AutofillValue.forText(t.code()))
+        Session.used(this, item)
         done = true
         setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, b.build()))
         finish()

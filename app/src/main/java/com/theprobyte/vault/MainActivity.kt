@@ -33,6 +33,11 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
  */
 class MainActivity : Activity() {
 
+    companion object {
+        const val ACTION_SEARCH = "com.theprobyte.vault.SEARCH"
+        const val ACTION_GENERATOR = "com.theprobyte.vault.GENERATOR"
+    }
+
     private lateinit var root: FrameLayout
     private lateinit var stage: FrameLayout
     lateinit var undo: UndoPill
@@ -89,6 +94,8 @@ class MainActivity : Activity() {
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
         Session.listen(onSession)
         showStart()
+        shortcuts()
+        takeAction(intent)
         DebugHooks.handle(this, intent)
     }
 
@@ -105,7 +112,43 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        takeAction(intent)
         DebugHooks.handle(this, intent)
+    }
+
+    // ---- Launcher shortcuts (hold Vault's icon): Search, and New password ----
+
+    private var pending: String? = null
+
+    /** What a shortcut asked for, once: the list does it as soon as the vault is open. */
+    fun takePending(): String? = pending.also { pending = null }
+
+    private fun takeAction(i: Intent?) {
+        pending = when (i?.action) {
+            ACTION_SEARCH -> "search"
+            ACTION_GENERATOR -> "generator"
+            else -> return
+        }
+        if (Session.unlocked) {
+            popTo { it is ListScreen }
+            stack.lastOrNull()?.onShown()
+        }
+    }
+
+    private fun shortcuts() {
+        try {
+            val sm = getSystemService(android.content.pm.ShortcutManager::class.java) ?: return
+            fun sc(id: String, label: String, icon: Int, action: String) = android.content.pm.ShortcutInfo.Builder(this, id)
+                .setShortLabel(label)
+                .setIcon(android.graphics.drawable.Icon.createWithResource(this, icon))
+                .setIntent(Intent(this, MainActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                .build()
+            sm.dynamicShortcuts = listOf(
+                sc("search", "Search", R.drawable.ic_sc_search, ACTION_SEARCH),
+                sc("generator", "New password", R.drawable.ic_sc_dice, ACTION_GENERATOR),
+            )
+        } catch (e: Exception) {
+        }
     }
 
     override fun onDestroy() {
@@ -295,8 +338,8 @@ class MainActivity : Activity() {
 
     // ---- Files (import, backup, restore) through the system picker: no storage permission needed ----
 
-    fun openFile(onPicked: (Uri?) -> Unit) {
-        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+    fun openFile(type: String = "*/*", onPicked: (Uri?) -> Unit) {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type)
         launch(i, onPicked)
     }
 

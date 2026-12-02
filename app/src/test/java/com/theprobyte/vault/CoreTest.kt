@@ -329,4 +329,34 @@ class CoreTest {
         assertNull(Totp.parse("otpauth://totp/x?secret=%ZZ"))
         assertNull(Totp.parse("otpauth://totp/x?secret=JBSWY3DP&digits=%"))
     }
+
+    // ---- Search and recent ----
+
+    private fun named(n: String, user: String = "", site: String = "", folder: String = "") =
+        Item(name = n, folder = folder, login = Login(user, "x", "", if (site.isEmpty()) mutableListOf() else mutableListOf(LoginUri(site))))
+
+    @Test fun searchForgivesAndRanks() {
+        val items = listOf(named("GitHub", "me", "https://github.com"), named("Gmail", "me@gmail.com", "https://mail.google.com"),
+            named("Amazon", "shopper", "https://amazon.com", "Money"), named("Bank of Example", "acct", "https://bank.example", "Money"))
+        assertEquals("GitHub", Search.matches(items, "git").first().name)
+        assertEquals("GitHub", Search.matches(items, "gthb").first().name)      // letters in order
+        assertEquals("Amazon", Search.matches(items, "amazom").first().name)    // one typo
+        assertEquals("Gmail", Search.matches(items, "google").first().name)    // by site
+        assertEquals(setOf("Amazon", "Bank of Example"), Search.matches(items, "money").map { it.name }.toSet()) // by folder
+        assertTrue(Search.matches(items, "zzzz").isEmpty())
+        assertTrue(Search.matches(items, "git money").isEmpty())                 // every word must match
+        assertTrue(Search.oneTypo("amazon", "amzaon"))
+        assertFalse(Search.oneTypo("amazon", "azmaon"))
+    }
+
+    @Test fun recentIsNewestLastAndRoundTrips() {
+        val d = VaultData()
+        val a = named("A"); val b = named("B"); val c = named("C")
+        d.items.addAll(listOf(a, b, c))
+        a.touch(1_000L); c.touch(3_000L)
+        assertEquals(listOf("A", "C"), d.recent(now = 4_000L).map { it.name })
+        val back = VaultData.fromBytes(d.toBytes())
+        assertEquals(3_000L, back.items[2].used)
+        assertEquals(1, back.items[2].uses)
+    }
 }
