@@ -8,11 +8,19 @@ mkdir -p "$OUT"
 "$A" install -r "$APK"
 for k in window_animation_scale transition_animation_scale animator_duration_scale; do "$A" shell settings put global "$k" 0; done
 "$A" shell svc power stayon true
-"$A" shell wm dismiss-keyguard || true
-"$A" shell input keyevent 82 || true
+"$A" shell settings put system screen_off_timeout 2147483647
+"$A" shell settings put secure lockscreen.disabled 1 || true
+"$A" shell locksettings set-disabled true || true
+wake() {
+  "$A" shell input keyevent KEYCODE_WAKEUP || true
+  "$A" shell wm dismiss-keyguard || true
+  "$A" shell input keyevent 82 || true
+}
+wake
 "$A" logcat -c
 
 shot() {
+  wake
   "$A" shell am start -n com.theprobyte.vault/.MainActivity --es shot "$1" > /dev/null
   sleep "${2:-4}"
   "$A" exec-out screencap -p > "$OUT/$1.png"
@@ -25,6 +33,14 @@ for s in create unlock unlock_password list list_ring search select detail edito
   shot "$s"
 done
 for s in ${EXTRA_SHOTS:-}; do shot "$s"; done
+
+# What the phone was doing, in case the pictures come out blank.
+{
+  "$A" shell dumpsys power | grep -iE "wakefulness|mHoldingDisplay|Display Power" || true
+  "$A" shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp|mDreamingLockscreen|isKeyguardShowing|mShowingDream" || true
+  "$A" shell dumpsys SurfaceFlinger --list 2>/dev/null | head -30 || true
+  "$A" shell wm size; "$A" shell wm density
+} > "$OUT/diag.txt" 2>&1
 
 # Any crash in Vault, for reading without a phone.
 "$A" logcat -d | grep -B2 -A40 "FATAL EXCEPTION" > "$OUT/crashes.txt" || true
