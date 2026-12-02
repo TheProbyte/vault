@@ -73,7 +73,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
             }, Ui.lp(bottom = (10 * d).toInt()))
         }
         val bar = Ui.hbox(context)
-        bar.addView(RoundButton(context, Glyphs.G.CLOSE) { leave() })
+        bar.addView(RoundButton(context, Glyphs.G.CLOSE) { host.pop() })
         val saveBtn = Ui.button(context, "Save", filled = true) { save() }
         saveBtn.minHeight = (52 * d).toInt()
         bar.addView(saveBtn, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt() })
@@ -95,8 +95,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
 
     override fun onBack(): Boolean {
         sheet?.let { it.close(); return true }
-        leave()
-        return true
+        return false
     }
 
     private fun gap() = (10 * d).toInt()
@@ -329,12 +328,10 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     }
 
     /** Back or Cancel: if anything changed, it's dropped but can be brought back from the undo pill. */
-    private fun leave() {
+    override fun onLeaving() {
+        if (saved) return
         readInto(draft)
-        val changed = draft.toJson().toString() != originalJson
-        host.hideKeyboard()
-        host.pop()
-        if (changed && !saved) {
+        if (draft.toJson().toString() != originalJson) {
             val keep = draft
             host.undo.show("Changes dropped") { host.push(EditorScreen(host, id, keep.kind, keep)) }
         }

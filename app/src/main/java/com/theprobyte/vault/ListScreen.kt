@@ -87,7 +87,9 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         page.dock.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ -> placeRail(bottom - top) }
         rail.onLetter = { l ->
             val y = rows.topOf(l)
-            if (y >= 0) page.scroll.scrollTo(0, rows.top + page.content.top + y - (8 * d).toInt())
+            // smoothScrollTo takes over from a fling that's still coasting (a plain scrollTo would be
+            // overridden by it until it stopped), so the rail works mid-scroll too.
+            if (y >= 0) page.scroll.smoothScrollTo(0, rows.top + page.content.top + y - (8 * d).toInt())
         }
 
         rows.onTap = { host.push(DetailScreen(host, it.id)) }
@@ -421,8 +423,15 @@ class RowsView(ctx: Context) : View(ctx) {
     var onHold: (Item, Float, Float) -> Unit = { _, _, _ -> }
     var onHoldMove: (Float, Float, Boolean) -> Unit = { _, _, _ -> }
 
+    // The shortened name and second line of each row, worked out once (not on every frame while scrolling).
+    private var names = arrayOfNulls<CharSequence>(0)
+    private var subs = arrayOfNulls<CharSequence>(0)
+    private var cachedWidth = -1
+
     fun set(list: List<Entry>) {
         entries = list
+        names = arrayOfNulls(list.size)
+        subs = arrayOfNulls(list.size)
         tops.clear()
         var y = 0
         for (e in list) { tops.add(y); y += if (e.header != null) headerH else rowH }
@@ -454,6 +463,7 @@ class RowsView(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         if (!c.getClipBounds(clip)) return
+        if (cachedWidth != width) { cachedWidth = width; names.fill(null); subs.fill(null) }
         val start = indexAt(clip.top.toFloat()).coerceAtLeast(0)
         var i = start
         while (i < entries.size && tops[i] < clip.bottom) {
@@ -481,24 +491,25 @@ class RowsView(ctx: Context) : View(ctx) {
                 c.drawText(letter, rf.centerX(), rf.centerY() + letterPaint.textSize * 0.35f, letterPaint)
                 val tx = rf.right + 14 * d
                 val avail = width - tx - 24 * d
-                val sub = when (it.kind) {
-                    Kind.LOGIN -> listOf(it.username, it.site).filter { s -> s.isNotEmpty() }.distinct().joinToString(" · ")
-                    Kind.CARD -> it.card?.let { cd -> listOf(cd.brand, cd.number.takeLast(4).let { n -> if (n.isEmpty()) "" else "•••• $n" }).filter { s -> s.isNotEmpty() }.joinToString(" ") }.orEmpty()
-                    Kind.NOTE -> "Note"
-                    Kind.IDENTITY -> "Identity"
-                }
-                val name = TextUtils.ellipsize(it.name.ifEmpty { "Untitled" }, namePaint, avail, TextUtils.TruncateAt.END)
+                val name = names[i] ?: TextUtils.ellipsize(it.name.ifEmpty { "Untitled" }, namePaint, avail, TextUtils.TruncateAt.END).also { n -> names[i] = n }
+                val sub = subs[i] ?: TextUtils.ellipsize(subline(it), subPaint, avail, TextUtils.TruncateAt.END).also { n -> subs[i] = n }
                 if (sub.isEmpty()) {
                     c.drawText(name, 0, name.length, tx, top + rowH / 2f + 6 * d, namePaint)
                 } else {
                     c.drawText(name, 0, name.length, tx, top + rowH / 2f - 2 * d, namePaint)
-                    val s = TextUtils.ellipsize(sub, subPaint, avail, TextUtils.TruncateAt.END)
-                    c.drawText(s, 0, s.length, tx, top + rowH / 2f + 17 * d, subPaint)
+                    c.drawText(sub, 0, sub.length, tx, top + rowH / 2f + 17 * d, subPaint)
                 }
                 if (it.favorite) Glyphs.draw(c, Glyphs.G.STAR_FILLED, width - 12 * d, top + rowH / 2f, 12 * d, starPaint)
             }
             i++
         }
+    }
+
+    private fun subline(it: Item): String = when (it.kind) {
+        Kind.LOGIN -> listOf(it.username, it.site).filter { s -> s.isNotEmpty() }.distinct().joinToString(" · ")
+        Kind.CARD -> it.card?.let { cd -> listOf(cd.brand, cd.number.takeLast(4).let { n -> if (n.isEmpty()) "" else "•••• $n" }).filter { s -> s.isNotEmpty() }.joinToString(" ") }.orEmpty()
+        Kind.NOTE -> "Note"
+        Kind.IDENTITY -> "Identity"
     }
 
     private val gd = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {

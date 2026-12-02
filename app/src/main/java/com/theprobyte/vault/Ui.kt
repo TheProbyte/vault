@@ -109,17 +109,18 @@ object Ui {
         e.hint = hint
         e.setHintTextColor(Retro.FAINT)
         e.setTextColor(Retro.INK)
-        e.typeface = if (mono) Fonts.mono else Fonts.body
-        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (mono) 15f else 16f)
+        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (mono) 15.5f else 16.5f)
         e.setPadding(0, dp(ctx, 4f), 0, dp(ctx, 4f))
         e.imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_FULLSCREEN or
             (if (multiline) 0 else EditorInfo.IME_ACTION_NEXT)
         e.inputType = when {
             secret -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             multiline -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         }
         if (!multiline) e.isSingleLine = true
+        // After the input type: setting a password type swaps in a monospace font of its own.
+        e.typeface = if (mono) Fonts.mono else Fonts.body
         e.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         e.highlightColor = Retro.withAlpha(Retro.MUSTARD, 0.4f)
         return e

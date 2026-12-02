@@ -17,7 +17,7 @@ import android.widget.TextView
  * Making a new vault, the dial fills with the password's strength as you type.
  */
 @SuppressLint("ViewConstructor")
-class LockScreen(host: MainActivity, private val mode: Mode, private val backup: ByteArray? = null) : Screen(host) {
+class LockScreen(host: MainActivity, private val mode: Mode, private val backup: ByteArray? = null) : Screen(host), DoorScreen {
 
     enum class Mode { CREATE, UNLOCK, RESTORE }
 
@@ -135,7 +135,7 @@ class LockScreen(host: MainActivity, private val mode: Mode, private val backup:
     }
 
     /** Called when the vault has just opened: the dial's flourish, then [after]. */
-    fun opened(after: () -> Unit) {
+    override fun opened(after: () -> Unit) {
         host.hideKeyboard()
         dial.accent = Retro.MUSTARD
         dial.open(after)

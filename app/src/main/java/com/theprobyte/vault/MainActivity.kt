@@ -23,6 +23,8 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
     open fun onBack(): Boolean = false
     /** The screen is on top again, maybe after something changed underneath. */
     open fun onShown() {}
+    /** The screen is leaving the stack (back, Cancel, or a jump back to the list). */
+    open fun onLeaving() {}
 }
 
 /**
@@ -60,12 +62,26 @@ class MainActivity : Activity() {
         undo = UndoPill(this)
         root.addView(undo, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         root.setOnApplyWindowInsetsListener { _, insets ->
-            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            val ime = insets.getInsets(WindowInsets.Type.ime())
-            stage.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
-            undo.bottomInset = maxOf(bars.bottom, ime.bottom)
+            // While the keyboard slides, the frames below move everything with it instead.
+            if (!imeMoving) applyInsets(insets)
             insets
         }
+        // The dock rides up and down with the keyboard, frame by frame, instead of jumping ahead of it.
+        root.setWindowInsetsAnimationCallback(object : android.view.WindowInsetsAnimation.Callback(DISPATCH_MODE_STOP) {
+            override fun onPrepare(a: android.view.WindowInsetsAnimation) {
+                if (a.typeMask and WindowInsets.Type.ime() != 0) imeMoving = true
+            }
+            override fun onProgress(insets: WindowInsets, running: MutableList<android.view.WindowInsetsAnimation>): WindowInsets {
+                if (imeMoving) applyInsets(insets)
+                return insets
+            }
+            override fun onEnd(a: android.view.WindowInsetsAnimation) {
+                if (a.typeMask and WindowInsets.Type.ime() != 0) {
+                    imeMoving = false
+                    root.rootWindowInsets?.let { applyInsets(it) }
+                }
+            }
+        })
         setContentView(root)
         Secure.window(this, root)
         Session.checkExpiry(this)
@@ -73,6 +89,17 @@ class MainActivity : Activity() {
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
         Session.listen(onSession)
         showStart()
+    }
+
+    private var imeMoving = false
+
+    private fun applyInsets(insets: WindowInsets) {
+        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        val ime = insets.getInsets(WindowInsets.Type.ime())
+        val bottom = maxOf(bars.bottom, ime.bottom)
+        if (stage.paddingBottom != bottom || stage.paddingTop != bars.top || stage.paddingLeft != bars.left || stage.paddingRight != bars.right)
+            stage.setPadding(bars.left, bars.top, bars.right, bottom)
+        undo.bottomInset = bottom
     }
 
     override fun onDestroy() {
@@ -104,7 +131,7 @@ class MainActivity : Activity() {
     private fun showStart() {
         sessionVersion = Session.version
         if (Session.unlocked) replaceAll(ListScreen(this))
-        else replaceAll(LockScreen(this, if (Session.exists(this)) LockScreen.Mode.UNLOCK else LockScreen.Mode.CREATE))
+        else replaceAll(if (Session.exists(this)) UnlockScreen(this) else LockScreen(this, LockScreen.Mode.CREATE))
     }
 
     /** Locked from somewhere else (screen off, the timer): everything goes and the lock screen comes back. */
@@ -112,13 +139,13 @@ class MainActivity : Activity() {
         sessionVersion = Session.version
         applySecure()
         val top = stack.lastOrNull()
-        if (!Session.unlocked && top !is LockScreen) {
+        if (!Session.unlocked && top !is DoorScreen) {
             undo.dismiss()
             hideKeyboard()
             showStart()
             return
         }
-        if (Session.unlocked && top is LockScreen) {
+        if (Session.unlocked && top is DoorScreen) {
             // The dial's little flourish first, then the list sharpens into view.
             if (!opening) {
                 opening = true
@@ -137,35 +164,56 @@ class MainActivity : Activity() {
         stack.add(s)
         stage.addView(s, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
         s.alpha = 0f
-        s.animate().alpha(1f).setDuration(260).setStartDelay(0).start()
+        s.animate().alpha(1f).setDuration(260).setStartDelay(0).withLayer().start()
         s.onShown()
     }
 
-    /** Slides a new screen in from the right; the one below drifts back a little. */
+    private val w get() = resources.displayMetrics.widthPixels.toFloat()
+
+    /** Hides a screen that's covered, once the one on top has finished sliding in. */
+    private fun hideWhenCovered(v: Screen, ms: Long) {
+        v.postDelayed({ if (stack.contains(v) && stack.lastOrNull() !== v) v.visibility = View.INVISIBLE }, ms)
+    }
+
+    /** Slides a new screen in from the right; the one below drifts back a little and fades. */
     fun push(s: Screen) {
         val below = stack.lastOrNull()
         stack.add(s)
         stage.addView(s, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
-        val w = resources.displayMetrics.widthPixels.toFloat()
-        s.translationX = w * 0.35f
+        s.translationX = w * 0.3f
         s.alpha = 0f
-        s.animate().translationX(0f).alpha(1f).setDuration(280).setStartDelay(0).setInterpolator(DecelerateInterpolator(2.2f)).start()
-        below?.animate()?.translationX(-w * 0.08f)?.alpha(0f)?.setDuration(280)?.setStartDelay(0)?.withEndAction {
-            if (stack.lastOrNull() !== below) below.visibility = View.INVISIBLE
-        }?.start()
+        s.animate().translationX(0f).alpha(1f).setDuration(300).setStartDelay(0)
+            .setInterpolator(DecelerateInterpolator(2.2f)).withLayer().start()
+        below?.let { b ->
+            b.animate().cancel()
+            b.animate().translationX(-w * 0.08f).alpha(0f).setDuration(300).setStartDelay(0)
+                .setInterpolator(DecelerateInterpolator(2.2f)).withLayer().start()
+            hideWhenCovered(b, 320)
+        }
         hideKeyboard()
         s.onShown()
     }
 
+    /**
+     * Back one screen. The screen leaving is taken out of the stack straight away and removed from view
+     * on a timer, not at the end of its animation: an animation that gets replaced never finishes, and
+     * the screen would be left stuck on top.
+     */
     fun pop() {
         if (stack.size <= 1) { moveTaskToBack(true); return }
         val top = stack.removeAt(stack.size - 1)
         val below = stack.last()
-        val w = resources.displayMetrics.widthPixels.toFloat()
         hideKeyboard()
-        top.animate().translationX(w * 0.35f).alpha(0f).setDuration(220).setStartDelay(0).withEndAction { stage.removeView(top) }.start()
+        top.isEnabled = false
+        top.animate().cancel()
+        top.animate().translationX(w * 0.3f).alpha(0f).setDuration(220).setStartDelay(0)
+            .setInterpolator(DecelerateInterpolator(1.6f)).withLayer().start()
+        stage.postDelayed({ stage.removeView(top) }, 240)
+        below.animate().cancel()
         below.visibility = View.VISIBLE
-        below.animate().translationX(0f).alpha(1f).setDuration(260).setStartDelay(0).setInterpolator(DecelerateInterpolator(2.2f)).start()
+        below.animate().translationX(0f).alpha(1f).setDuration(280).setStartDelay(0)
+            .setInterpolator(DecelerateInterpolator(2.2f)).withLayer().start()
+        top.onLeaving()
         below.onShown()
     }
 
@@ -173,9 +221,11 @@ class MainActivity : Activity() {
     fun popTo(test: (Screen) -> Boolean) {
         while (stack.size > 1 && !test(stack.last())) {
             val top = stack.removeAt(stack.size - 1)
+            top.animate().cancel()
             stage.removeView(top)
+            top.onLeaving()
         }
-        stack.last().let { it.visibility = View.VISIBLE; it.translationX = 0f; it.alpha = 1f; it.onShown() }
+        stack.last().let { it.animate().cancel(); it.visibility = View.VISIBLE; it.translationX = 0f; it.alpha = 1f; it.onShown() }
     }
 
     fun top(): Screen? = stack.lastOrNull()
@@ -186,24 +236,35 @@ class MainActivity : Activity() {
         override fun onBackProgressed(e: BackEvent) {
             if (stack.size <= 1) return
             val top = stack.last()
-            val w = resources.displayMetrics.widthPixels.toFloat()
-            top.translationX = e.progress * w * 0.18f
-            top.alpha = 1f - e.progress * 0.25f
-            stack[stack.size - 2].let { it.visibility = View.VISIBLE; it.alpha = e.progress * 0.6f; it.translationX = -w * 0.08f * (1 - e.progress) }
+            top.animate().cancel()
+            top.translationX = e.progress * w * 0.16f
+            top.alpha = 1f - e.progress * 0.2f
+            stack[stack.size - 2].let { it.animate().cancel(); it.visibility = View.VISIBLE; it.alpha = e.progress * 0.6f; it.translationX = -w * 0.08f * (1 - e.progress) }
         }
         override fun onBackCancelled() {
             if (stack.size <= 1) return
-            stack.last().animate().translationX(0f).alpha(1f).setDuration(200).setStartDelay(0).start()
-            stack[stack.size - 2].animate().alpha(0f).setDuration(200).setStartDelay(0).start()
+            settleTop()
         }
         override fun onBackInvoked() {
             if (undo.showing && stack.size <= 1) undo.dismiss()
             val top = stack.lastOrNull() ?: return
+            // The screen dealt with back itself (closed a sheet or a ring): it stays, so it settles back.
             if (top.onBack()) {
-                top.animate().translationX(0f).alpha(1f).setDuration(160).setStartDelay(0).start()
+                if (stack.lastOrNull() === top) settleTop()
                 return
             }
-            pop()
+            if (stack.lastOrNull() === top) pop()
+        }
+    }
+
+    /** The top screen slides back into place and the one below fades away again. */
+    private fun settleTop() {
+        val top = stack.lastOrNull() ?: return
+        top.animate().translationX(0f).alpha(1f).setDuration(200).setStartDelay(0).setInterpolator(DecelerateInterpolator(2f)).start()
+        if (stack.size >= 2) {
+            val b = stack[stack.size - 2]
+            b.animate().alpha(0f).setDuration(200).setStartDelay(0).start()
+            hideWhenCovered(b, 220)
         }
     }
 
@@ -264,8 +325,8 @@ class MainActivity : Activity() {
 
     // ---- Fingerprint ----
 
-    fun fingerprint(title: String, cipher: Cipher, onOk: (Cipher) -> Unit, onNo: (String?) -> Unit) =
-        Bio.prompt(this, title, cipher, onOk, onNo)
+    fun fingerprint(title: String, cipher: Cipher, onOk: (Cipher) -> Unit, onNo: (String?) -> Unit, onPassword: (() -> Unit)? = null) =
+        Bio.prompt(this, title, cipher, onOk, onNo, onPassword = onPassword)
 
     /** Turns on fingerprint unlock: the prompt unlocks a fresh Keystore key, which wraps the vault key. */
     fun offerFingerprint(quiet: Boolean = true) {
@@ -296,11 +357,13 @@ class MainActivity : Activity() {
 
 /** The system fingerprint prompt, tied to a Keystore key through a CryptoObject. */
 object Bio {
-    fun prompt(a: Activity, title: String, cipher: Cipher, onOk: (Cipher) -> Unit, onNo: (String?) -> Unit, negative: String = "Use password") {
+    /** [onPassword]: the prompt's "Use password" button (otherwise it counts as a cancel). */
+    fun prompt(a: Activity, title: String, cipher: Cipher, onOk: (Cipher) -> Unit, onNo: (String?) -> Unit, negative: String = "Use password",
+               onPassword: (() -> Unit)? = null) {
         val cancel = CancellationSignal()
         val p = BiometricPrompt.Builder(a)
             .setTitle(title)
-            .setNegativeButton(negative, a.mainExecutor) { _, _ -> onNo(null) }
+            .setNegativeButton(negative, a.mainExecutor) { _, _ -> if (onPassword != null) onPassword() else onNo(null) }
             .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .setConfirmationRequired(false)
             .build()
