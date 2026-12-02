@@ -1,0 +1,9 @@
+Vault's built-in logos come from Simple Icons (https://simpleicons.org), npm package
+simple-icons 16.37.0 (tarball sha512-8mCJIhpMYOL9g13GW59EiL3sVXJnTEKGCTZFaekl9UQ3Qo0SwVjnLaJ82QiaH8BKBdouEDzrHMXIWh8cBIy48A==),
+turned into index.tsv and paths.tsv by tools/logos.py.
+
+Simple Icons is released under CC0 1.0 Universal (public domain). Icons that Simple Icons lists
+under a license of their own (anything other than CC0 or the Unlicense) are left out.
+
+The logos are trademarks of their owners. They're shown only so you can recognise your own
+accounts; using them says nothing about any connection with those companies.
