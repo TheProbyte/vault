@@ -22,6 +22,7 @@ object DebugHooks {
             "list" -> list()
             "list_ring" -> { val l = list(); l.postDelayed({ l.demoRing() }, 900) }
             "add_ring" -> { val l = list(); l.postDelayed({ l.demoAddRing() }, 900) }
+            "show" -> { val l = list(); l.postDelayed({ l.demoShow() }, 900) }
             "detail" -> { list(); a.push(DetailScreen(a, loginWithCode().id)) }
             "editor" -> { list(); a.push(EditorScreen(a, loginWithCode().id, Kind.LOGIN)) }
             "picture" -> { list(); val e = EditorScreen(a, loginWithCode().id, Kind.LOGIN); a.push(e); e.postDelayed({ e.showPicture("bank") }, 600) }

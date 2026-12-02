@@ -25,8 +25,8 @@ import android.widget.TextView
 import kotlin.math.abs
 
 /**
- * Home. Everything you press is at the bottom, in reach of your thumb: the search pill, the chips for
- * kinds and folders, Settings and + . The list opens at its top, at A: everything A–Z going down,
+ * Home. Everything you press is at the bottom, in reach of your thumb: Settings, the search pill (its
+ * start says what's shown; tap it for kinds, Favorites and folders) and + . The list opens at its top, at A: everything A–Z going down,
  * then Favorites and Recent (what you copied or filled last) at the end, right above the dock, with a
  * letter rail for long lists (its ★ jumps to Favorites and Recent). Tap a row for its details; swipe it right to copy the password or left for the
  * username; hold it and copies bloom out around your thumb. Hold + for a new card, note or the
@@ -44,12 +44,13 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     private val count = Ui.text(context, "", 13f, Fonts.body, Retro.DIM)
     private val empty = Ui.vbox(context)
     private val setup = Ui.vbox(context)
-    private val chipBox = FrameLayout(context)
+    /** Which part of the vault the list shows ("All", a kind, Favorites or a folder), in the search pill. */
+    private val lens = Ui.text(context, "All", 14f, Fonts.bodyMedium)
     private val normalDock = Ui.vbox(context)
     private val selectDock = Ui.hbox(context)
     private val selectCount = Ui.text(context, "", 15f, Fonts.bodyMedium)
-    private var filter = 0
-    private var filterNames = listOf<String>()
+    private var shown = "All"
+    private var views = listOf<ShowSheet.Option>()
     private var seen = -1
     private var ring: ThumbRing? = null
     private var revealed = false
@@ -68,8 +69,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         page.content.addView(setup, Ui.lp(top = (8 * d).toInt()))
         page.content.setPadding((12 * d).toInt(), 0, (30 * d).toInt(), (6 * d).toInt())
 
-        // The dock: chips, then Settings · search · +.
-        normalDock.addView(chipBox, Ui.lp(bottom = (10 * d).toInt()))
+        // The dock: Settings · [what's shown | search] · +. One row, so more of the list fits.
         val bar = Ui.hbox(context)
         bar.addView(RoundButton(context, Glyphs.G.GEAR) { host.push(SettingsScreen(host)) })
         search.imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
@@ -88,7 +88,23 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
             }
         })
         search.setOnEditorActionListener { _, _, _ -> host.hideKeyboard(); true }
-        val sp = Ui.pill(context, null, search, clear)
+        // What's shown sits at the start of the search pill: tap it for kinds, favourites and folders.
+        lens.gravity = Gravity.CENTER
+        lens.maxWidth = (120 * d).toInt()
+        lens.isSingleLine = true
+        lens.ellipsize = android.text.TextUtils.TruncateAt.END
+        lens.setPadding((12 * d).toInt(), (7 * d).toInt(), (12 * d).toInt(), (7 * d).toInt())
+        lens.isClickable = true
+        lens.contentDescription = "Show: All"
+        Ui.pressable(lens, 0.92f)
+        lens.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); openShow() }
+        paintLens()
+        val sp = Ui.hbox(context)
+        sp.background = Glass(22 * d, d)
+        sp.setPadding((7 * d).toInt(), (6 * d).toInt(), (8 * d).toInt(), (6 * d).toInt())
+        sp.addView(lens, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
+        sp.addView(search, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt() })
+        sp.addView(clear)
         sp.minimumHeight = (52 * d).toInt()
         bar.addView(sp, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt(); rightMargin = (10 * d).toInt() })
         plus = RoundButton(context, Glyphs.G.PLUS, filled = true) { addNew(Kind.LOGIN) }
@@ -161,7 +177,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         if (seen != Session.version) {
             val first = seen == -1
             seen = Session.version
-            buildChips()
+            buildViews()
             refill()
             if (first) toTop()
             // Logos for the list, read in the background; the rows redraw as they come in.
@@ -182,6 +198,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     }
 
     override fun onBack(): Boolean {
+        show?.let { it.close(); return true }
         ring?.let { it.close(); return true }
         if (selected.isNotEmpty()) { endSelect(); return true }
         if (search.text.isNotEmpty()) { search.setText(""); return true }
@@ -190,32 +207,66 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
 
     private fun addNew(k: Kind) = host.push(EditorScreen(host, null, k))
 
-    private fun buildChips() {
+    /** The ways to narrow the list, with how many each holds (kinds only when there are some). */
+    private fun buildViews() {
         val data = Session.data ?: return
         val live = data.live()
-        val names = ArrayList<String>()
-        names.add("All")
-        names.add("Logins")
-        if (live.any { it.kind == Kind.CARD }) names.add("Cards")
-        if (live.any { it.kind == Kind.NOTE }) names.add("Notes")
-        if (live.any { it.kind == Kind.IDENTITY }) names.add("Identities")
-        names.addAll(live.map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted())
-        val prev = filterNames.getOrNull(filter)
-        filterNames = names
-        filter = names.indexOf(prev).coerceAtLeast(0)
-        chipBox.removeAllViews()
-        if (live.isEmpty()) return
-        chipBox.addView(Ui.pills(context, names, filter) { filter = it; refill(); toTop() })
+        val out = ArrayList<ShowSheet.Option>()
+        out.add(ShowSheet.Option("All", Glyphs.G.LOCK, live.size))
+        live.count { it.favorite }.takeIf { it > 0 }?.let { out.add(ShowSheet.Option("Favorites", Glyphs.G.STAR, it)) }
+        for ((name, kind, g) in listOf(Triple("Logins", Kind.LOGIN, Glyphs.G.KEY), Triple("Cards", Kind.CARD, Glyphs.G.CARD),
+                Triple("Notes", Kind.NOTE, Glyphs.G.NOTE), Triple("Identities", Kind.IDENTITY, Glyphs.G.ID))) {
+            val n = live.count { it.kind == kind }
+            if (n > 0) out.add(ShowSheet.Option(name, g, n))
+        }
+        for ((f, n) in live.filter { it.folder.isNotEmpty() }.groupingBy { it.folder }.eachCount().toSortedMap(String.CASE_INSENSITIVE_ORDER))
+            out.add(ShowSheet.Option(f, Glyphs.G.FOLDER, n, folder = true))
+        views = out
+        if (out.none { it.name == shown }) shown = "All"
+        paintLens()
     }
+
+    /** The pill's look: quiet for All, filled in mustard when the list is narrowed. */
+    private fun paintLens() {
+        lens.text = shown
+        lens.contentDescription = "Show: $shown"
+        val on = shown != "All"
+        lens.setTextColor(if (on) Retro.BG else Retro.INK)
+        lens.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = 40f * d
+            if (on) setColor(Retro.MUSTARD) else { setColor(Retro.CHIP); setStroke(d.toInt().coerceAtLeast(1), Retro.withAlpha(Retro.INK, 0.14f)) }
+        }
+    }
+
+    private var show: ShowSheet? = null
+
+    /** "Show": every kind, Favorites and folder as a big row with its count; picking one narrows the list. */
+    private fun openShow() {
+        if (show != null) return
+        host.hideKeyboard()
+        val s = ShowSheet(host, views, shown, onPick = { v ->
+            shown = v
+            paintLens()
+            refill()
+            toTop()
+        }, onFolders = { host.push(FoldersScreen(host)) }) { show = null }
+        addView(s, LayoutParams(Ui.MATCH, Ui.MATCH))
+        s.open()
+        show = s
+    }
+
+    /** For the screenshots: the Show sheet. */
+    fun demoShow() = openShow()
 
     private fun refill() {
         val data = Session.data ?: return
         val q = search.text.toString().trim()
-        val f = filterNames.getOrNull(filter) ?: "All"
+        val f = shown
         val live = data.live()
         val inFilter = live.filter { i ->
             when (f) {
                 "All" -> true
+                "Favorites" -> i.favorite
                 "Logins" -> i.kind == Kind.LOGIN
                 "Cards" -> i.kind == Kind.CARD
                 "Notes" -> i.kind == Kind.NOTE
@@ -253,9 +304,10 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         if (entries.any { it.header == "Favorites" || it.header == "Recent" }) letters.add(STAR)
         rail.set(if (q.isEmpty() && inFilter.size > 25) letters else emptyList())
         count.setTextColor(if (Session.demo) Retro.MUSTARD else Retro.DIM)
-        count.text = if (Session.demo) "Demo vault · nothing here is real · lock to leave" else when (live.size) {
-            0 -> "Empty"
-            1 -> "1 item"
+        count.text = if (Session.demo) "Demo vault · nothing here is real · lock to leave" else when {
+            live.isEmpty() -> "Empty"
+            f != "All" -> "$f · ${inFilter.size} of ${live.size}"
+            live.size == 1 -> "1 item"
             else -> "${live.size} items"
         }
 
