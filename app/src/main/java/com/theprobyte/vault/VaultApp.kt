@@ -44,6 +44,7 @@ class VaultApp : Application() {
         registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
                 Session.lock(c)
+                Clip.wipe(c)
             }
         }, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
     }
@@ -62,10 +63,27 @@ class VaultApp : Application() {
     }
 }
 
-/** Copying: marked sensitive (Android hides it in the clipboard preview) and cleared after a while. */
+/** What every Vault window gets: no other app drawing over it, and secrets hidden from accessibility apps. */
+object Secure {
+    fun window(a: android.app.Activity, root: View) {
+        // A see-through window from another app can't sit over Vault and relabel its buttons.
+        a.window.setHideOverlayWindows(true)
+        // Only real accessibility tools (screen readers) may read what's on screen, not any app with that permission.
+        if (Build.VERSION.SDK_INT >= 34) root.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
+        root.filterTouchesWhenObscured = true
+    }
+}
+
+/**
+ * Copying: marked sensitive (Android hides it in the clipboard preview) and cleared after a while.
+ * The clear is booked twice: a timer while Vault is running, and a system alarm in case Android has
+ * paused Vault by then. Locking the vault, and the screen turning off, clear it straight away.
+ */
 object Clip {
     private val main = Handler(Looper.getMainLooper())
     private var clear: Runnable? = null
+    /** A secret of Vault's may still be on the clipboard. */
+    @Volatile private var ours = false
 
     fun copy(ctx: Context, label: String, text: String, sensitive: Boolean = true) {
         val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return
@@ -74,15 +92,39 @@ object Clip {
         cm.setPrimaryClip(clip)
         clear?.let { main.removeCallbacks(it) }
         val secs = VaultApp.prefs(ctx).clipboardClearSec
-        if (sensitive && secs > 0) {
-            val app = ctx.applicationContext
-            val r = Runnable {
-                // This may also clear something copied afterwards; that's the trade for not leaving secrets about.
-                try { app.getSystemService(ClipboardManager::class.java)?.clearPrimaryClip() } catch (e: Exception) {}
-            }
-            clear = r
-            main.postDelayed(r, secs * 1000L)
+        if (!sensitive) return
+        ours = true
+        if (secs <= 0) return
+        val app = ctx.applicationContext
+        val r = Runnable { wipe(app) }
+        clear = r
+        main.postDelayed(r, secs * 1000L)
+        try {
+            val am = app.getSystemService(android.app.AlarmManager::class.java)
+            am?.setAndAllowWhileIdle(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                android.os.SystemClock.elapsedRealtime() + secs * 1000L, alarm(app))
+        } catch (e: Exception) {
         }
+    }
+
+    private fun alarm(ctx: Context) = android.app.PendingIntent.getBroadcast(ctx, 7,
+        Intent(ctx, ClipClearReceiver::class.java), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+
+    /** Clears the clipboard if Vault put a secret there. This may also clear something copied afterwards; that's the trade. */
+    fun wipe(ctx: Context) {
+        if (!ours) return
+        ours = false
+        clear?.let { main.removeCallbacks(it) }
+        try { ctx.getSystemService(ClipboardManager::class.java)?.clearPrimaryClip() } catch (e: Exception) {}
+        try { ctx.getSystemService(android.app.AlarmManager::class.java)?.cancel(alarm(ctx.applicationContext)) } catch (e: Exception) {}
+    }
+}
+
+/** The system alarm behind [Clip]: runs even if Vault was paused when the time came. */
+class ClipClearReceiver : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        // A fresh process doesn't know whether the secret is still there, so it clears either way.
+        try { c.getSystemService(ClipboardManager::class.java)?.clearPrimaryClip() } catch (e: Exception) {}
     }
 }
 
@@ -125,7 +167,14 @@ object CrashLog {
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try {
                 val sw = StringWriter()
-                e.printStackTrace(PrintWriter(sw))
+                // Only what kind of error and where: an error's message could quote vault contents.
+                var x: Throwable? = e
+                var depth = 0
+                while (x != null && depth < 5) {
+                    sw.append(if (depth == 0) "" else "Caused by: ").append(x.javaClass.name).append('\n')
+                    for (f in x.stackTrace.take(40)) sw.append("    at ").append(f.toString()).append('\n')
+                    x = x.cause; depth++
+                }
                 val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
                 val head = "Vault ${BuildInfo.version(app)} · Android ${Build.VERSION.RELEASE} · ${Build.MODEL} · $stamp · ${t.name}\n"
                 val f = file(app)

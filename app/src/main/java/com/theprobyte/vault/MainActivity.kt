@@ -66,6 +66,8 @@ class MainActivity : Activity() {
             insets
         }
         setContentView(root)
+        Secure.window(this, root)
+        Session.checkExpiry(this)
 
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
         Session.listen(onSession)
@@ -79,6 +81,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        Session.checkExpiry(this)
         if (!picking) Session.returned(this)
         picking = false
         if (sessionVersion != Session.version) sessionChanged()

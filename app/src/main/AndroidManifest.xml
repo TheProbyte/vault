@@ -4,6 +4,8 @@
 
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Lets Vault hide other apps' floating windows while its own screens are open. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
 
     <!-- To check an app's signing certificate before filling its login. -->
     <queries>
@@ -44,6 +46,11 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Clears a copied password on time, even while Vault is paused in the background. -->
+        <receiver
+            android:name=".ClipClearReceiver"
+            android:exported="false" />
 
         <service
             android:name=".VaultAutofillService"

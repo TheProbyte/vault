@@ -195,7 +195,7 @@ class ChangePasswordScreen(host: MainActivity) : Screen(host) {
         col.setPadding((16 * d).toInt(), (4 * d).toInt(), (16 * d).toInt(), (40 * d).toInt())
         col.addView(Ui.link(context, "‹ Back", Retro.DIM) { host.pop() }, Ui.lp(Ui.WRAP))
         col.addView(Ui.title(context, "Master password"), Ui.lp(bottom = (6 * d).toInt()))
-        col.addView(Ui.text(context, "Your fingerprint unlock keeps working. Old backups still open with the old password.", 14f, Fonts.body, Retro.DIM),
+        col.addView(Ui.text(context, "Everything is re-sealed with a new key. Old backups still open only with the old password, so save a new one after. You'll be asked for your fingerprint again.", 14f, Fonts.body, Retro.DIM),
             Ui.lp(bottom = (16 * d).toInt()))
         col.addView(Ui.pill(context, null, old), Ui.lp(bottom = (10 * d).toInt()))
         col.addView(Ui.pill(context, null, new), Ui.lp(bottom = (10 * d).toInt()))
@@ -234,7 +234,11 @@ class ChangePasswordScreen(host: MainActivity) : Screen(host) {
             post {
                 busy = false; ring.spinning = false; ring.visibility = View.INVISIBLE
                 if (msg != null) error.text = msg
-                else { host.pop(); host.note("Master password changed. Save a new backup.") }
+                else {
+                    host.pop()
+                    host.note("Master password changed. Save a new backup.")
+                    host.offerFingerprint()
+                }
             }
         }.start()
     }

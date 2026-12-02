@@ -91,6 +91,23 @@ class VaultFile(
             }
         }
 
+        /**
+         * A new master password with a brand-new vault key: the items are re-sealed, so an old backup
+         * plus the old password can't open anything saved from now on. The fingerprint copy is dropped
+         * (it wrapped the old key) and made again by the next fingerprint prompt.
+         */
+        fun rekey(old: VaultFile, oldKey: ByteArray, newPassword: CharArray): Pair<VaultFile, ByteArray> {
+            val json = old.readItems(oldKey)
+            try {
+                return create(newPassword, json)
+            } finally {
+                Crypto.wipe(json)
+            }
+        }
+
+        /** Below these, a vault (or a backup) is re-wrapped with today's settings the next time it's opened. */
+        fun weak(k: Crypto.Kdf) = k.memoryKiB < 64 * 1024 || k.iterations < 3
+
         /** A new master password: same vault key and items, new salt and wrapping. */
         fun rewrap(old: VaultFile, vaultKey: ByteArray, newPassword: CharArray, bio: ByteArray?): VaultFile {
             val kdf = Crypto.Kdf.fresh()

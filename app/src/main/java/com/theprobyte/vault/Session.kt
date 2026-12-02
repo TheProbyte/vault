@@ -65,7 +65,8 @@ object Session {
         val f = VaultFile.decode(backup)
         val k = f.unlockWithPassword(password)
         f.readItems(k) // must open before it replaces anything
-        val clean = f.backup(k)
+        // A backup made with weaker settings gets today's, so the vault on the phone is never weaker.
+        val clean = if (VaultFile.weak(f.kdf)) VaultFile.rewrap(f, k, password, null) else f.backup(k)
         VaultFile.writeAtomic(vaultFile(ctx), clean.encode())
         Keys.deleteBio()
         open(ctx, clean, k)
@@ -73,9 +74,21 @@ object Session {
 
     /** Slow (Argon2id): call off the main thread. Throws [VaultFile.WrongPassword] or [VaultFile.Damaged]. */
     fun unlockWithPassword(ctx: Context, password: CharArray) {
-        val f = onDisk(ctx)
+        var f = onDisk(ctx)
         val k = f.unlockWithPassword(password)
+        if (VaultFile.weak(f.kdf)) {
+            f = VaultFile.rewrap(f, k, password, f.bioWrapped)
+            VaultFile.writeAtomic(vaultFile(ctx), f.encode())
+        }
         open(ctx, f, k)
+    }
+
+    /** Is this the master password? Slow (Argon2id): off the main thread. Changes nothing. */
+    fun checkPassword(ctx: Context, password: CharArray): Boolean = try {
+        Crypto.wipe(onDisk(ctx).unlockWithPassword(password))
+        true
+    } catch (e: VaultFile.WrongPassword) {
+        false
     }
 
     /** The cipher to hand to the fingerprint prompt, or null when there's no usable fingerprint key. */
@@ -106,7 +119,12 @@ object Session {
             key?.let { Crypto.wipe(it) }
             key = k
             data = d
-            if (d.purgeTrash()) save(ctx)
+            var dirty = d.purgeTrash()
+            // App logins that came in as android://hash@package (from Google) become androidapp://package.
+            for (i in d.items) i.login?.uris?.let { us ->
+                for ((n, u) in us.withIndex()) Domains.fromGoogleAndroid(u.value)?.let { fixed -> us[n] = fixed; dirty = true }
+            }
+            if (dirty) save(ctx)
             // A fingerprint copy whose key was destroyed (a new fingerprint was added) is dropped now.
             if (f.bioWrapped != null && Keys.bioDecryptCipher(f.bioWrapped) == null) disableBio(ctx)
             writeIndex(ctx)
@@ -154,15 +172,26 @@ object Session {
         if (unlocked) disableBio(ctx)
     }
 
-    /** Checks the old password, then wraps the same vault key with the new one. Slow: off the main thread. */
+    /**
+     * Checks the old password, then makes a new vault key and re-seals everything under the new password.
+     * Fingerprint unlock is turned off (it wrapped the old key) until the next fingerprint prompt.
+     * Slow: off the main thread.
+     */
     fun changePassword(ctx: Context, old: CharArray, new: CharArray) {
         val f = file ?: throw IllegalStateException("locked")
         val k = key ?: throw IllegalStateException("locked")
         val check = f.unlockWithPassword(old)
         Crypto.wipe(check)
-        val nf = VaultFile.rewrap(f, k, new, f.bioWrapped)
+        val (nf, nk) = VaultFile.rekey(f, k, new)
         VaultFile.writeAtomic(vaultFile(ctx), nf.encode())
-        onMain { file = nf; changed() }
+        Keys.deleteBio()
+        onMain {
+            file = nf
+            key?.let { Crypto.wipe(it) }
+            key = nk
+            writeIndex(ctx)
+            changed()
+        }
     }
 
     /** The backup copy: no fingerprint key, opens anywhere with the master password. */
@@ -181,16 +210,35 @@ object Session {
         key = null
         data = null
         file = null
+        leftAt = 0
         VaultApp.prefs(ctx).allowScreenshots = false
+        Clip.wipe(ctx)
         changed()
     }
 
     private var leftAt = 0L
+    /** Time the phone had spent asleep when Vault went out of sight. */
+    private var sleptAt = 0L
+    private fun slept() = SystemClock.elapsedRealtime() - SystemClock.uptimeMillis()
+
+    /**
+     * Locks if the time ran out while Vault was paused, or if the phone slept since Vault was last in
+     * sight (it only sleeps with the screen off, and screen off always locks). Run before anything is
+     * shown or filled, because Android can hold back both the timer and the screen-off notice.
+     */
+    fun checkExpiry(ctx: Context) {
+        if (!unlocked || leftAt == 0L) return
+        val after = VaultApp.prefs(ctx).lockAfterSec
+        val timeUp = after >= 0 && SystemClock.elapsedRealtime() - leftAt >= after * 1000L
+        val sleptSince = slept() - sleptAt > 2000
+        if (timeUp || sleptSince) lock(ctx)
+    }
 
     /** Vault went out of sight (the app, or the fill screen). Locks after the chosen time. */
     fun left(ctx: Context) {
         appContext = ctx.applicationContext
         leftAt = SystemClock.elapsedRealtime()
+        sleptAt = slept()
         main.removeCallbacks(lockLater)
         if (!unlocked) return
         val after = VaultApp.prefs(ctx).lockAfterSec
@@ -203,8 +251,7 @@ object Session {
     /** Vault is back in sight: lock first if the time ran out while the process was frozen. */
     fun returned(ctx: Context) {
         main.removeCallbacks(lockLater)
-        val after = VaultApp.prefs(ctx).lockAfterSec
-        if (unlocked && leftAt > 0 && after >= 0 && SystemClock.elapsedRealtime() - leftAt >= after * 1000L) lock(ctx)
+        checkExpiry(ctx)
         leftAt = 0
     }
 

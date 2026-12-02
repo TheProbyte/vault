@@ -93,7 +93,7 @@ object Importer {
                     for (k in 0 until ua.length()) {
                         val u = ua.getJSONObject(k)
                         val v = str(u, "uri")
-                        if (v.isNotEmpty()) l.uris.add(LoginUri(v, matchOf(if (u.isNull("match")) null else u.opt("match"))))
+                        if (v.isNotEmpty()) l.uris.add(Domains.fromGoogleAndroid(v) ?: LoginUri(v, matchOf(if (u.isNull("match")) null else u.opt("match"))))
                     }
                 }
                 bl.optJSONArray("fido2Credentials")?.let { pa -> for (k in 0 until pa.length()) l.passkeys.add(pa.getJSONObject(k)) }
@@ -149,10 +149,10 @@ object Importer {
             fun at(i: Int) = if (i >= 0 && i < r.size) r[i] else ""
             if (r.all { it.isBlank() }) continue
             val url = at(cUrl)
-            val name = at(cName).ifEmpty { Domains.displayHost(url) }
+            val name = at(cName).ifEmpty { Domains.fromGoogleAndroid(url)?.let { Domains.displayHost(it.value) } ?: Domains.displayHost(url) }
             val item = Item(kind = Kind.LOGIN, name = name, notes = at(cNote))
             val l = Login(at(cUser), at(cPass))
-            if (url.isNotEmpty()) l.uris.add(LoginUri(url))
+            if (url.isNotEmpty()) l.uris.add(Domains.fromGoogleAndroid(url) ?: LoginUri(url))
             item.login = l
             if (!seen.add(dupKey(item))) { skipped++; continue }
             out.add(item)

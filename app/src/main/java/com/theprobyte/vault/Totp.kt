@@ -32,7 +32,14 @@ class Totp(val secret: ByteArray, val digits: Int = 6, val period: Int = 30, val
 
     companion object {
         /** Reads what's saved in a login's 2FA field, or null if it isn't a usable TOTP secret. */
-        fun parse(text: String): Totp? {
+        fun parse(text: String): Totp? = try {
+            parseOrThrow(text)
+        } catch (e: Exception) {
+            // A malformed address is just "not a code", never a crash.
+            null
+        }
+
+        private fun parseOrThrow(text: String): Totp? {
             val t = text.trim()
             if (t.isEmpty()) return null
             if (t.startsWith("otpauth://", ignoreCase = true)) {

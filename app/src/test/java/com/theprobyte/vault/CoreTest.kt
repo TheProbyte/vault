@@ -284,4 +284,49 @@ class CoreTest {
         assertEquals(5, i.history.size)
         assertEquals("p7", i.history[0].password)
     }
+
+    // ---- Security fixes ----
+
+    @Test fun changingPasswordMakesANewKey() {
+        val (file, oldKey) = VaultFile.create("old".toCharArray(), sample().toBytes(), FAST())
+        val oldBackup = VaultFile.decode(file.backup(oldKey).encode())
+        val (nf, newKey) = VaultFile.rekey(file, oldKey, "new".toCharArray())
+        assertFalse(oldKey.contentEquals(newKey))
+        // The old backup's key (what a leaked backup + old password would give) can't open the new vault.
+        val leaked = oldBackup.unlockWithPassword("old".toCharArray())
+        try { VaultFile.decode(nf.encode()).readItems(leaked); fail() } catch (e: VaultFile.Damaged) {}
+        val k = VaultFile.decode(nf.encode()).unlockWithPassword("new".toCharArray())
+        assertEquals(2, VaultData.fromBytes(VaultFile.decode(nf.encode()).readItems(k)).items.size)
+        assertNull(nf.bioWrapped)
+    }
+
+    @Test fun weakSettingsAreSpotted() {
+        assertTrue(VaultFile.weak(Crypto.Kdf(1024, 1, 1, ByteArray(16))))
+        assertFalse(VaultFile.weak(Crypto.Kdf.fresh()))
+    }
+
+    @Test fun onlyWebAddressesAreSites() {
+        assertNull(Domains.hostOf("android://abc@com.foo.mobile/"))
+        assertNull(Domains.hostOf("ftp://example.com"))
+        assertNull(Domains.hostOf("javascript:alert(1)//example.com"))
+        assertEquals("example.com", Domains.hostOf("example.com/login"))
+        assertEquals("example.com", Domains.hostOf("HTTPS://example.com"))
+        assertFalse(Domains.matches(LoginUri("android://abc@com.foo.mobile/"), "foo.mobile", null))
+        assertFalse(Domains.isWeb("intent://x#Intent;end"))
+    }
+
+    @Test fun googleAppLoginsBecomeAppLogins() {
+        val hash = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { it.toByte() })
+        val u = Domains.fromGoogleAndroid("android://$hash@com.example.bank/")!!
+        assertEquals("androidapp://com.example.bank", u.value)
+        assertEquals((0 until 32).joinToString("") { "%02x".format(it) }, u.certPin)
+        assertTrue(Domains.matches(u, null, "com.example.bank"))
+        val r = Importer.read("name,url,username,password,note\n,android://$hash@com.example.bank/,me,pw,\n", emptyList())
+        assertEquals("androidapp://com.example.bank", r.items[0].login!!.uris[0].value)
+    }
+
+    @Test fun malformedTotpIsNotACrash() {
+        assertNull(Totp.parse("otpauth://totp/x?secret=%ZZ"))
+        assertNull(Totp.parse("otpauth://totp/x?secret=JBSWY3DP&digits=%"))
+    }
 }

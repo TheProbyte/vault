@@ -37,8 +37,10 @@ class VaultAutofillService : AutofillService() {
     }
 
     private fun respond(request: FillRequest): FillResponse? {
+        // The lock timer may have run out while Vault was paused in the background.
+        Session.checkExpiry(this)
         val structure = request.fillContexts.lastOrNull()?.structure ?: return null
-        val form = FormParser.parse(structure)
+        val form = FormParser.parse(structure) { Browsers.trusted(this, it) }
         if (form.pkg == packageName || form.isEmpty()) return null
         if (form.pkg in NEVER_FILL) return null
 
@@ -87,7 +89,7 @@ class VaultAutofillService : AutofillService() {
             var form: FormParser.Form? = null
             // A two-step login arrives as several screens: take the last value seen for each.
             for (ctx in request.fillContexts) {
-                val f = FormParser.parse(ctx.structure)
+                val f = FormParser.parse(ctx.structure) { Browsers.trusted(this, it) }
                 if (form == null || f.webDomain != null) form = f
                 f.usernameValue?.takeIf { it.isNotEmpty() }?.let { user = it }
                 f.passwordValue?.takeIf { it.isNotEmpty() }?.let { pass = it }
@@ -105,7 +107,7 @@ class VaultAutofillService : AutofillService() {
 
     companion object {
         /** Never offered: Vault itself, and the system's own lock and settings screens. */
-        val NEVER_FILL = setOf("com.android.systemui", "com.android.settings", "com.google.android.gms")
+        val NEVER_FILL = setOf("com.android.systemui", "com.android.settings")
 
         private var code = 0
         fun nextCode(): Int = synchronized(this) { ++code }
@@ -146,12 +148,24 @@ object FormParser {
 
     private enum class Kind { USER, PASS, OTP, TEXT, NONE }
 
-    fun parse(s: AssistStructure): Form {
+    /**
+     * [trustWeb] says whether this app may say which website it's showing. Only real browsers may:
+     * any other app could claim to be accounts.google.com. For everyone else Vault ignores the claim
+     * and goes by the app itself.
+     */
+    fun parse(s: AssistStructure, trustWeb: (String) -> Boolean): Form {
         val pkg = s.activityComponent?.packageName.orEmpty()
-        val nodes = ArrayList<AssistStructure.ViewNode>()
+        val nodes = ArrayList<Pair<AssistStructure.ViewNode, String?>>()
+        for (w in 0 until s.windowNodeCount) walk(s.getWindowNodeAt(w).rootViewNode, null, nodes)
+        val kinds = nodes.map { classify(it.first) }
+        val browser = trustWeb(pkg)
+        // In a browser, the site is the one the login fields belong to. Fields from any other site on
+        // the page (an iframe, an ad) are left out, so they never receive this site's login.
         var web: String? = null
-        for (w in 0 until s.windowNodeCount) walk(s.getWindowNodeAt(w).rootViewNode, nodes)
-        for (n in nodes) if (web == null && !n.webDomain.isNullOrEmpty()) web = n.webDomain
+        if (browser) {
+            fun firstDomain(k: Kind) = nodes.indices.firstOrNull { kinds[it] == k && nodes[it].second != null }?.let { nodes[it].second }
+            web = firstDomain(Kind.PASS) ?: firstDomain(Kind.USER) ?: firstDomain(Kind.OTP)
+        }
         val users = ArrayList<AutofillId>()
         val passes = ArrayList<AutofillId>()
         val otps = ArrayList<AutofillId>()
@@ -159,9 +173,11 @@ object FormParser {
         var passVal: String? = null
         var lastText: AssistStructure.ViewNode? = null
         var guessedUser: AssistStructure.ViewNode? = null
-        for (n in nodes) {
+        for ((i, pair) in nodes.withIndex()) {
+            val (n, domain) = pair
+            if (browser && domain != web) continue
             val id = n.autofillId ?: continue
-            when (classify(n)) {
+            when (kinds[i]) {
                 Kind.USER -> { users.add(id); n.autofillValue?.takeIf { it.isText }?.textValue?.toString()?.let { userVal = it } }
                 Kind.PASS -> {
                     passes.add(id)
@@ -178,15 +194,19 @@ object FormParser {
             g.autofillId?.let { users.add(it) }
             g.autofillValue?.takeIf { it.isText }?.textValue?.toString()?.let { userVal = it }
         }
-        return Form(pkg, web?.lowercase(), users, passes, otps, userVal, passVal)
+        // A browser page with no site to go on gets nothing; an app is matched by its package.
+        if (browser && web == null) return Form(pkg, null, emptyList(), emptyList(), emptyList(), null, null)
+        return Form(pkg, web?.lowercase()?.trimEnd('.'), users, passes, otps, userVal, passVal)
     }
 
-    private fun walk(n: AssistStructure.ViewNode?, out: MutableList<AssistStructure.ViewNode>) {
+    /** Every visible text field, with the website it sits in (a frame's domain passes down to its fields). */
+    private fun walk(n: AssistStructure.ViewNode?, inherited: String?, out: MutableList<Pair<AssistStructure.ViewNode, String?>>) {
         if (n == null) return
         if (n.visibility != View.VISIBLE) return
         if (n.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS) return
-        if (n.autofillId != null && n.autofillType == View.AUTOFILL_TYPE_TEXT) out.add(n)
-        for (i in 0 until n.childCount) walk(n.getChildAt(i), out)
+        val domain = n.webDomain?.takeIf { it.isNotEmpty() }?.lowercase() ?: inherited
+        if (n.autofillId != null && n.autofillType == View.AUTOFILL_TYPE_TEXT) out.add(n to domain)
+        for (i in 0 until n.childCount) walk(n.getChildAt(i), domain, out)
     }
 
     private fun has(words: String?, vararg any: String): Boolean {
@@ -237,5 +257,33 @@ object FormParser {
         if (has(words, "pass", "pwd")) return Kind.PASS
         if (has(words, "user", "email", "login", "e-mail")) return Kind.USER
         return if (cls == InputType.TYPE_CLASS_TEXT || cls == InputType.TYPE_CLASS_PHONE) Kind.TEXT else Kind.NONE
+    }
+}
+
+/**
+ * The browsers whose word Vault takes for which website is open. A browser counts only when it's the
+ * real one: preinstalled, or installed from Google Play. Its signing certificate is remembered the
+ * first time, and a browser whose certificate later changes isn't trusted again.
+ */
+object Browsers {
+    val KNOWN = setOf(
+        "com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary",
+        "org.mozilla.firefox", "org.mozilla.firefox_beta", "org.mozilla.fenix", "org.mozilla.focus",
+        "com.brave.browser", "com.microsoft.emmx", "com.vivaldi.browser", "com.opera.browser",
+        "com.sec.android.app.sbrowser", "com.duckduckgo.mobile.android", "app.vanadium.browser",
+    )
+
+    fun trusted(ctx: Context, pkg: String): Boolean {
+        if (pkg !in KNOWN) return false
+        if (!AppCerts.fromTrustedSource(ctx, pkg)) return false
+        val certs = AppCerts.of(ctx, pkg)
+        if (certs.isEmpty()) return false
+        val sp = ctx.getSharedPreferences("browser_pins", Context.MODE_PRIVATE)
+        val pinned = sp.getString(pkg, null)
+        if (pinned == null) {
+            sp.edit().putString(pkg, certs.first()).apply()
+            return true
+        }
+        return pinned in certs
     }
 }

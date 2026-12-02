@@ -201,7 +201,7 @@ object QuickActions {
             if (l.username.isNotEmpty()) out.add(Action("Copy username") { Clip.copy(host, "Username", l.username, sensitive = false); host.note("Username copied") })
             if (l.password.isNotEmpty()) out.add(Action("Copy password") { Clip.copy(host, "Password", l.password); host.note("Password copied$clears") })
             Totp.parse(l.totp)?.let { t -> out.add(Action("Copy code") { Clip.copy(host, "Code", t.code()); host.note("Code copied$clears") }) }
-            l.uris.firstOrNull { Domains.hostOf(it.value) != null }?.let { u ->
+            l.uris.firstOrNull { Domains.isWeb(it.value) }?.let { u ->
                 out.add(Action("Open site") { openSite(host, u.value) })
             }
         }
@@ -214,7 +214,9 @@ object QuickActions {
         return out
     }
 
+    /** Opens a saved website in the browser. Only http and https addresses; anything else is ignored. */
     fun openSite(host: MainActivity, uri: String) {
+        if (!Domains.isWeb(uri)) { host.note("That isn't a web address"); return }
         val u = if (uri.contains("://")) uri else "https://$uri"
         host.launchOutside(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u)))
     }

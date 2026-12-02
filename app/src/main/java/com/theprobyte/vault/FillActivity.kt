@@ -100,6 +100,9 @@ class FillActivity : Activity() {
         card.translationY = 300 * d
         card.animate().translationY(0f).setDuration(280).setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).start()
 
+        Secure.window(this, root)
+        // The lock timer may have run out while Vault was paused: check before filling anything.
+        Session.checkExpiry(this)
         if (Session.unlocked) proceed() else showLock()
     }
 
@@ -208,8 +211,8 @@ class FillActivity : Activity() {
         when (mode) {
             MODE_FILL, MODE_CODE -> {
                 val item = itemId?.let { data.byId(it) }
-                if (item?.login == null || item.deleted != null) return showPick()
-                if (mode == MODE_CODE) fillCode(item) else checkAppThenFill(item)
+                if (item?.login == null || item.deleted != null || !Domains.matches(item, web, pkg)) return showPick()
+                guard(item, remember = false) { if (mode == MODE_CODE) fillCode(item) else fill(item) }
             }
             MODE_SAVE -> showSave()
             else -> showPick()
@@ -217,29 +220,98 @@ class FillActivity : Activity() {
     }
 
     /**
-     * Apps are checked by signing certificate, not just package name: the first fill remembers the
-     * certificate, and a later change is shown before anything is filled.
+     * Every fill passes through here. Websites were already checked (only a real browser may say which
+     * site is open). Apps are checked by signing certificate, not just package name: a look-alike app
+     * can copy a name but not the certificate. A first fill for an app that didn't come from Google Play,
+     * or any login picked by hand for an app, is shown before anything is filled. A changed certificate
+     * needs the master password to fill anyway.
      */
-    private fun checkAppThenFill(item: Item) {
-        if (web != null || pkg.isEmpty()) return fill(item)
-        val u = item.login!!.uris.firstOrNull { Domains.appPackage(it.value) == pkg } ?: return fill(item)
+    private fun guard(item: Item, remember: Boolean, then: () -> Unit) {
+        if (web != null || pkg.isEmpty()) return then()
         val certs = AppCerts.of(this, pkg)
-        val pin = u.certPin
-        if (pin == null) {
-            certs.firstOrNull()?.let { u.certPin = it; Session.save(this) }
-            return fill(item)
+        if (certs.isEmpty()) {
+            header("Can't check this app", "Vault couldn't read ${appLabel(pkg)}'s signature, so it won't fill it.")
+            card.addView(Ui.button(this, "Close", filled = true) { cancel() }, Ui.lp(Ui.WRAP, top = (8 * d).toInt()))
+            return
         }
-        if (pin in certs) return fill(item)
-        header("Check this app", "${appLabel(pkg)} isn't signed the way it was when Vault first filled it. A look-alike app could be asking.")
+        val u = item.login!!.uris.firstOrNull { Domains.appPackage(it.value) == pkg }
+        val pin = u?.certPin
+        when {
+            u == null -> confirmApp(item, null, certs, remember, then)
+            pin == null && AppCerts.fromTrustedSource(this, pkg) -> { u.certPin = certs.first(); Session.save(this); then() }
+            pin == null -> confirmApp(item, u, certs, true, then)
+            pin in certs -> then()
+            else -> changedApp(item, u, certs, then)
+        }
+    }
+
+    /** "Fill <app>?": who the app is and where it came from, before its first fill. */
+    private fun confirmApp(item: Item, u: LoginUri?, certs: List<String>, remember: Boolean, then: () -> Unit) {
+        header("Fill ${appLabel(pkg)}?", "$pkg is ${AppCerts.sourceWords(this, pkg)}. Only fill it if it's the app you meant to sign in to.")
+        val keep = Toggle(this, remember) {}
+        card.addView(Ui.row(this, "Remember this app for ${item.name}", "Vault will check it's the same app every time", keep))
         val row = Ui.hbox(this)
-        row.addView(Ui.button(this, "Don't fill", filled = true) { cancel() })
-        row.addView(View(this), LinearLayout.LayoutParams((10 * d).toInt(), 1))
-        row.addView(Ui.button(this, "Fill anyway", accent = Retro.BRICK) {
-            u.certPin = certs.firstOrNull()
-            Session.save(this)
-            fill(item)
-        })
+        row.addView(Ui.button(this, "Don't fill") { cancel() }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = (10 * d).toInt() })
+        row.addView(Ui.button(this, "Fill", filled = true) {
+            if (keep.on) {
+                if (u != null) u.certPin = certs.first()
+                else item.login!!.uris.add(LoginUri(Domains.APP_SCHEME + pkg, Match.BASE, certs.first()))
+                item.updated = System.currentTimeMillis()
+                Session.save(this)
+            }
+            then()
+        }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
         card.addView(row, Ui.lp(top = (8 * d).toInt()))
+    }
+
+    /** The app's certificate changed since Vault remembered it: warn, and ask for the master password to go on. */
+    private fun changedApp(item: Item, u: LoginUri, certs: List<String>, then: () -> Unit) {
+        header("Check this app", "${appLabel(pkg)} isn't signed the way it was when Vault first filled it. A look-alike app could be asking. It's ${AppCerts.sourceWords(this, pkg)}.")
+        val row = Ui.hbox(this)
+        row.addView(Ui.button(this, "Fill anyway…", accent = Retro.BRICK) {
+            askPassword("Fill anyway", "Type your master password to trust the new ${appLabel(pkg)}") {
+                u.certPin = certs.first()
+                item.updated = System.currentTimeMillis()
+                Session.save(this)
+                then()
+            }
+        }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = (10 * d).toInt() })
+        row.addView(Ui.button(this, "Don't fill", filled = true) { cancel() }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        card.addView(row, Ui.lp(top = (8 * d).toInt()))
+    }
+
+    /** The master password, typed (not the fingerprint), for a decision that deserves it. */
+    private fun askPassword(title: String, sub: String, onOk: () -> Unit) {
+        header(title, sub)
+        val pw = Ui.input(this, "Master password", secret = true, mono = true)
+        val pill = Ui.pill(this, null, pw)
+        card.addView(pill, Ui.lp())
+        val err = Ui.text(this, "", 14f, Fonts.body, Retro.BRICK)
+        card.addView(err, Ui.lp(top = (6 * d).toInt()))
+        val ring = RingView(this)
+        ring.visibility = View.INVISIBLE
+        val row = Ui.hbox(this)
+        var busy = false
+        row.addView(Ui.button(this, "Confirm", filled = true) {
+            if (busy) return@button
+            val chars = CharArray(pw.text.length) { pw.text[it] }
+            if (chars.isEmpty()) { Ui.shake(pill); return@button }
+            busy = true; ring.visibility = View.VISIBLE; ring.spinning = true
+            val app = applicationContext
+            Thread {
+                val ok = try { Session.checkPassword(app, chars) } catch (e: Exception) { false } finally { Crypto.wipe(chars) }
+                runOnUiThread {
+                    busy = false; ring.spinning = false; ring.visibility = View.INVISIBLE
+                    if (ok) onOk() else { err.text = "That's not it"; Ui.shake(pill) }
+                }
+            }.start()
+        })
+        row.addView(ring, LinearLayout.LayoutParams((26 * d).toInt(), (26 * d).toInt()).apply { leftMargin = (14 * d).toInt() })
+        row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        row.addView(Ui.link(this, "Cancel", Retro.DIM) { cancel() })
+        card.addView(row, Ui.lp(top = (12 * d).toInt()))
+        pw.requestFocus()
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
     }
 
     private fun presentation(title: String): Presentations {
@@ -313,14 +385,19 @@ class FillActivity : Activity() {
                 Ui.pressable(col, 0.97f)
                 col.setOnClickListener { v ->
                     Buzz.buzz(v, Buzz.Kind.CONFIRM)
-                    if (canRemember && remember.on && !Domains.matches(it, web, pkg)) {
-                        val l = it.login!!
-                        if (web != null) l.uris.add(LoginUri("https://${web}"))
-                        else l.uris.add(LoginUri(Domains.APP_SCHEME + pkg, Match.BASE, AppCerts.of(this, pkg).firstOrNull()))
-                        it.updated = System.currentTimeMillis()
-                        Session.save(this)
+                    val go = { if (otps.isNotEmpty() && users.isEmpty() && passes.isEmpty()) fillCode(it) else fill(it) }
+                    if (web != null) {
+                        // A real browser told Vault the site, and you chose this login for it.
+                        if (remember.on && !Domains.matches(it, web, pkg)) {
+                            it.login!!.uris.add(LoginUri("https://$web"))
+                            it.updated = System.currentTimeMillis()
+                            Session.save(this)
+                        }
+                        go()
+                    } else {
+                        // An app: always checked (and shown first, if it's new for this login).
+                        guard(it, remember.on, go)
                     }
-                    if (otps.isNotEmpty() && users.isEmpty() && passes.isEmpty()) fillCode(it) else fill(it)
                 }
                 list.addView(col, Ui.lp())
             }
