@@ -263,7 +263,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     private fun buildSetup() {
         setup.removeAllViews()
         val prefs = VaultApp.prefs(context)
-        if (Session.demo || prefs.setupHidden || Session.data?.live().isNullOrEmpty() || search.text.isNotEmpty()) { setup.visibility = View.GONE; return }
+        if (Session.demo || Session.data?.live().isNullOrEmpty() || search.text.isNotEmpty()) { setup.visibility = View.GONE; return }
         val autofill = context.getSystemService(AutofillManager::class.java)?.hasEnabledAutofillServices() == true
         val steps = listOf(
             Triple("Turn on autofill", autofill) { host.launchOutside(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).setData(android.net.Uri.parse("package:${context.packageName}"))) },
@@ -272,7 +272,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
             Triple("Save a backup", prefs.lastBackupAt > 0) { Backups.saveCopy(host) },
         )
         val done = steps.count { it.second }
-        if (done == steps.size) { setup.visibility = View.GONE; return }
+        if (done == steps.size || prefs.setupHidden) { backupReminder(); return }
         setup.visibility = View.VISIBLE
         val card = Ui.vbox(context)
         card.background = Glass(22 * d, d)
@@ -300,6 +300,25 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
             card.addView(r, Ui.lp())
         }
         setup.addView(card, Ui.lp())
+    }
+
+    /** Once set up: a quiet nudge when there's been no backup in two weeks, or automatic backups stopped working. */
+    private fun backupReminder() {
+        val prefs = VaultApp.prefs(context)
+        val days = if (prefs.lastBackupAt == 0L) -1 else ((System.currentTimeMillis() - prefs.lastBackupAt) / 86_400_000).toInt()
+        val text = when {
+            prefs.backupError != null -> prefs.backupError!! + " · tap to fix"
+            days >= 14 -> "No backup in $days days · tap to save one"
+            else -> null
+        }
+        if (text == null) { setup.visibility = View.GONE; return }
+        setup.visibility = View.VISIBLE
+        val r = Ui.row(context, "Backup", text, Ui.text(context, "›", 20f, Fonts.body, Retro.DIM)) {
+            if (prefs.backupError != null) host.push(SettingsPageScreen(host, SettingsPage.BACKUP, "auto")) else Backups.saveCopy(host)
+        }
+        r.background = Glass(22 * d, d)
+        r.setPadding((18 * d).toInt(), (12 * d).toInt(), (14 * d).toInt(), (12 * d).toInt())
+        setup.addView(r, Ui.lp())
     }
 
     // ---- Swipe to copy ----

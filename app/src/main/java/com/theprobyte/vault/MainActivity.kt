@@ -166,6 +166,37 @@ class MainActivity : Activity() {
         else if (stack.lastOrNull() is SettingsScreen) stack.last().onShown()
     }
 
+    // ---- Locking when left untouched while open ----
+
+    private var lastTouch = android.os.SystemClock.elapsedRealtime()
+    private val idleCheck = object : Runnable {
+        override fun run() {
+            val mins = VaultApp.prefs(this@MainActivity).idleLockMin
+            if (mins > 0 && Session.unlocked && android.os.SystemClock.elapsedRealtime() - lastTouch > mins * 60_000L) {
+                Session.lock(this@MainActivity)
+                note("Locked after $mins minutes untouched")
+            }
+            root.postDelayed(this, 20_000)
+        }
+    }
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        lastTouch = android.os.SystemClock.elapsedRealtime()
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lastTouch = android.os.SystemClock.elapsedRealtime()
+        root.removeCallbacks(idleCheck)
+        root.postDelayed(idleCheck, 20_000)
+    }
+
+    override fun onPause() {
+        root.removeCallbacks(idleCheck)
+        super.onPause()
+    }
+
     override fun onStop() {
         super.onStop()
         if (!picking && !isChangingConfigurations) Session.left(this)
@@ -341,6 +372,11 @@ class MainActivity : Activity() {
     fun openFile(type: String = "*/*", onPicked: (Uri?) -> Unit) {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type)
         launch(i, onPicked)
+    }
+
+    /** A folder, for automatic backups. */
+    fun openFolder(onPicked: (Uri?) -> Unit) {
+        launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), onPicked)
     }
 
     fun createFile(name: String, onPicked: (Uri?) -> Unit) {

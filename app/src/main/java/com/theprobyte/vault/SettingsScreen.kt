@@ -33,14 +33,17 @@ object SettingsIndex {
         Entry(SettingsPage.AUTOFILL, "chrome", "Chrome", "browser chrome autofill another service"),
         Entry(SettingsPage.AUTOFILL, "hide", "Hide sites until unlocked", "privacy locked sites index dropdown"),
         Entry(SettingsPage.SECURITY, "lock", "Lock after leaving Vault", "lock timeout minutes screen off auto"),
+        Entry(SettingsPage.SECURITY, "idle", "Lock if left untouched", "idle untouched lock minutes open"),
         Entry(SettingsPage.SECURITY, "finger", "Fingerprint unlock", "biometric fingerprint face unlock"),
         Entry(SettingsPage.SECURITY, "master", "Change master password", "master password change key"),
         Entry(SettingsPage.SECURITY, "now", "Lock now", "lock now"),
         Entry(SettingsPage.FEEL, "clip", "Clear the clipboard after", "clipboard copy clear seconds"),
         Entry(SettingsPage.FEEL, "buzz", "Vibration", "haptics vibration buzz ripple"),
         Entry(SettingsPage.FEEL, "search", "Open in search", "search keyboard start open"),
+        Entry(SettingsPage.BACKUP, "auto", "Automatic backups", "backup automatic folder daily copies"),
         Entry(SettingsPage.BACKUP, "save", "Save a copy", "backup save export drive file"),
         Entry(SettingsPage.BACKUP, "import", "Import from Bitwarden or Google", "import bitwarden google csv json"),
+        Entry(SettingsPage.HELP, "update", "Check for updates", "update new version release download install"),
         Entry(SettingsPage.HELP, "demo", "Demo vault", "demo try screenshot fake sample"),
         Entry(SettingsPage.HELP, "shots", "Allow screenshots until Vault locks", "screenshot bug report"),
         Entry(SettingsPage.HELP, "crash", "Crash log", "crash log error bug claude"),
@@ -149,6 +152,11 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
         val autofillOn = am?.hasEnabledAutofillServices() == true
         val trash = Session.data?.trash().orEmpty()
         val groups = ArrayList<View>()
+        val health = Health.check(Session.data?.items.orEmpty())
+        groups.add(SettingsUi.group(context, listOf(
+            SettingsUi.link(context, "Password health", if (health.problems == 0) "${health.score} of 100 · everything looks good"
+                else "${health.score} of 100 · ${health.problems} to look at") { host.push(HealthScreen(host)) },
+        )))
         groups.add(SettingsUi.group(context, listOf(
             SettingsUi.link(context, "Autofill", if (autofillOn) "On ✓ · fills apps and Chrome" else "Off · tap to set up") { host.push(SettingsPageScreen(host, SettingsPage.AUTOFILL)) },
             SettingsUi.link(context, "Locking and security", lockWords()) { host.push(SettingsPageScreen(host, SettingsPage.SECURITY)) },
@@ -244,6 +252,11 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                     lockOpts.indexOfFirst { it.first == prefs.lockAfterSec }.coerceAtLeast(0)) { prefs.lockAfterSec = lockOpts[it].first }
                     .apply { setPadding(0, (14 * d).toInt(), 0, (14 * d).toInt()) }))
                 list.addView(note("Vault always locks when the screen turns off."), Ui.lp())
+                val idleOpts = listOf(0 to "Never", 2 to "2 min", 5 to "5 min", 10 to "10 min")
+                group(keep("idle", Ui.pillsRow(context, "Lock if left untouched", idleOpts.map { it.second },
+                    idleOpts.indexOfFirst { it.first == prefs.idleLockMin }.coerceAtLeast(0)) { prefs.idleLockMin = idleOpts[it].first }
+                    .apply { setPadding(0, (14 * d).toInt(), 0, (14 * d).toInt()) }))
+                list.addView(note("While Vault is open on screen and nothing is touched."), Ui.lp())
                 group(
                     keep("finger", Ui.row(context, "Fingerprint unlock",
                         if (Keys.bioReady(context)) "Adding a new fingerprint turns this off until you unlock with your password" else "Set up a fingerprint in system settings first",
@@ -271,6 +284,13 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                     Toggle(context, prefs.startInSearch) { v -> prefs.startInSearch = v })))
             }
             SettingsPage.BACKUP -> {
+                val auto = AutoBackup.folderName(context)
+                val last = prefs.lastBackupAt
+                val lastWords = if (last == 0L) "No backup yet" else "Last backup " + android.text.format.DateUtils.getRelativeTimeSpanString(last).toString().lowercase()
+                group(keep("auto", if (auto == null) SettingsUi.link(context, "Automatic backups: off", "Pick a folder once; Vault saves a copy there after every change, and keeps 7 daily copies") { AutoBackup.choose(host) }
+                    else Ui.row(context, "Automatic backups: on ✓", (prefs.backupError ?: "Saving to $auto after every change, keeping 7 daily copies") + " · $lastWords",
+                        Ui.link(context, "Stop", Retro.DIM) { AutoBackup.stop(context); host.note("Automatic backups are off"); build() })))
+                list.addView(note("Pick a folder a sync app (or Google Drive's app) keeps off the phone, so the backup survives losing it."), Ui.lp())
                 group(
                     keep("save", SettingsUi.link(context, "Save a copy…", "A .vault file that opens only with your master password. Pick Drive in the file picker to keep it off the phone.") { backup() }),
                     keep("import", SettingsUi.link(context, "Import from Bitwarden or Google…", "Bitwarden: Tools → Export vault → .json. Google: passwords.google.com → Export.") { ImportFlow.start(host) }),
@@ -278,6 +298,10 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                 list.addView(note("Save a new copy after big changes, and after changing your master password."), Ui.lp())
             }
             SettingsPage.HELP -> {
+                group(keep("update", SettingsUi.link(context, "Check for updates", "You have ${BuildInfo.version(context)}. Opens the newest release in your browser; tap the .apk there to install it over this one.") {
+                    host.launchOutside(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/TheProbyte/vault/releases/latest")))
+                }))
+                gap()
                 group(keep("demo", SettingsUi.link(context, if (Session.demo) "You're in the demo vault" else "Show the demo vault",
                     if (Session.demo) "Lock to leave it. Nothing in it is real." else "Made-up logins to try things on, and to take screenshots of. Your vault locks while it's open.") {
                     if (!Session.demo) Session.openDemo(context)
@@ -434,6 +458,7 @@ object ImportFlow {
             if (uri == null) return@openFile
             try {
                 val text = host.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+                if (BitwardenEncrypted.isPasswordProtected(text)) { host.push(ImportPasswordScreen(host, text)); return@openFile }
                 val result = Importer.read(text, Session.data?.items.orEmpty())
                 host.push(ImportScreen(host, result))
             } catch (e: Importer.Unreadable) {

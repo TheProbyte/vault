@@ -158,6 +158,7 @@ object Session {
         VaultFile.writeAtomic(vaultFile(ctx), nf.encode())
         file = nf
         writeIndex(ctx)
+        AutoBackup.soon(ctx)
         changed()
     }
 
@@ -243,6 +244,7 @@ object Session {
     fun lock(ctx: Context) {
         main.removeCallbacks(lockLater)
         if (key == null && data == null) return
+        AutoBackup.flush(ctx)
         key?.let { Crypto.wipe(it) }
         key = null
         data = null

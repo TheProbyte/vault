@@ -359,4 +359,68 @@ class CoreTest {
         assertEquals(3_000L, back.items[2].used)
         assertEquals(1, back.items[2].uses)
     }
+
+    // ---- Password health ----
+
+    @Test fun healthFindsReusedWeakAndOld() {
+        val now = 10L * 365 * 86_400_000
+        fun login(n: String, pw: String, created: Long = now) = Item(name = n, created = created, login = Login("u", pw))
+        val items = listOf(
+            login("A", "kT9#vR2!qWzX8\$mN4p"), login("B", "kT9#vR2!qWzX8\$mN4p"),
+            login("C", "password1"), login("D", "Gq7&xL0@pZr3#Wv9!s", created = now - 3L * 365 * 86_400_000),
+            login("E", "Hy6^cB1*eTn5%Ju8)a"),
+        )
+        val r = Health.check(items, now)
+        assertEquals(1, r.reused.size)
+        assertEquals(listOf("A", "B"), r.reused[0].map { it.name })
+        assertEquals(listOf("C"), r.weak.map { it.name })
+        assertEquals(listOf("D"), r.old.map { it.name })
+        assertEquals(4, r.problems)
+        assertEquals(20, r.score)
+        assertEquals(100, Health.check(emptyList(), now).score)
+    }
+
+    // ---- Bitwarden's password-protected export: the standard pieces against their published vectors ----
+
+    @Test fun pbkdf2Sha256Vector() {
+        // RFC 7914 / widely published: PBKDF2-HMAC-SHA256("password", "salt", 1, 32).
+        assertArrayEquals(hex("120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"),
+            BitwardenEncrypted.pbkdf2Sha256("password".toByteArray(), "salt".toByteArray(), 1))
+    }
+
+    @Test fun hkdfExpandVector() {
+        // RFC 5869 test case 1: the first 32 bytes of OKM from the given PRK and info.
+        val prk = hex("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5")
+        val m = javax.crypto.Mac.getInstance("HmacSHA256")
+        m.init(javax.crypto.spec.SecretKeySpec(prk, "HmacSHA256"))
+        m.update(hex("f0f1f2f3f4f5f6f7f8f9")); m.update(1)
+        assertArrayEquals(hex("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf"), m.doFinal())
+    }
+
+    /** Builds a password-protected export the way Bitwarden does, to check Vault opens it (and refuses a wrong password). */
+    @Test fun passwordProtectedExportOpens() {
+        val salt = "c2FsdHNhbHRzYWx0c2FsdA=="
+        val pw = "export pass"
+        val master = BitwardenEncrypted.pbkdf2Sha256(pw.toByteArray(), salt.toByteArray(), 1000)
+        val enc = BitwardenEncrypted.hkdfExpand(master, "enc")
+        val mac = BitwardenEncrypted.hkdfExpand(master, "mac")
+        fun seal(plain: String): String {
+            val iv = Crypto.random(16)
+            val c = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+            c.init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(enc, "AES"), javax.crypto.spec.IvParameterSpec(iv))
+            val ct = c.doFinal(plain.toByteArray())
+            val m = javax.crypto.Mac.getInstance("HmacSHA256")
+            m.init(javax.crypto.spec.SecretKeySpec(mac, "HmacSHA256")); m.update(iv); m.update(ct)
+            val b = java.util.Base64.getEncoder()
+            return "2." + b.encodeToString(iv) + "|" + b.encodeToString(ct) + "|" + b.encodeToString(m.doFinal())
+        }
+        val inner = fixture()
+        val export = org.json.JSONObject().put("encrypted", true).put("passwordProtected", true).put("salt", salt)
+            .put("kdfType", 0).put("kdfIterations", 1000).put("encKeyValidation_DO_NOT_EDIT", seal("validation"))
+            .put("data", seal(inner)).toString()
+        assertTrue(BitwardenEncrypted.isPasswordProtected(export))
+        val opened = BitwardenEncrypted.decrypt(export, pw.toCharArray())
+        assertEquals(2, Importer.read(opened, emptyList()).logins)
+        try { BitwardenEncrypted.decrypt(export, "nope".toCharArray()); fail() } catch (e: BitwardenEncrypted.WrongPassword) {}
+    }
 }

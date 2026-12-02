@@ -72,6 +72,19 @@ class Prefs(ctx: Context) {
         get() = sp.getLong("lastBackupAt", 0L)
         set(v) = sp.edit().putLong("lastBackupAt", v).apply()
 
+    /** The folder automatic backups go to (a document-tree address), or null when they're off. */
+    var backupTree: String?
+        get() = sp.getString("backupTree", null)
+        set(v) = sp.edit().putString("backupTree", v).apply()
+    var backupError: String?
+        get() = sp.getString("backupError", null)
+        set(v) = sp.edit().putString("backupError", v).apply()
+
+    /** Minutes without a touch before Vault locks while it's open; 0 = never. */
+    var idleLockMin: Int
+        get() = int("idleLockMin", 10)
+        set(v) = put("idleLockMin", v)
+
     /** Open straight into search after unlocking. */
     var startInSearch: Boolean
         get() = bool("startInSearch", false)

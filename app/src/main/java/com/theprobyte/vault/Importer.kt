@@ -52,7 +52,8 @@ object Importer {
     fun bitwarden(text: String, existing: List<Item>): Result {
         val root = try { JSONObject(text) } catch (e: Exception) { throw Unreadable("That file isn't valid JSON") }
         if (root.optBoolean("encrypted")) {
-            throw Unreadable("That's a password-protected export. Export again as .json (not encrypted)")
+            throw Unreadable(if (root.optBoolean("passwordProtected")) "That export needs its password"
+                else "That's an account-locked export. In Bitwarden, export as .json with \"Password protected\" instead")
         }
         val folderNames = HashMap<String, String>()
         root.optJSONArray("folders")?.let { fa ->
@@ -189,5 +190,81 @@ object Importer {
     private fun parseDate(s: String?): Long? {
         if (s.isNullOrEmpty() || s == "null") return null
         return try { java.time.Instant.parse(s).toEpochMilli() } catch (e: Exception) { null }
+    }
+}
+
+/**
+ * Bitwarden's password-protected export ("encrypted": true, "passwordProtected": true): opened on
+ * the phone with the export's own password, so an unencrypted file never has to exist. The format is
+ * Bitwarden's, built from standard pieces: PBKDF2-SHA256 or Argon2id makes a key from the password,
+ * HKDF-Expand splits it into an encryption and a MAC key, and each value is AES-256-CBC with an
+ * HMAC-SHA256 checked before anything is decrypted.
+ */
+object BitwardenEncrypted {
+    class WrongPassword : Exception("wrong password")
+
+    fun isPasswordProtected(text: String): Boolean = try {
+        val o = org.json.JSONObject(text.trimStart('﻿', ' ', '\n', '\r', '\t'))
+        o.optBoolean("encrypted") && o.optBoolean("passwordProtected")
+    } catch (e: Exception) {
+        false
+    }
+
+    /** The export's contents as plain JSON. Slow on purpose (the key stretching); off the main thread. */
+    fun decrypt(text: String, password: CharArray): String {
+        val o = org.json.JSONObject(text.trimStart('﻿', ' ', '\n', '\r', '\t'))
+        val salt = o.getString("salt").toByteArray(Charsets.UTF_8)
+        val iterations = o.optInt("kdfIterations", 600_000)
+        val pw = Crypto.utf8(password)
+        val master = try {
+            when (o.optInt("kdfType", 0)) {
+                0 -> pbkdf2Sha256(pw, salt, iterations)
+                1 -> Crypto.argon2id(pw, java.security.MessageDigest.getInstance("SHA-256").digest(salt),
+                    o.optInt("kdfMemory", 64) * 1024, iterations, o.optInt("kdfParallelism", 4))
+                else -> throw Importer.Unreadable("That export uses a key setting Vault doesn't know")
+            }
+        } finally {
+            Crypto.wipe(pw)
+        }
+        val enc = hkdfExpand(master, "enc")
+        val mac = hkdfExpand(master, "mac")
+        Crypto.wipe(master)
+        try {
+            decryptString(o.getString("encKeyValidation_DO_NOT_EDIT"), enc, mac)
+            return String(decryptString(o.getString("data"), enc, mac), Charsets.UTF_8)
+        } finally {
+            Crypto.wipe(enc); Crypto.wipe(mac)
+        }
+    }
+
+    fun pbkdf2Sha256(password: ByteArray, salt: ByteArray, iterations: Int): ByteArray {
+        val g = org.bouncycastle.crypto.generators.PKCS5S2ParametersGenerator(org.bouncycastle.crypto.digests.SHA256Digest())
+        g.init(password, salt, iterations)
+        return (g.generateDerivedParameters(256) as org.bouncycastle.crypto.params.KeyParameter).key
+    }
+
+    /** HKDF-Expand (RFC 5869) for one 32-byte block, as Bitwarden uses to split its key. */
+    fun hkdfExpand(prk: ByteArray, info: String): ByteArray {
+        val m = javax.crypto.Mac.getInstance("HmacSHA256")
+        m.init(javax.crypto.spec.SecretKeySpec(prk, "HmacSHA256"))
+        m.update(info.toByteArray(Charsets.UTF_8))
+        m.update(1)
+        return m.doFinal()
+    }
+
+    /** One "2.iv|data|mac" value: the MAC is checked first; a wrong password fails here, cleanly. */
+    fun decryptString(s: String, enc: ByteArray, mac: ByteArray): ByteArray {
+        if (!s.startsWith("2.")) throw Importer.Unreadable("That export is in a format Vault doesn't know")
+        val parts = s.substring(2).split('|')
+        if (parts.size != 3) throw Importer.Unreadable("That export looks damaged")
+        val dec = java.util.Base64.getDecoder()
+        val iv = dec.decode(parts[0]); val ct = dec.decode(parts[1]); val tag = dec.decode(parts[2])
+        val m = javax.crypto.Mac.getInstance("HmacSHA256")
+        m.init(javax.crypto.spec.SecretKeySpec(mac, "HmacSHA256"))
+        m.update(iv); m.update(ct)
+        if (!java.security.MessageDigest.isEqual(m.doFinal(), tag)) throw WrongPassword()
+        val c = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+        c.init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(enc, "AES"), javax.crypto.spec.IvParameterSpec(iv))
+        return c.doFinal(ct)
     }
 }
