@@ -18,14 +18,19 @@ object Bloom {
     const val PKG = "tv.latentdiffusion.launcher"
     /** The first Bloom build that keeps Vault up to date. */
     const val FIRST_BUILD = 86L
+    /** The first with "Check for Vault updates" in its Settings › Updates. */
+    const val CHECK_BUILD = 88L
+
+    fun build(ctx: android.content.Context): Long? =
+        try { ctx.packageManager.getPackageInfo(PKG, 0).longVersionCode } catch (e: Exception) { null }
 
     enum class State { MISSING, OLD, READY, ON }
 
     /** MISSING: no Bloom. OLD: Bloom from before it knew Vault. READY: it will update Vault. ON: it has. */
     fun state(ctx: android.content.Context): State {
         val pm = ctx.packageManager
-        val build = try { pm.getPackageInfo(PKG, 0).longVersionCode } catch (e: Exception) { return State.MISSING }
-        if (build < FIRST_BUILD) return State.OLD
+        val have = build(ctx) ?: return State.MISSING
+        if (have < FIRST_BUILD) return State.OLD
         val installer = try { pm.getInstallSourceInfo(ctx.packageName).installingPackageName } catch (e: Exception) { null }
         return if (installer == PKG) State.ON else State.READY
     }
@@ -73,11 +78,13 @@ class UpdatesScreen(host: MainActivity) : Screen(host) {
                 else -> "Update Bloom, and it keeps Vault up to date too" to
                     "Newer Bloom looks for Vault every few hours and installs new versions while you're on the home screen. Until then, the steps below work."
             }
+            val now = if ((Bloom.build(context) ?: 0L) >= Bloom.CHECK_BUILD)
+                " To check right now: in Bloom, Settings › Updates › Check for Vault updates." else ""
             val card = Ui.vbox(context)
             card.background = Glass(22 * d, d).apply { if (bloom != Bloom.State.OLD) rimColor = Retro.withAlpha(Retro.MUSTARD, 0.5f) }
             card.setPadding((18 * d).toInt(), (16 * d).toInt(), (18 * d).toInt(), (16 * d).toInt())
             card.addView(Ui.text(context, head2, 17f, Fonts.bodyMedium), Ui.lp())
-            card.addView(Ui.text(context, body, 14f, Fonts.body, Retro.DIM), Ui.lp(top = (4 * d).toInt()))
+            card.addView(Ui.text(context, if (bloom == Bloom.State.OLD) body else body + now, 14f, Fonts.body, Retro.DIM), Ui.lp(top = (4 * d).toInt()))
             col.addView(card, Ui.lp(bottom = (10 * d).toInt()))
         }
 
