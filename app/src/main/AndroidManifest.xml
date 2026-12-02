@@ -12,6 +12,8 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
         </intent>
+        <!-- Bloom: whether it's the one keeping Vault up to date (Updates page). -->
+        <package android:name="tv.latentdiffusion.launcher" />
     </queries>
 
     <application

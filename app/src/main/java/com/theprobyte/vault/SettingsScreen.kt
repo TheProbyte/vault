@@ -157,7 +157,7 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
         groups.add(SettingsUi.group(context, listOf(
             SettingsUi.link(context, "Password health", if (health.problems == 0) "${health.score} of 100 · everything looks good"
                 else "${health.score} of 100 · ${health.problems} to look at") { host.push(HealthScreen(host)) },
-            SettingsUi.link(context, "Updates", "You have ${BuildInfo.version(context)} · get the latest") { host.push(UpdatesScreen(host)) },
+            SettingsUi.link(context, "Updates", Bloom.summary(context)) { host.push(UpdatesScreen(host)) },
         )))
         groups.add(SettingsUi.group(context, listOf(
             SettingsUi.link(context, "Autofill", if (autofillOn) "On ✓ · fills apps and Chrome" else "Off · tap to set up") { host.push(SettingsPageScreen(host, SettingsPage.AUTOFILL)) },
@@ -302,7 +302,7 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                 list.addView(note("Save a new copy after big changes, and after changing your master password."), Ui.lp())
             }
             SettingsPage.HELP -> {
-                group(keep("update", SettingsUi.link(context, "Updates", "You have ${BuildInfo.version(context)} · get the latest") { host.push(UpdatesScreen(host)) }))
+                group(keep("update", SettingsUi.link(context, "Updates", Bloom.summary(context)) { host.push(UpdatesScreen(host)) }))
                 gap()
                 group(keep("demo", SettingsUi.link(context, if (Session.demo) "You're in the demo vault" else "Show the demo vault",
                     if (Session.demo) "Lock to leave it. Nothing in it is real." else "Made-up logins to try things on, and to take screenshots of. Your vault locks while it's open.") {
