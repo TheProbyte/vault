@@ -3,7 +3,6 @@ build/
 local.properties
 .idea/
 *.iml
-app/src/main/assets/fonts/*.ttf
 # Signing keys and vault exports never go in the repo.
 *.jks
 *.keystore

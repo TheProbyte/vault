@@ -5,11 +5,18 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
 
 ## Build
 
-- GitHub Actions is the only compiler that ships. Every push runs `testReleaseUnitTest`, then builds,
-  signs and publishes a release named `build-N` (versionCode = run number, versionName `0.1.N`).
-- The signing key only ever comes from repo secrets: `KEYSTORE_B64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`,
-  `KEY_PASSWORD`. Never commit a keystore, and never add a fallback key. Without the secrets the workflow stops.
-- Fonts (Fraunces, Outfit, Space Mono) are fetched at build time; they're not in the repo.
+- GitHub Actions is the only compiler that ships. Every push runs `testReleaseUnitTest` and builds; pushes to
+  the default branch are also signed and published as `build-N` (versionCode = run number, versionName `0.1.N`).
+- Gradle never sees the signing key. The `build` job makes an unsigned APK with no secrets; the `release` job
+  signs it with `apksigner` (key from repo secrets `KEYSTORE_B64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`),
+  deletes the key, and publishes with `gh`. Never commit a keystore, never add a fallback key, never add
+  signing to Gradle.
+- No third-party actions. GitHub's own actions are pinned to commit SHAs (keep the `# vX` comment).
+- Every dependency is checked against `gradle/verification-metadata.xml`. After changing dependencies,
+  regenerate it: `./gradlew --write-verification-metadata sha256 testReleaseUnitTest assembleRelease assembleDebug`.
+  The wrapper is pinned by `distributionSha256Sum`.
+- Fonts (Fraunces, Outfit, Space Mono, OFL) live in `app/src/main/assets/fonts/`, taken from google/fonts at a
+  fixed commit (see `OFL-LICENSES.txt`).
 - When a build fails: `gh run view <id> --log-failed` and look for `e: file…` lines.
 - Local check (if an Android SDK is around): `./gradlew testReleaseUnitTest assembleRelease`.
 
@@ -34,8 +41,15 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
 - Never write plaintext vault data to disk. The vault file is written to a temp file then renamed.
 - `allowBackup="false"`, FLAG_SECURE on every window, `IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS` on Vault's own windows,
   `IME_FLAG_NO_PERSONALIZED_LEARNING` on every text field.
-- Autofill: websites match by registrable domain (Public Suffix List in assets), apps by package name plus a
-  pinned signing certificate. The autofill service never decrypts the vault; FillActivity does, per fill.
+- Autofill: only real browsers (`Browsers` in VaultAutofillService.kt: preinstalled or from Play, certificate
+  remembered) may name a website; every other app is matched by package name plus a pinned signing
+  certificate, and every fill goes through `FillActivity.guard`. Websites match by registrable domain
+  (Public Suffix List in assets), only http(s) addresses count as sites, and only fields from the matched
+  site are filled. The autofill service never decrypts the vault; FillActivity does, per fill.
+- Locking: `Session.checkExpiry` runs before anything is shown or filled (Android can hold back timers and
+  the screen-off broadcast while Vault is paused). Copied secrets are cleared by timer, alarm, lock and screen off.
+- Changing the master password makes a new vault key (`VaultFile.rekey`).
+- Every window: `Secure.window` (hide overlay windows, accessibility-sensitive, filter obscured touches).
 - Crypto changes need a JVM unit test in `app/src/test` (see `CoreTest`). Never commit a real export or vault.
 
 ## Where things are

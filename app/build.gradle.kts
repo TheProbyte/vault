@@ -17,27 +17,13 @@ android {
         versionName = "0.1.$buildNumber"
     }
 
-    // Vault is only ever signed with the private key from the repo's secrets. A key committed to the
-    // repo would let anyone sign an update that installs over Vault and reads its data.
-    fun env(name: String) = System.getenv(name)?.takeIf { it.isNotBlank() }
-    val keystore = env("VAULT_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
-    signingConfigs {
-        if (keystore != null) {
-            create("vault") {
-                storeFile = keystore
-                storePassword = env("VAULT_KEYSTORE_PASSWORD")
-                keyAlias = env("VAULT_KEY_ALIAS") ?: "vault"
-                keyPassword = env("VAULT_KEY_PASSWORD") ?: env("VAULT_KEYSTORE_PASSWORD")
-            }
-        }
-    }
+    // Gradle never sees the signing key: CI builds this unsigned, then signs it in a separate job
+    // with the key from repo secrets (see .github/workflows/build.yml).
 
     buildTypes {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Without the secret (a local build) the release is left unsigned and can't be installed.
-            if (keystore != null) signingConfig = signingConfigs.getByName("vault")
         }
     }
 
