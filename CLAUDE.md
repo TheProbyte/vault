@@ -17,6 +17,8 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
   The wrapper is pinned by `distributionSha256Sum`.
 - Fonts (Fraunces, Outfit, Space Mono, OFL) live in `app/src/main/assets/fonts/`, taken from google/fonts at a
   fixed commit (see `OFL-LICENSES.txt`).
+- Built-in logos live in `app/src/main/assets/logos/` (`index.tsv`, `paths.tsv`), made by `tools/logos.py` from a
+  fixed Simple Icons release (CC0; see `LOGOS.txt`). Icons with a license of their own are left out.
 - CI also boots an emulator and screenshots every screen over the demo vault (job `screens`, artifact
   `screens`, plus `crashes.txt`). The hooks that drive it live only in `app/src/debug` (`DebugHooks`,
   `ExtraShots`); release builds get the no-op in `app/src/release`. Add new screens to `.github/screens.sh`.
@@ -59,6 +61,8 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
 - The demo vault (`Session.openDemo`, `DemoData`) is memory only: never saved, never offered to autofill
   or passkeys, and screenshots are allowed only while it's open.
 - Automatic backups (`AutoBackup`) write the same encrypted .vault file to a folder the person picked.
+- Item pictures are made in memory (`Pictures.fromUri`) and kept only inside the vault item; logos are matched
+  on the phone. What was matched or drawn is forgotten on lock (`AppIcons.forget`).
 - Every window: `Secure.window` (hide overlay windows, accessibility-sensitive, filter obscured touches).
 - Crypto changes need a JVM unit test in `app/src/test` (see `CoreTest`). Never commit a real export or vault.
 
@@ -80,12 +84,13 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
 | `ThumbRing.kt` | Hold-and-slide bubbles around the thumb (Bloom's arc), with `Hold.attach` in ListScreen.kt |
 | `Sheet.kt` | `Page` (content + bottom dock), `Sheet` (pull-down-to-close), `HoldPill` (hold to confirm) |
 | `Glyphs.kt` | Hand-drawn line icons and `RoundButton` |
-| `Tile.kt` | An item's tile (app icon or letter), the same in the list and the detail header |
+| `Tile.kt` | An item's tile (picture, logo, app icon or letter), the same in the list, detail header and editor |
 | `Search.kt`, `Health.kt` | Forgiving search; password health (reused, weak, old) |
-| `AutoBackup.kt`, `AppIcons.kt` | Backups to a picked folder (and `Backups.saveCopy`); app icons |
+| `AutoBackup.kt`, `AppIcons.kt` | Backups to a picked folder (and `Backups.saveCopy`); what a tile shows (`AppIcons.forItem`) |
 | `HealthScreen.kt`, `FoldersScreen.kt`, `UnlockScreen.kt` | Password health; folders; the locked dial |
 | `WebAuthn.kt`, `PasskeyService.kt` | Passkeys: keys, signatures, the Credential Manager provider |
 | `QrRead.kt`, `DemoData.kt` | 2FA from a QR screenshot; the demo vault's made-up items |
+| `Logos.kt`, `PictureSheet.kt` | Built-in logos (SVG path reader, matching), your own pictures; the editor's picture picker |
 
 ## Layout rules (thumb first)
 

@@ -67,6 +67,10 @@ class Item(
     /** When it was last copied or filled, and how often: for "Recent" at the bottom of the list. */
     var used: Long = 0L
     var uses: Int = 0
+    /** Your own picture for its tile (a small WebP, as text), kept in the vault like everything else. */
+    var picture: String? = null
+    /** A built-in logo picked for it by hand, or [NO_LOGO] for just the letter; null = found on its own. */
+    var logo: String? = null
 
     /** Copied or filled just now. */
     fun touch(now: Long = System.currentTimeMillis()) { used = now; uses++ }
@@ -135,11 +139,15 @@ class Item(
         o.put("updated", updated)
         if (used > 0) o.put("used", used)
         if (uses > 0) o.put("uses", uses)
+        picture?.let { o.put("picture", it) }
+        logo?.let { o.put("logo", it) }
         deleted?.let { o.put("deleted", it) }
         return o
     }
 
     companion object {
+        const val NO_LOGO = "none"
+
         fun fromJson(o: JSONObject): Item {
             val it = Item(
                 id = o.getString("id"),
@@ -153,6 +161,8 @@ class Item(
             it.updated = o.optLong("updated", it.created)
             it.used = o.optLong("used", 0L)
             it.uses = o.optInt("uses", 0)
+            it.picture = o.optString("picture").ifEmpty { null }
+            it.logo = if (o.has("logo")) o.optString("logo") else null
             it.deleted = if (o.has("deleted")) o.getLong("deleted") else null
             o.optJSONObject("login")?.let { lo ->
                 val l = Login(lo.optString("username"), lo.optString("password"), lo.optString("totp"))

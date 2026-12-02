@@ -9,8 +9,9 @@ import android.text.TextPaint
 import android.view.View
 
 /**
- * An item's tile, the same everywhere (the list's rows, the detail page's header): a dark rounded
- * square with the app's own icon (for app logins) or the first letter in the item's accent.
+ * An item's tile, the same everywhere (the list's rows, the detail page's header): a rounded square
+ * with your own picture, a logo, the app's own icon, or the first letter in the item's accent (see
+ * [AppIcons.forItem] for which).
  */
 object TileArt {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -27,7 +28,8 @@ object TileArt {
             clip.reset()
             clip.addRoundRect(r, radius, radius, Path.Direction.CW)
             c.clipPath(clip)
-            val pad = (r.width() * 0.09f).toInt()
+            // App icons carry their own margins, so they're drawn a little larger; logos and pictures fill the tile.
+            val pad = if (icon is FlatArt) 0 else (r.width() * 0.09f).toInt()
             icon.setBounds(r.left.toInt() - pad, r.top.toInt() - pad, r.right.toInt() + pad, r.bottom.toInt() + pad)
             icon.draw(c)
             c.restore()
@@ -45,12 +47,11 @@ object TileArt {
     }
 }
 
-/** A tile on its own, as a view (the detail page's header). */
+/** A tile on its own, as a view (the detail page's header, the editor's Picture row). Redraw it after a change. */
 class TileView(ctx: Context, private val item: Item) : View(ctx) {
-    private val icon = AppIcons.forItem(ctx, item)
     private val r = RectF()
     override fun onDraw(c: Canvas) {
         r.set(0f, 0f, width.toFloat(), height.toFloat())
-        TileArt.draw(c, r, item, icon, resources.displayMetrics.density)
+        TileArt.draw(c, r, item, AppIcons.forItem(context, item, this), resources.displayMetrics.density)
     }
 }

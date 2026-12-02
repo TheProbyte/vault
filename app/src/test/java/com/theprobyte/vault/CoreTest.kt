@@ -491,4 +491,77 @@ class CoreTest {
         assertNull(AppMatch.best(apps, "Go", emptyList()))
         assertNull(AppMatch.best(apps, "Shop", listOf("app.com")))
     }
+
+    /** Records what a path does, and how far its points reach. */
+    private class Rec : PathSink {
+        val ops = ArrayList<String>()
+        var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE; var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        var endX = 0f; var endY = 0f
+        private fun at(x: Float, y: Float) { minX = minOf(minX, x); maxX = maxOf(maxX, x); minY = minOf(minY, y); maxY = maxOf(maxY, y); endX = x; endY = y }
+        override fun moveTo(x: Float, y: Float) { ops.add("M"); at(x, y) }
+        override fun lineTo(x: Float, y: Float) { ops.add("L"); at(x, y) }
+        override fun cubicTo(x1: Float, y1: Float, x2: Float, y2: Float, x: Float, y: Float) { ops.add("C"); at(x, y) }
+        override fun quadTo(x1: Float, y1: Float, x: Float, y: Float) { ops.add("Q"); at(x, y) }
+        override fun close() { ops.add("Z") }
+    }
+
+    @Test fun svgPathsReadEveryCommand() {
+        val r = Rec()
+        SvgPath.parse("M0 0h24v24H0z", r)
+        assertEquals(listOf("M", "L", "L", "L", "Z"), r.ops)
+        // Packed numbers and arc flags, the way Simple Icons writes them.
+        val a = Rec()
+        SvgPath.parse("M12 0a12 12 0 110 24A12 12 0 0112 0zm-.5.5l1-1", a)
+        assertEquals(12f, a.maxX - 12f, 0.01f)       // the circle reaches x = 24
+        assertEquals(0f, a.minX, 0.01f)
+        assertEquals(24f, a.maxY, 0.01f)
+        assertEquals("M", a.ops[a.ops.size - 2])     // after z, the m starts again from 12,0
+        assertEquals(12.5f, a.endX, 0.001f)
+        assertEquals(-0.5f, a.endY, 0.001f)
+        val q = Rec()
+        SvgPath.parse("M0 0Q5 5 10 0T20 0s5 5 10 0", q)
+        assertEquals(listOf("M", "Q", "Q", "C"), q.ops)
+        assertEquals(30f, q.endX, 0.001f)
+    }
+
+    @Test fun everyBuiltInLogoReads() {
+        val f = listOf("src/main/assets/logos/paths.tsv", "app/src/main/assets/logos/paths.tsv").map { File(it) }.first { it.exists() }
+        var n = 0
+        f.forEachLine { line ->
+            val (slug, d) = line.split('\t', limit = 2)
+            val r = Rec()
+            try { SvgPath.parse(d, r) } catch (e: Exception) { fail("$slug: ${e.message}") }
+            assertTrue(slug, r.ops.isNotEmpty() && r.minX > -1f && r.maxX < 25f && r.minY > -1f && r.maxY < 25f)
+            n++
+        }
+        assertTrue(n > 3000)
+    }
+
+    @Test fun logosMatchStrictly() {
+        val keys = mapOf("instagram" to "instagram", "bookingcom" to "bookingdotcom", "visa" to "visa",
+            "americanexpress" to "americanexpress", "netflix" to "netflix", "passport" to "passport", "x" to "x")
+        assertEquals("instagram", LogoMatch.best(keys, "Insta", listOf("instagram.com")))
+        assertEquals("bookingdotcom", LogoMatch.best(keys, "Trips", listOf("booking.com")))
+        assertEquals("x", LogoMatch.best(keys, "Twitter", listOf("x.com")))
+        assertEquals("americanexpress", LogoMatch.best(keys, "Blue card", emptyList(), "Amex"))
+        assertEquals("visa", LogoMatch.best(keys, "Debit", emptyList(), "VISA"))
+        assertEquals("netflix", LogoMatch.best(keys, "Netflix", emptyList()))
+        // Everyday names and other sites don't get a logo.
+        assertNull(LogoMatch.best(keys, "Passport", emptyList()))
+        assertNull(LogoMatch.best(keys, "Bank", listOf("mybank.com")))
+    }
+
+    @Test fun picturesAndLogosAreKept() {
+        val i = Item(name = "Coffee")
+        i.picture = "UklGRg=="
+        i.logo = "starbucks"
+        val back = Item.fromJson(i.toJson())
+        assertEquals("UklGRg==", back.picture)
+        assertEquals("starbucks", back.logo)
+        val plain = Item.fromJson(Item(name = "Plain").toJson())
+        assertNull(plain.picture)
+        assertNull(plain.logo)
+        val letter = Item(name = "L").apply { logo = Item.NO_LOGO }
+        assertEquals(Item.NO_LOGO, Item.fromJson(letter.toJson()).logo)
+    }
 }

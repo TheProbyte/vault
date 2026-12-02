@@ -54,6 +54,8 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private val newFolder = Ui.input(context, "New folder name")
     private var newFolderPill: View? = null
     private val fav = Toggle(context, draft.favorite) {}
+    private val pictureSub = Ui.text(context, "", 13f, Fonts.body, Retro.DIM)
+    private var pictureTile: TileView? = null
 
     init {
         title.setPadding((4 * d).toInt(), (28 * d).toInt(), 0, (14 * d).toInt())
@@ -138,6 +140,41 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         }, Ui.lp())
         form.addView(nfPill, Ui.lp(top = gap()))
         form.addView(Ui.row(context, "Favorite", "Shows at the top of the list", fav), Ui.lp(top = gap()))
+        form.addView(pictureRow(), Ui.lp())
+    }
+
+    // ---- Picture: a logo, your own photo, or the letter ----
+
+    private fun pictureRow(): View {
+        val r = Ui.hbox(context)
+        r.setPadding(0, (10 * d).toInt(), 0, (10 * d).toInt())
+        val col = Ui.vbox(context)
+        col.addView(Ui.text(context, "Picture", 16f))
+        Ui.detach(pictureSub)
+        col.addView(pictureSub, Ui.lp(top = (2 * d).toInt()))
+        r.addView(col, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        val tile = TileView(context, draft)
+        pictureTile = tile
+        r.addView(tile, LinearLayout.LayoutParams((46 * d).toInt(), (46 * d).toInt()).apply { leftMargin = (12 * d).toInt() })
+        r.isClickable = true
+        Ui.pressable(r, 0.97f)
+        r.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); openPicture() }
+        pictureSub.text = PictureSheet.describe(context, draft)
+        return r
+    }
+
+    /** For the screenshots: the picture sheet, with something searched. */
+    fun showPicture(q: String) { openPicture(); (sheet as? PictureSheet)?.search(q) }
+
+    private fun openPicture() {
+        host.hideKeyboard()
+        if (sheet != null) return
+        // What's typed so far (the name, the site) helps find the right logo.
+        readInto(draft)
+        sheet = PictureSheet.openFor(host, this, draft, {
+            pictureSub.text = PictureSheet.describe(context, draft)
+            pictureTile?.invalidate()
+        }) { sheet = null }
     }
 
     private fun loginForm() {

@@ -118,7 +118,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
             if (at >= 0) page.scroll.smoothScrollTo(0, rows.top + page.content.top + at - (8 * d).toInt())
         }
 
-        rows.icon = { AppIcons.forItem(context, it) }
+        rows.icon = { AppIcons.forItem(context, it, rows) }
         rows.onTap = { item ->
             if (selected.isNotEmpty()) toggle(item)
             else {
@@ -164,6 +164,8 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
             buildChips()
             refill()
             if (first) toTop()
+            // Logos for the list, read in the background; the rows redraw as they come in.
+            Session.data?.live()?.let { AppIcons.preloadLogos(context, it) { rows.invalidate() } }
         } else buildSetup() // autofill may have been switched on while we were away
         // A launcher shortcut, or "start in search", asked for something once the vault is open.
         when (host.takePending() ?: if (revealed && reveal && VaultApp.prefs(context).startInSearch && !startedSearch) "search" else null) {

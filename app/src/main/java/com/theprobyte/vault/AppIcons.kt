@@ -5,23 +5,67 @@ import android.graphics.drawable.Drawable
 import android.util.LruCache
 
 /**
- * The real icons of apps on this phone, read from the phone itself (no internet). An app login
- * (androidapp://…) shows its app's icon; a website login shows the icon of the matching app if it's
- * installed (instagram.com → Instagram, starbucks.com → Starbucks), found by [AppMatch]. Kept in small
- * caches so scrolling the list doesn't look them up again.
+ * What an item's tile shows, first that applies: your own picture; a logo you picked (or just the
+ * letter, if you chose that); the app's real icon for an app login (androidapp://…); the icon of the
+ * matching app on this phone for a website login (instagram.com → Instagram, found by [AppMatch]); a
+ * built-in logo ([Logos]: the site, card brand or name); else the letter. All read from the phone and
+ * the app itself, no internet. Kept in small caches so scrolling doesn't look them up again.
  */
 object AppIcons {
     private val cache = LruCache<String, Any>(200)
     private val NONE = Any()
+    private val pictures = LruCache<String, Drawable>(48)
+    private val logos = HashMap<String, String>()
 
     /** The phone's launchable apps (package, name), read once in the background by [warm]. */
     @Volatile private var apps: List<Pair<String, String>> = emptyList()
     @Volatile private var readAt = 0L
     private val matched = HashMap<String, String>()
 
-    fun forItem(ctx: Context, item: Item): Drawable? {
-        val pkg = packageFor(item) ?: return null
-        return get(ctx, pkg)
+    /** The tile's picture, or null for the letter. [view] is redrawn when a logo's shape has been read. */
+    fun forItem(ctx: Context, item: Item, view: android.view.View? = null): Drawable? {
+        item.picture?.let { pic -> picture(item.id, pic)?.let { return it } }
+        when (val chosen = item.logo) {
+            Item.NO_LOGO -> return null
+            null -> {}
+            else -> return Logos.drawable(ctx, chosen, view)
+        }
+        packageFor(item)?.let { pkg -> get(ctx, pkg)?.let { return it } }
+        val slug = autoLogo(ctx, item) ?: return null
+        return Logos.drawable(ctx, slug, view)
+    }
+
+    private fun picture(id: String, pic: String): Drawable? {
+        val key = id + ":" + pic.hashCode()
+        pictures.get(key)?.let { return it }
+        val bmp = Pictures.decode(pic) ?: return null
+        val dr = PictureDrawable(bmp)
+        pictures.put(key, dr)
+        return dr
+    }
+
+    /** The built-in logo an item gets on its own, if any (remembered until it changes). */
+    fun autoLogo(ctx: Context, item: Item): String? {
+        val uris = item.login?.uris.orEmpty().map { it.value }
+        val key = item.name + "\n" + item.card?.brand.orEmpty() + "\n" + uris.joinToString("\n")
+        logos[key]?.let { return it.ifEmpty { null } }
+        val domains = uris.mapNotNull { Domains.hostOf(it) }.mapNotNull { Domains.registrable(it) }.distinct()
+        val slug = Logos.auto(ctx, item, domains)
+        logos[key] = slug ?: ""
+        return slug
+    }
+
+    /** Reads the logos the list will show, in the background, then [done] (the list redraws). */
+    fun preloadLogos(ctx: Context, items: List<Item>, done: () -> Unit) {
+        val app = ctx.applicationContext
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread {
+            Logos.all(app)
+            main.post {
+                val slugs = items.mapNotNull { if (it.picture != null) null else it.logo?.takeIf { l -> l != Item.NO_LOGO } ?: autoLogo(app, it) }
+                Logos.want(app, slugs.distinct(), done = done)
+            }
+        }.start()
     }
 
     private fun packageFor(item: Item): String? {
@@ -61,8 +105,13 @@ object AppIcons {
         }.start()
     }
 
-    /** Locked: drop what was matched (it names the vault's items). */
-    fun forget() = matched.clear()
+    /** Locked: drop what was matched and drawn (it names the vault's items). */
+    fun forget() {
+        matched.clear()
+        logos.clear()
+        pictures.evictAll()
+        Logos.forget()
+    }
 
     fun get(ctx: Context, pkg: String): Drawable? {
         cache.get(pkg)?.let { return if (it === NONE) null else it as Drawable }

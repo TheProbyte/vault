@@ -24,6 +24,7 @@ object DebugHooks {
             "add_ring" -> { val l = list(); l.postDelayed({ l.demoAddRing() }, 900) }
             "detail" -> { list(); a.push(DetailScreen(a, loginWithCode().id)) }
             "editor" -> { list(); a.push(EditorScreen(a, loginWithCode().id, Kind.LOGIN)) }
+            "picture" -> { list(); val e = EditorScreen(a, loginWithCode().id, Kind.LOGIN); a.push(e); e.postDelayed({ e.showPicture("bank") }, 600) }
             "generator" -> { list(); val e = EditorScreen(a, loginWithCode().id, Kind.LOGIN); a.push(e); e.postDelayed({ e.showGenerator() }, 600) }
             "settings" -> { list(); a.push(SettingsScreen(a)) }
             "settings_security" -> { list(); a.push(SettingsPageScreen(a, SettingsPage.SECURITY)) }

@@ -414,6 +414,12 @@ class MainActivity : Activity() {
         launch(i, onPicked)
     }
 
+    /** A photo or screenshot, through Android's photo picker (it only hands over the one you pick). */
+    fun pickPhoto(onPicked: (Uri?) -> Unit) {
+        val i = Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*")
+        if (i.resolveActivity(packageManager) != null) launch(i, onPicked) else openFile("image/*", onPicked)
+    }
+
     /** A folder, for automatic backups. */
     fun openFolder(onPicked: (Uri?) -> Unit) {
         launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), onPicked)
