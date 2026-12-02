@@ -1,0 +1,77 @@
+name: Build APK
+
+# Every push tests, builds, signs and publishes a release named build-N.
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+
+      # The crypto is tested before anything is built: a crypto bug looks fine until the vault won't open.
+      - name: Test
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testReleaseUnitTest
+
+      - name: Fetch fonts (Fraunces, Outfit, Space Mono from Google Fonts)
+        run: |
+          mkdir -p app/src/main/assets/fonts
+          fetch() {
+            url=$(curl -fsSL -H "Authorization: Bearer ${{ github.token }}" \
+              "https://api.github.com/repos/google/fonts/contents/ofl/$1" \
+              | jq -r '[.[] | select(.name|endswith(".ttf")) | select(.name|test("Italic")|not)] | ((map(select(.name|test("\\[|-Regular"))) + .)[0].download_url)')
+            echo "$1 -> $url"
+            [ -n "$url" ] && [ "$url" != "null" ] && curl -fsSL "$url" -o "app/src/main/assets/fonts/$2" || { echo "could not fetch $1"; exit 1; }
+          }
+          fetch fraunces Fraunces.ttf
+          fetch outfit Outfit.ttf
+          fetch spacemono SpaceMono.ttf
+          ls -la app/src/main/assets/fonts
+
+      - name: Signing key from repo secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::No KEYSTORE_B64 secret. Vault is never signed with a shared key. Add KEYSTORE_B64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD under Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/vault.jks"
+          echo "VAULT_KEYSTORE=$RUNNER_TEMP/vault.jks" >> "$GITHUB_ENV"
+
+      - name: Build
+        env:
+          VAULT_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          VAULT_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          VAULT_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/release/app-release.apk Vault-0.1.${{ github.run_number }}.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Vault 0.1.${{ github.run_number }}
+          body: Tap the .apk below to download and install. It installs over the previous version and keeps your vault.
+          files: Vault-*.apk
+          make_latest: "true"

@@ -1,0 +1,134 @@
+package com.theprobyte.vault
+
+import android.content.Context
+import android.content.pm.PackageManager
+import android.hardware.biometrics.BiometricManager
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.security.keystore.KeyProperties
+import android.security.keystore.StrongBoxUnavailableException
+import java.security.KeyStore
+import java.security.MessageDigest
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Keys that live in the phone's secure hardware (Android Keystore) and never leave it.
+ *
+ * The fingerprint key wraps a second copy of the vault key. It only works inside a fingerprint prompt,
+ * and adding a new fingerprint destroys it, so Vault falls back to the master password.
+ *
+ * The index key needs no fingerprint: it seals the small list autofill uses to find matches while
+ * Vault is locked (names and sites only, never passwords), so the file is useless off this phone.
+ */
+object Keys {
+    private const val BIO = "vault.bio.v1"
+    private const val INDEX = "vault.index.v1"
+    private const val GCM = "AES/GCM/NoPadding"
+
+    private fun store(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+    /** Fingerprint (or strong face unlock) is set up and usable. */
+    fun bioReady(ctx: Context): Boolean {
+        val bm = ctx.getSystemService(BiometricManager::class.java) ?: return false
+        return bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    private fun spec(alias: String, bio: Boolean, strongBox: Boolean): KeyGenParameterSpec {
+        val b = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setIsStrongBoxBacked(strongBox)
+        if (bio) {
+            b.setUserAuthenticationRequired(true)
+            b.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+            b.setInvalidatedByBiometricEnrollment(true)
+        }
+        return b.build()
+    }
+
+    private fun generate(ctx: Context, alias: String, bio: Boolean): SecretKey {
+        val strong = ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+        if (strong) {
+            try {
+                val g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+                g.init(spec(alias, bio, true))
+                return g.generateKey()
+            } catch (e: StrongBoxUnavailableException) {
+                // fall through to the regular secure hardware
+            } catch (e: java.security.ProviderException) {
+            }
+        }
+        val g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        g.init(spec(alias, bio, false))
+        return g.generateKey()
+    }
+
+    // ---- Fingerprint key ----
+
+    /** A fresh fingerprint key, ready to wrap the vault key once the prompt passes. */
+    fun bioEncryptCipher(ctx: Context): Cipher {
+        deleteBio()
+        val key = generate(ctx, BIO, bio = true)
+        return Cipher.getInstance(GCM).apply { init(Cipher.ENCRYPT_MODE, key) }
+    }
+
+    /**
+     * The cipher the fingerprint prompt unlocks, for the wrapped copy saved in the vault ([wrapped] = IV ‖
+     * ciphertext). Null when the key is gone, for example after a new fingerprint was added.
+     */
+    fun bioDecryptCipher(wrapped: ByteArray): Cipher? {
+        val key = store().getKey(BIO, null) as? SecretKey ?: return null
+        return try {
+            Cipher.getInstance(GCM).apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, wrapped, 0, 12)) }
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            deleteBio()
+            null
+        }
+    }
+
+    fun wrapWithBio(cipher: Cipher, vaultKey: ByteArray): ByteArray = cipher.iv + cipher.doFinal(vaultKey)
+
+    fun unwrapWithBio(cipher: Cipher, wrapped: ByteArray): ByteArray = cipher.doFinal(wrapped, 12, wrapped.size - 12)
+
+    fun deleteBio() {
+        try { store().deleteEntry(BIO) } catch (e: Exception) {}
+    }
+
+    // ---- Index key ----
+
+    private fun indexKey(ctx: Context): SecretKey =
+        store().getKey(INDEX, null) as? SecretKey ?: generate(ctx, INDEX, bio = false)
+
+    fun sealIndex(ctx: Context, plain: ByteArray): ByteArray {
+        val c = Cipher.getInstance(GCM)
+        c.init(Cipher.ENCRYPT_MODE, indexKey(ctx))
+        return c.iv + c.doFinal(plain)
+    }
+
+    fun openIndex(ctx: Context, sealed: ByteArray): ByteArray {
+        val c = Cipher.getInstance(GCM)
+        c.init(Cipher.DECRYPT_MODE, indexKey(ctx), GCMParameterSpec(128, sealed, 0, 12))
+        return c.doFinal(sealed, 12, sealed.size - 12)
+    }
+}
+
+/** An app's signing certificates, so a sideloaded look-alike with the same package name can't get a login. */
+object AppCerts {
+    /** SHA-256 (hex) of every certificate the app is or was signed with; the newest first. */
+    fun of(ctx: Context, pkg: String): List<String> {
+        return try {
+            val pi = ctx.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+            val si = pi.signingInfo ?: return emptyList()
+            val certs = if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+            certs.map { hex(MessageDigest.getInstance("SHA-256").digest(it.toByteArray())) }.reversed()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+}

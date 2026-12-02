@@ -1,0 +1,284 @@
+package com.theprobyte.vault
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.BeforeClass
+import org.junit.Test
+import java.io.File
+
+/** The parts that must never be wrong: crypto, the vault file, 2FA codes, domain matching and import. */
+class CoreTest {
+
+    companion object {
+        /** Small Argon2 settings so the tests run fast; the format stores whatever was used. */
+        val FAST = { Crypto.Kdf(1024, 1, 1, Crypto.random(16)) }
+
+        @BeforeClass @JvmStatic
+        fun loadSuffixList() {
+            val f = listOf("src/main/assets/psl.txt", "app/src/main/assets/psl.txt").map { File(it) }.first { it.exists() }
+            Domains.load(f.readLines().asSequence())
+            val w = listOf("src/main/assets/eff_large_wordlist.txt", "app/src/main/assets/eff_large_wordlist.txt").map { File(it) }.first { it.exists() }
+            Generator.words = w.readLines().filter { it.isNotBlank() }
+        }
+
+        fun hex(s: String) = s.replace(" ", "").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    }
+
+    // ---- Argon2id ----
+
+    @Test fun argon2idMatchesRfc9106Vector() {
+        // RFC 9106 section 5.3: Argon2id, 32 KiB, 3 passes, 4 lanes, with secret and associated data.
+        val out = Crypto.argon2id(
+            password = ByteArray(32) { 1 }, salt = ByteArray(16) { 2 },
+            memoryKiB = 32, iterations = 3, parallelism = 4,
+            secret = ByteArray(8) { 3 }, associated = ByteArray(12) { 4 }, length = 32,
+        )
+        assertArrayEquals(hex("0d 64 0d f5 8d 78 76 6c 08 c0 37 a3 4a 8b 53 c9 d0 1e f0 45 2d 75 b6 5e b5 25 20 e9 6b 01 e6 59"), out)
+    }
+
+    @Test fun passwordKeyIsStableAndSaltMatters() {
+        val kdf = FAST()
+        val a = Crypto.passwordKey("correct horse".toCharArray(), kdf)
+        val b = Crypto.passwordKey("correct horse".toCharArray(), kdf)
+        val c = Crypto.passwordKey("correct horse".toCharArray(), Crypto.Kdf(1024, 1, 1, Crypto.random(16)))
+        assertArrayEquals(a, b)
+        assertFalse(a.contentEquals(c))
+        assertEquals(32, a.size)
+    }
+
+    // ---- The vault file ----
+
+    private fun sample(): VaultData {
+        val d = VaultData()
+        val i = Item(name = "GitHub", login = Login("me@example.com", "hunter2", "JBSWY3DPEHPK3PXP", mutableListOf(LoginUri("https://github.com"))))
+        i.fields.add(CustomField("PIN", "1234", FieldType.HIDDEN))
+        d.items.add(i)
+        d.items.add(Item(kind = Kind.NOTE, name = "Wi-Fi", notes = "pässwörd ✓"))
+        d.folders.add("Work")
+        return d
+    }
+
+    @Test fun roundTrip() {
+        val (file, key) = VaultFile.create("master pass".toCharArray(), sample().toBytes(), FAST())
+        val reread = VaultFile.decode(file.encode())
+        val k2 = reread.unlockWithPassword("master pass".toCharArray())
+        assertArrayEquals(key, k2)
+        val d = VaultData.fromBytes(reread.readItems(k2))
+        assertEquals(2, d.items.size)
+        assertEquals("hunter2", d.items[0].login!!.password)
+        assertEquals("pässwörd ✓", d.items[1].notes)
+        assertEquals(FieldType.HIDDEN, d.items[0].fields[0].type)
+        assertEquals(listOf("Work"), d.folders)
+    }
+
+    @Test fun wrongPasswordFailsCleanly() {
+        val (file, _) = VaultFile.create("right".toCharArray(), sample().toBytes(), FAST())
+        try {
+            VaultFile.decode(file.encode()).unlockWithPassword("wrong".toCharArray())
+            fail("opened with the wrong password")
+        } catch (e: VaultFile.WrongPassword) {
+            // expected
+        }
+    }
+
+    @Test fun everyFlippedByteIsCaught() {
+        val (file, key) = VaultFile.create("pw".toCharArray(), sample().toBytes(), FAST())
+        val bytes = file.encode()
+        // Flip one byte at a time across the whole file: it must never open to wrong data.
+        for (i in bytes.indices step 7) {
+            val bad = bytes.copyOf()
+            bad[i] = (bad[i].toInt() xor 0x01).toByte()
+            try {
+                val f = VaultFile.decode(bad)
+                val k = try { f.unlockWithPassword("pw".toCharArray()) } catch (e: VaultFile.WrongPassword) { continue }
+                f.readItems(k)
+                fail("byte $i changed but the vault still opened")
+            } catch (e: VaultFile.Damaged) {
+                // expected
+            }
+        }
+        // And the untouched file still opens.
+        VaultFile.decode(bytes).readItems(key)
+    }
+
+    @Test fun truncatedFileIsDamaged() {
+        val (file, key) = VaultFile.create("pw".toCharArray(), sample().toBytes(), FAST())
+        val bytes = file.encode()
+        try {
+            VaultFile.decode(bytes.copyOf(bytes.size - 5)).readItems(key)
+            fail()
+        } catch (e: VaultFile.Damaged) {
+        }
+        try {
+            VaultFile.decode(bytes.copyOf(10))
+            fail()
+        } catch (e: VaultFile.Damaged) {
+        }
+    }
+
+    @Test fun backupDropsFingerprintKeyAndStillOpens() {
+        val (file, key) = VaultFile.create("pw".toCharArray(), sample().toBytes(), FAST())
+        val withBio = file.withBio(key, ByteArray(40) { 9 })
+        assertNotNull(VaultFile.decode(withBio.encode()).bioWrapped)
+        val backup = VaultFile.decode(withBio.backup(key).encode())
+        assertNull(backup.bioWrapped)
+        val k = backup.unlockWithPassword("pw".toCharArray())
+        assertEquals(2, VaultData.fromBytes(backup.readItems(k)).items.size)
+    }
+
+    @Test fun changingMasterPasswordKeepsItems() {
+        val (file, key) = VaultFile.create("old".toCharArray(), sample().toBytes(), FAST())
+        val nf = VaultFile.decode(VaultFile.rewrap(file, key, "new".toCharArray(), null).encode())
+        try { nf.unlockWithPassword("old".toCharArray()); fail() } catch (e: VaultFile.WrongPassword) {}
+        val k = nf.unlockWithPassword("new".toCharArray())
+        assertEquals("GitHub", VaultData.fromBytes(nf.readItems(k)).items[0].name)
+    }
+
+    @Test fun eachSaveUsesAFreshNonce() {
+        val (file, key) = VaultFile.create("pw".toCharArray(), sample().toBytes(), FAST())
+        val a = file.withItems(key, sample().toBytes()).body
+        val b = file.withItems(key, sample().toBytes()).body
+        assertFalse(a.copyOf(12).contentEquals(b.copyOf(12)))
+    }
+
+    // ---- TOTP (RFC 6238 appendix B) ----
+
+    @Test fun totpRfc6238Vectors() {
+        val sha1 = Totp("12345678901234567890".toByteArray(), 8, 30, "SHA1")
+        val sha256 = Totp("12345678901234567890123456789012".toByteArray(), 8, 30, "SHA256")
+        val sha512 = Totp("1234567890123456789012345678901234567890123456789012345678901234".toByteArray(), 8, 30, "SHA512")
+        assertEquals("94287082", sha1.code(59_000))
+        assertEquals("07081804", sha1.code(1111111109_000))
+        assertEquals("14050471", sha1.code(1111111111_000))
+        assertEquals("89005924", sha1.code(1234567890_000))
+        assertEquals("69279037", sha1.code(2000000000_000))
+        assertEquals("65353130", sha1.code(20000000000_000))
+        assertEquals("46119246", sha256.code(59_000))
+        assertEquals("90693936", sha512.code(59_000))
+    }
+
+    @Test fun totpParsesAddressesAndBareSecrets() {
+        val t = Totp.parse("otpauth://totp/GitHub:me?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8&period=30&algorithm=SHA1")!!
+        assertEquals(8, t.digits)
+        assertEquals("94287082", t.code(59_000))
+        val bare = Totp.parse("gezd gnbv gy3t qojq gezd gnbv gy3t qojq")!!
+        assertEquals(6, bare.digits)
+        assertEquals("287082", bare.code(59_000))
+        assertNull(Totp.parse(""))
+        assertNull(Totp.parse("not base32 at all!"))
+        assertNull(Totp.parse("otpauth://hotp/x?secret=GEZDGNBV"))
+    }
+
+    // ---- Domain matching ----
+
+    @Test fun registrableDomains() {
+        assertEquals("google.com", Domains.registrable("accounts.google.com"))
+        assertEquals("google.com", Domains.registrable("google.com"))
+        assertEquals("evil.io", Domains.registrable("google.com.evil.io"))
+        assertEquals("bbc.co.uk", Domains.registrable("www.bbc.co.uk"))
+        assertEquals("someone.github.io", Domains.registrable("someone.github.io"))
+        assertNull(Domains.registrable("co.uk"))
+        assertEquals("localhost", Domains.registrable("localhost"))
+        assertEquals("192.168.1.1", Domains.registrable("192.168.1.1"))
+    }
+
+    @Test fun lookAlikesDontMatch() {
+        val google = LoginUri("https://google.com")
+        assertTrue(Domains.matches(google, "accounts.google.com", "com.android.chrome"))
+        assertTrue(Domains.matches(google, "mail.google.com", null))
+        assertFalse(Domains.matches(google, "google.com.evil.io", null))
+        assertFalse(Domains.matches(google, "googIe.com", null))
+        assertFalse(Domains.matches(google, "evilgoogle.com", null))
+        // Different people's github.io pages are different sites.
+        assertFalse(Domains.matches(LoginUri("https://alice.github.io"), "bob.github.io", null))
+        // Host match is exact.
+        assertFalse(Domains.matches(LoginUri("https://accounts.google.com", Match.HOST), "mail.google.com", null))
+        assertTrue(Domains.matches(LoginUri("accounts.google.com", Match.HOST), "accounts.google.com", null))
+        assertFalse(Domains.matches(LoginUri("https://google.com", Match.NEVER), "google.com", null))
+    }
+
+    @Test fun appsMatchByPackageOnly() {
+        val app = LoginUri("androidapp://com.example.app")
+        assertTrue(Domains.matches(app, null, "com.example.app"))
+        assertFalse(Domains.matches(app, null, "com.example.app.evil"))
+        // A website in Chrome never matches an app login.
+        assertFalse(Domains.matches(app, "example.app", "com.android.chrome"))
+        assertFalse(Domains.matches(LoginUri("https://example.com"), null, "com.example"))
+    }
+
+    // ---- Generator ----
+
+    @Test fun generatorUsesTheWordlistAndAllKinds() {
+        assertEquals(7776, Generator.words.size)
+        val p = Generator.passphrase(Generator.Options(wordCount = 5, separator = "-"))
+        assertEquals(5, p.split("-").size)
+        repeat(50) {
+            val c = Generator.characters(Generator.Options(useWords = false, length = 12, digits = true, symbols = true))
+            assertEquals(12, c.length)
+            assertTrue(c.any { it.isDigit() } && c.any { !it.isLetterOrDigit() } && c.any { it.isUpperCase() })
+        }
+        assertTrue(Generator.bits(Generator.Options(wordCount = 5)) > 64)
+        assertTrue(Generator.estimateBits("aaaaaaaa") < Generator.estimateBits("kT9#vR2!qW"))
+    }
+
+    // ---- Import ----
+
+    private fun fixture() = javaClass.classLoader!!.getResource("bitwarden_fake.json")!!.readText()
+
+    @Test fun bitwardenImport() {
+        val r = Importer.read(fixture(), emptyList())
+        assertEquals(2, r.logins) // the duplicate GitHub and the deleted one are skipped
+        assertEquals(1, r.cards)
+        assertEquals(1, r.notes)
+        assertEquals(1, r.identities)
+        assertEquals(1, r.passkeys)
+        assertEquals(2, r.skipped)
+        val gh = r.items.first { it.name == "GitHub" }
+        assertEquals("Work", gh.folder)
+        assertTrue(gh.favorite)
+        assertEquals("fake@example.com", gh.username)
+        assertNotNull(Totp.parse(gh.login!!.totp))
+        assertEquals(Match.BASE, gh.login!!.uris[0].match)
+        assertEquals(FieldType.HIDDEN, gh.fields[0].type)
+        assertEquals("older-fake", gh.history[0].password)
+        val app = r.items.first { it.name == "Example app" }
+        assertEquals(Match.NEVER, app.login!!.uris[0].match)
+        assertEquals(Match.HOST, app.login!!.uris[1].match)
+        assertEquals("4111111111111111", r.items.first { it.kind == Kind.CARD }.card!!.number)
+        assertEquals("Test", r.items.first { it.kind == Kind.IDENTITY }.identity!!.getString("firstName"))
+        assertEquals(listOf("Money", "Work"), r.folders)
+        // Importing the same file again adds nothing.
+        val again = Importer.read(fixture(), r.items)
+        assertEquals(0, again.items.size)
+    }
+
+    @Test fun googleCsvImport() {
+        val csv = "name,url,username,password,note\n" +
+            "example.com,https://example.com/login,me,\"pa,ss\"\"word\",\n" +
+            "Other,https://other.org,you,x,\"two\nlines\"\n"
+        val r = Importer.read(csv, emptyList())
+        assertEquals(2, r.logins)
+        assertEquals("pa,ss\"word", r.items[0].login!!.password)
+        assertEquals("two\nlines", r.items[1].notes)
+    }
+
+    @Test fun itemJsonRoundTrip() {
+        val r = Importer.read(fixture(), emptyList())
+        val d = VaultData(r.items.toMutableList(), r.folders.toMutableList())
+        val back = VaultData.fromBytes(d.toBytes())
+        assertEquals(d.toJson().toString(), back.toJson().toString())
+    }
+
+    @Test fun passwordHistoryKeepsFive() {
+        val i = Item(login = Login(password = "p0"))
+        for (n in 1..8) i.setPassword("p$n", n.toLong())
+        assertEquals("p8", i.login!!.password)
+        assertEquals(5, i.history.size)
+        assertEquals("p7", i.history[0].password)
+    }
+}

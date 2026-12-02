@@ -1,0 +1,58 @@
+package com.theprobyte.vault
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** Vault's settings. Nothing secret lives here: only choices like how soon to lock. */
+class Prefs(ctx: Context) {
+    private val sp: SharedPreferences = ctx.getSharedPreferences("vault_settings", Context.MODE_PRIVATE)
+
+    private fun int(k: String, d: Int) = sp.getInt(k, d)
+    private fun bool(k: String, d: Boolean) = sp.getBoolean(k, d)
+    private fun put(k: String, v: Int) = sp.edit().putInt(k, v).apply()
+    private fun put(k: String, v: Boolean) = sp.edit().putBoolean(k, v).apply()
+
+    /** Seconds after leaving Vault before it locks; 0 = right away, -1 = only when the screen turns off. */
+    var lockAfterSec: Int
+        get() = int("lockAfter", 60)
+        set(v) = put("lockAfter", v)
+
+    /** Seconds before a copied password or code is cleared from the clipboard. */
+    var clipboardClearSec: Int
+        get() = int("clipClear", 60)
+        set(v) = put("clipClear", v)
+
+    /** 0 = off, 1 = one buzz, 2 = a ripple (stronger). */
+    var haptics: Int
+        get() = int("haptics", 1)
+        set(v) = put("haptics", v)
+
+    /** Don't keep a list of which sites you use readable while locked (autofill shows "Unlock Vault"). */
+    var hideSitesWhenLocked: Boolean
+        get() = bool("hideSites", false)
+        set(v) = put("hideSites", v)
+
+    /** Allow screenshots until the next lock, for showing a layout bug. Never saved across a lock. */
+    var allowScreenshots = false
+
+    // The generator remembers how you like it.
+    var genWords: Boolean
+        get() = bool("genWords", true)
+        set(v) = put("genWords", v)
+    var genWordCount: Int
+        get() = int("genWordCount", 5)
+        set(v) = put("genWordCount", v)
+    var genLength: Int
+        get() = int("genLength", 20)
+        set(v) = put("genLength", v)
+    var genDigits: Boolean
+        get() = bool("genDigits", true)
+        set(v) = put("genDigits", v)
+    var genSymbols: Boolean
+        get() = bool("genSymbols", true)
+        set(v) = put("genSymbols", v)
+
+    fun genOptions() = Generator.Options(
+        useWords = genWords, wordCount = genWordCount, length = genLength, digits = genDigits, symbols = genSymbols,
+    )
+}
