@@ -75,12 +75,13 @@ class PictureSheet(private val host: MainActivity, private val item: Item, priva
         body.addView(sp, Ui.lp(top = (6 * d).toInt(), bottom = (12 * d).toInt()))
 
         val ways = Ui.hbox(host)
+        // The two short ones take what their words need; From photos takes the rest.
         ways.addView(Ui.button(host, "From photos", filled = true) { fromPhotos() }.apply { minHeight = (52 * d).toInt() },
-            LinearLayout.LayoutParams(0, Ui.WRAP, 1.3f))
+            LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
         ways.addView(Ui.button(host, "Automatic") { choose(null) }.apply { minHeight = (52 * d).toInt() },
-            LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (8 * d).toInt() })
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (8 * d).toInt() })
         ways.addView(Ui.button(host, "Letter") { choose(Item.NO_LOGO) }.apply { minHeight = (52 * d).toInt() },
-            LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (8 * d).toInt() })
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (8 * d).toInt() })
         body.addView(ways, Ui.lp())
         fill()
     }
