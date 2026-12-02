@@ -24,6 +24,8 @@ shot() {
   "$A" shell am start -n com.theprobyte.vault/.MainActivity --es shot "$1" > /dev/null
   sleep "${2:-4}"
   "$A" exec-out screencap -p > "$OUT/$1.png"
+  # The emulator's own picture of its screen too (works even when the phone's screencap can't see the GPU's output).
+  "$A" emu screenrecord screenshot "$PWD/$OUT/$1-emu.png" > /dev/null 2>&1 || true
   echo "shot $1"
 }
 
