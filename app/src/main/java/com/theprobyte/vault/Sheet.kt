@@ -23,7 +23,8 @@ import kotlin.math.abs
 /**
  * A page laid out for one thumb: what you read scrolls in the middle (and sits low when there's not
  * much of it), and everything you press lives in [dock] at the bottom, above the keyboard. Content
- * scrolls under the dock, which fades it out.
+ * scrolls under the dock: it fades out just above it, and the dock is solid behind its buttons, so
+ * nothing shows through them.
  */
 class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
     private val d = resources.displayMetrics.density
@@ -47,8 +48,7 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
         addView(scroll, LayoutParams(Ui.MATCH, Ui.MATCH))
         content.setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
         dock.setPadding((14 * d).toInt(), (26 * d).toInt(), (14 * d).toInt(), (12 * d).toInt())
-        dock.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Retro.withAlpha(Retro.BG, 0f), Retro.withAlpha(Retro.BG, 0.94f), Retro.BG))
+        dock.background = DockFade((22 * d))
         dock.isClickable = true
         addView(dock, LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM))
         dock.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
@@ -56,6 +56,25 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
             if (scroll.paddingBottom != want) scroll.setPadding(0, 0, 0, want)
         }
     }
+}
+
+/** The dock's background: clear at its very top, solid by [fade] pixels down, and solid from there on. */
+private class DockFade(private val fade: Float) : android.graphics.drawable.Drawable() {
+    private val p = Paint()
+    private var shaderFor = -1
+    override fun draw(c: Canvas) {
+        val b = bounds
+        if (shaderFor != b.top) {
+            shaderFor = b.top
+            p.shader = android.graphics.LinearGradient(0f, b.top.toFloat(), 0f, b.top + fade,
+                Retro.withAlpha(Retro.BG, 0f), Retro.BG, android.graphics.Shader.TileMode.CLAMP)
+        }
+        c.drawRect(b, p)
+    }
+    override fun setAlpha(alpha: Int) { p.alpha = alpha }
+    override fun setColorFilter(cf: android.graphics.ColorFilter?) { p.colorFilter = cf }
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
 }
 
 /**
