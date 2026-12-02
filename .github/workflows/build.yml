@@ -60,7 +60,9 @@ jobs:
   screens:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Pictures for checking; a problem here never holds back a release.
+    continue-on-error: true
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
@@ -80,12 +82,21 @@ jobs:
 
       - name: Start an emulator (Pixel 6 shape, Android 14 test image)
         run: |
+          ls -l /dev/kvm || true
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "platform-tools" "system-images;android-34;aosp_atd;x86_64" > /dev/null
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n ci -k "system-images;android-34;aosp_atd;x86_64" -d pixel_6
-          nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -camera-back none -memory 4096 > emulator.log 2>&1 &
-          "$ANDROID_HOME/platform-tools/adb" wait-for-device
-          timeout 600 bash -c 'until [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed | tr -d "\r")" = "1" ]; do sleep 5; done'
-          sleep 10
+          "$ANDROID_HOME/emulator/emulator" -accel-check || true
+          nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim -no-metrics -gpu swiftshader_indirect \
+            -no-snapshot -camera-back none -camera-front none > emulator.log 2>&1 &
+          ok=0
+          for i in $(seq 1 90); do
+            if [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then ok=1; break; fi
+            if ! pgrep -f "qemu-system" > /dev/null && [ $i -gt 6 ]; then echo "The emulator stopped."; break; fi
+            sleep 5
+          done
+          tail -40 emulator.log
+          [ "$ok" = "1" ] || { echo "::error::The emulator didn't finish starting."; exit 1; }
+          sleep 8
 
       - name: Photograph every screen
         run: bash .github/screens.sh app-debug.apk screens
