@@ -67,7 +67,16 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         words.addView(subText, Ui.lp(top = (2 * d).toInt()))
         head.addView(words, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
         col.addView(head, Ui.lp())
-        if (animate && from != null) post { growFrom(from, tile, title, subText) } else parts.add(head)
+        if (animate && from != null) {
+            // Just before the first frame (once sizes are known), start the header where the row was.
+            tile.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    tile.viewTreeObserver.removeOnPreDrawListener(this)
+                    if (tile.width > 0 && title.width > 0) growFrom(from, tile, title, subText)
+                    return true
+                }
+            })
+        } else parts.add(head)
 
         fun add(v: View) { col.addView(v, Ui.lp(bottom = (10 * d).toInt())); parts.add(v) }
 
