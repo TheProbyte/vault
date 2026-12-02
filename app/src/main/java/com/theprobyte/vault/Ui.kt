@@ -318,6 +318,12 @@ class GlassSlider(
     private val pad get() = 12f * d
     private fun frac() = (v - min) / (max - min).toFloat()
 
+    fun set(value: Int) {
+        v = value.coerceIn(min, max)
+        lastTick = v
+        invalidate()
+    }
+
     override fun onDraw(c: Canvas) {
         val cy = height / 2f
         val x0 = pad

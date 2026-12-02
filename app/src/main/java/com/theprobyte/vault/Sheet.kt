@@ -1,0 +1,221 @@
+package com.theprobyte.vault
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import kotlin.math.abs
+
+/**
+ * A page laid out for one thumb: what you read scrolls in the middle (and sits low when there's not
+ * much of it), and everything you press lives in [dock] at the bottom, above the keyboard. Content
+ * scrolls under the dock, which fades it out.
+ */
+class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
+    private val d = resources.displayMetrics.density
+    val scroll = ScrollView(ctx)
+    private val holder = LinearLayout(ctx)
+    val content = Ui.vbox(ctx)
+    val dock = Ui.vbox(ctx)
+
+    init {
+        holder.orientation = LinearLayout.VERTICAL
+        holder.gravity = if (bottomAlign) Gravity.BOTTOM else Gravity.TOP
+        holder.addView(content, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        scroll.isVerticalScrollBarEnabled = false
+        scroll.isFillViewport = true
+        scroll.clipToPadding = false
+        scroll.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        scroll.addView(holder, LayoutParams(Ui.MATCH, Ui.WRAP))
+        addView(scroll, LayoutParams(Ui.MATCH, Ui.MATCH))
+        content.setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
+        dock.setPadding((14 * d).toInt(), (26 * d).toInt(), (14 * d).toInt(), (12 * d).toInt())
+        dock.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Retro.withAlpha(Retro.BG, 0f), Retro.withAlpha(Retro.BG, 0.94f), Retro.BG))
+        dock.isClickable = true
+        addView(dock, LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM))
+        dock.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+            val want = bottom - top
+            if (scroll.paddingBottom != want) scroll.setPadding(0, 0, 0, want)
+        }
+    }
+}
+
+/**
+ * A sheet that slides up from the bottom, like Bloom's picker: a handle at the top, a dark scrim
+ * behind. Pull it down to close (past 100dp, or flicked), otherwise it springs back.
+ */
+@SuppressLint("ViewConstructor")
+open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLayout(ctx) {
+    protected val d = resources.displayMetrics.density
+    val panel = Ui.vbox(ctx)
+    val body = Ui.vbox(ctx)
+    private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+    private var closing = false
+
+    init {
+        setBackgroundColor(Retro.withAlpha(Retro.BG, 0.6f))
+        isClickable = true
+        setOnClickListener { close() }
+        panel.isClickable = true
+        panel.background = Glass(28 * d, d).apply { flatBottom = true }
+        panel.setPadding((20 * d).toInt(), (10 * d).toInt(), (20 * d).toInt(), (20 * d).toInt())
+        val handle = View(ctx)
+        handle.background = GradientDrawable().apply { cornerRadius = 2 * d; setColor(Retro.withAlpha(Retro.INK, 0.25f)) }
+        panel.addView(handle, LinearLayout.LayoutParams((44 * d).toInt(), (4 * d).toInt()).apply {
+            gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = (12 * d).toInt()
+        })
+        panel.addView(body, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        addView(panel, LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM))
+    }
+
+    fun open() {
+        alpha = 0f
+        animate().alpha(1f).setDuration(200).setStartDelay(0).start()
+        panel.translationY = 600 * d
+        panel.animate().translationY(0f).setDuration(360).setStartDelay(0).setInterpolator(DecelerateInterpolator(2.4f)).start()
+    }
+
+    fun close() {
+        if (closing) return
+        closing = true
+        onClosed()
+        panel.animate().translationY(panel.height.toFloat() + 40 * d).setDuration(240).setStartDelay(0).start()
+        animate().alpha(0f).setDuration(240).setStartDelay(0).withEndAction { (parent as? ViewGroup)?.removeView(this) }.start()
+    }
+
+    // ---- Pull down to close ----
+    private var downY = 0f
+    private var downX = 0f
+    private var dragging = false
+    private var vt: VelocityTracker? = null
+
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; dragging = false }
+            MotionEvent.ACTION_MOVE -> {
+                val dy = e.rawY - downY
+                val dx = abs(e.rawX - downX)
+                if (!dragging && dy > slop + 4 * d && dy > dx * 1.4f && e.y > panel.top) {
+                    dragging = true
+                    vt = VelocityTracker.obtain()
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!dragging) return super.onTouchEvent(e)
+        vt?.addMovement(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                val dy = (e.rawY - downY).coerceAtLeast(0f)
+                panel.translationY = dy
+                background?.alpha = (255 * (1f - dy / (panel.height.coerceAtLeast(1)))).toInt().coerceIn(0, 255)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                vt?.computeCurrentVelocity(1000)
+                val v = (vt?.yVelocity ?: 0f) / d
+                vt?.recycle(); vt = null
+                dragging = false
+                if (panel.translationY > 100 * d || v > 900) close()
+                else {
+                    panel.animate().translationY(0f).setDuration(220).setStartDelay(0).setInterpolator(DecelerateInterpolator(2f)).start()
+                    background?.alpha = 255
+                }
+            }
+        }
+        return true
+    }
+}
+
+/**
+ * A pill that needs a hold, for things that can't be taken back in one tap (Move to Trash): after a
+ * short grace a fill sweeps across it, and the action runs when it's full. Let go early and it says so.
+ */
+@SuppressLint("ViewConstructor")
+class HoldPill(ctx: Context, text: String, private val accent: Int, private val ms: Long, private val note: (String) -> Unit,
+               private val onArmed: () -> Unit) : TextView(ctx) {
+    private val d = resources.displayMetrics.density
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rf = RectF()
+    private var k = 0f
+    private var start = 0L
+    private var holding = false
+    private var done = false
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!holding) return
+            val held = System.currentTimeMillis() - start - 160L
+            k = (held.toFloat() / ms).coerceIn(0f, 1f)
+            invalidate()
+            if (k >= 1f) {
+                holding = false; done = true
+                Buzz.buzz(this@HoldPill, Buzz.Kind.LONG)
+                onArmed()
+            } else postOnAnimation(this)
+        }
+    }
+
+    init {
+        this.text = text
+        typeface = Fonts.bodyMedium
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        setTextColor(accent)
+        gravity = Gravity.CENTER
+        setPadding((20 * d).toInt(), (14 * d).toInt(), (20 * d).toInt(), (14 * d).toInt())
+        background = Glass(40 * d, d).apply { rimColor = Retro.withAlpha(accent, 0.45f) }
+    }
+
+    override fun onDraw(c: Canvas) {
+        if (k > 0f) {
+            rf.set(0f, 0f, width * k, height.toFloat())
+            fill.color = Retro.withAlpha(accent, 0.28f)
+            c.save()
+            c.clipRect(rf)
+            rf.set(0f, 0f, width.toFloat(), height.toFloat())
+            c.drawRoundRect(rf, height / 2f, height / 2f, fill)
+            c.restore()
+        }
+        super.onDraw(c)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (done) return true
+                holding = true; start = System.currentTimeMillis()
+                Buzz.buzz(this, Buzz.Kind.SOFT)
+                animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).setStartDelay(0).start()
+                postOnAnimation(tick)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                animate().scaleX(1f).scaleY(1f).setDuration(220).setStartDelay(0).start()
+                if (holding && !done) {
+                    holding = false
+                    if (e.actionMasked == MotionEvent.ACTION_UP) note("Hold to ${text.toString().lowercase().removePrefix("hold to ")}")
+                    k = 0f; invalidate()
+                }
+            }
+        }
+        return true
+    }
+}

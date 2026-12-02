@@ -113,7 +113,11 @@ class Glass(private val radius: Float, private val density: Float, fill: Int = R
         strokeWidth = density
         color = Retro.withAlpha(Retro.INK, 0.14f)
     }
+    private val glint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.3f * density }
+    private var glintTop = Int.MIN_VALUE
     private val r = RectF()
+    /** For sheets along the bottom: only the top corners are round. */
+    var flatBottom = false
     var fill: Int
         get() = bg.color
         set(v) { bg.color = v; invalidateSelf() }
@@ -124,10 +128,18 @@ class Glass(private val radius: Float, private val density: Float, fill: Int = R
     override fun draw(c: Canvas) {
         r.set(bounds)
         r.inset(density / 2f, density / 2f)
-        val rr = minOf(radius, r.height() / 2f)
+        val rr = if (flatBottom) radius else minOf(radius, r.height() / 2f)
+        if (flatBottom) r.bottom += rr
         c.drawRoundRect(r, rr, rr, bg)
         c.drawRoundRect(r, rr, rr, grain)
         c.drawRoundRect(r, rr, rr, rim)
+        // Bloom's glint: a little light catching the top edge, fading down.
+        if (glintTop != bounds.top) {
+            glintTop = bounds.top
+            glint.shader = android.graphics.LinearGradient(0f, bounds.top.toFloat(), 0f, bounds.top + minOf(60f * density, bounds.height().toFloat()),
+                intArrayOf(Retro.withAlpha(Color.WHITE, 0.16f), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
+        }
+        c.drawRoundRect(r, rr, rr, glint)
     }
 
     override fun setAlpha(alpha: Int) { bg.alpha = alpha }

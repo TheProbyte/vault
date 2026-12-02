@@ -37,6 +37,7 @@ class MainActivity : Activity() {
         private set
     private val stack = ArrayList<Screen>()
     private var sessionVersion = -1
+    private var opening = false
     private val onSession: () -> Unit = { sessionChanged() }
 
     /** A file picker or save dialog is open: leaving for it shouldn't lock the vault. */
@@ -118,7 +119,11 @@ class MainActivity : Activity() {
             return
         }
         if (Session.unlocked && top is LockScreen) {
-            replaceAll(ListScreen(this))
+            // The dial's little flourish first, then the list sharpens into view.
+            if (!opening) {
+                opening = true
+                top.opened { opening = false; if (Session.unlocked) replaceAll(ListScreen(this, reveal = true)) }
+            }
             return
         }
         for (s in stack) if (s.isAttachedToWindow) s.onShown()

@@ -24,9 +24,21 @@ object Generator {
         val length: Int = 20,
         val digits: Boolean = true,
         val symbols: Boolean = true,
+        /** A PIN: digits only. */
+        val pin: Boolean = false,
+        val pinLength: Int = 6,
     )
 
-    fun generate(o: Options): String = if (o.useWords && words.isNotEmpty()) passphrase(o) else characters(o)
+    fun generate(o: Options): String = when {
+        o.pin -> pin(o.pinLength)
+        o.useWords && words.isNotEmpty() -> passphrase(o)
+        else -> characters(o)
+    }
+
+    fun pin(length: Int): String {
+        val r = Crypto.rng
+        return String(CharArray(length.coerceIn(4, 16)) { ('0' + r.nextInt(10)) })
+    }
 
     fun passphrase(o: Options): String {
         val r = Crypto.rng
@@ -56,7 +68,7 @@ object Generator {
     }
 
     /** Bits of entropy for the generator's own output. */
-    fun bits(o: Options): Double = if (o.useWords && words.isNotEmpty()) {
+    fun bits(o: Options): Double = if (o.pin) o.pinLength.coerceIn(4, 16) * log2(10.0) else if (o.useWords && words.isNotEmpty()) {
         val n = o.wordCount.coerceIn(3, 12)
         n * log2(words.size.toDouble()) + (if (o.addNumber) log2(10.0 * n) else 0.0)
     } else {

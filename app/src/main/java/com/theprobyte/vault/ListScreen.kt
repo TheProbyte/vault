@@ -14,45 +14,51 @@ import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 
 /**
- * Home: a search pill pinned at the top, chips for kinds and folders, then everything, favorites first
- * and A–Z under letter headers. Tap a row for its details; hold it for quick copies, and slide onto one
- * and let go.
+ * Home. Everything you press is at the bottom, in reach of your thumb: the search pill, the chips for
+ * kinds and folders, Settings and + . The list sits low, favorites first and then A–Z, with a letter
+ * rail along the right edge for long lists. Tap a row for its details; hold it and copies bloom out
+ * around your thumb. Hold + for a new card, note, or the generator.
  */
 @SuppressLint("ViewConstructor")
-class ListScreen(host: MainActivity) : Screen(host) {
+class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Screen(host) {
 
     private val d = resources.displayMetrics.density
+    private val page = Page(context, bottomAlign = true)
     private val search: EditText = Ui.input(context, "Search")
     private val rows = RowsView(context)
-    private val scroll = ScrollView(context)
+    private val rail = AlphaRail(context)
+    private val head = Ui.vbox(context)
+    private val count = Ui.text(context, "", 13f, Fonts.body, Retro.DIM)
     private val empty = Ui.vbox(context)
-    private var chipBox = FrameLayout(context)
-    private var filter = 0 // 0 all, 1 logins, 2 cards, 3 notes, 4 identities, 5+ folders
+    private val chipBox = FrameLayout(context)
+    private var filter = 0
     private var filterNames = listOf<String>()
     private var seen = -1
-    private var menu: ActionMenu? = null
+    private var ring: ThumbRing? = null
+    private var revealed = false
 
     init {
-        val col = Ui.vbox(context)
-        col.setPadding((16 * d).toInt(), (8 * d).toInt(), (16 * d).toInt(), 0)
+        // The top is only for looking: the name and how much is in here.
+        head.addView(Ui.title(context, "Vault", 34f))
+        head.addView(count, Ui.lp(top = (2 * d).toInt()))
+        head.setPadding((6 * d).toInt(), (28 * d).toInt(), 0, (14 * d).toInt())
+        page.content.addView(head, Ui.lp())
+        empty.gravity = Gravity.CENTER
+        page.content.addView(empty, Ui.lp())
+        page.content.addView(rows, Ui.lp())
+        page.content.setPadding((12 * d).toInt(), 0, (30 * d).toInt(), (6 * d).toInt())
 
-        val head = Ui.hbox(context)
-        head.addView(Ui.title(context, "Vault", 32f), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        head.addView(Ui.link(context, "Settings", Retro.DIM) { host.push(SettingsScreen(host)) })
-        val add = Ui.button(context, "+", filled = true) { addNew() }
-        add.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 22f)
-        add.setPadding((16 * d).toInt(), (4 * d).toInt(), (16 * d).toInt(), (6 * d).toInt())
-        head.addView(add, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (6 * d).toInt() })
-        col.addView(head, Ui.lp(bottom = (10 * d).toInt()))
-
+        // The dock: chips, then Settings · search · +.
+        page.dock.addView(chipBox, Ui.lp(bottom = (10 * d).toInt()))
+        val bar = Ui.hbox(context)
+        bar.addView(RoundButton(context, Glyphs.G.GEAR) { host.push(SettingsScreen(host)) })
         search.imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         search.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         val clear = Ui.link(context, "Clear", Retro.DIM) { search.setText(""); host.hideKeyboard() }
@@ -63,47 +69,68 @@ class ListScreen(host: MainActivity) : Screen(host) {
             override fun afterTextChanged(s: Editable?) {
                 clear.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
                 refill()
-                scroll.scrollTo(0, 0)
+                page.scroll.post { page.scroll.fullScroll(View.FOCUS_DOWN) }
             }
         })
         search.setOnEditorActionListener { _, _, _ -> host.hideKeyboard(); true }
-        col.addView(Ui.pill(context, null, search, clear), Ui.lp())
-        col.addView(chipBox, Ui.lp(top = (10 * d).toInt(), bottom = (4 * d).toInt()))
+        val sp = Ui.pill(context, null, search, clear)
+        sp.minimumHeight = (52 * d).toInt()
+        bar.addView(sp, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt(); rightMargin = (10 * d).toInt() })
+        val plus = RoundButton(context, Glyphs.G.PLUS, filled = true) { addNew(Kind.LOGIN) }
+        Hold.attach(plus) { x, y -> openNewRing(x, y) }
+        bar.addView(plus)
+        page.dock.addView(bar, Ui.lp())
+        addView(page, LayoutParams(Ui.MATCH, Ui.MATCH))
 
-        scroll.isVerticalScrollBarEnabled = false
-        scroll.clipToPadding = false
-        scroll.setPadding(0, 0, 0, (96 * d).toInt())
-        scroll.addView(rows, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
-        val body = FrameLayout(context)
-        body.addView(scroll, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
-
-        empty.gravity = Gravity.CENTER
-        empty.setPadding((12 * d).toInt(), (40 * d).toInt(), (12 * d).toInt(), 0)
-        body.addView(empty, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
-        col.addView(body, Ui.lp(h = 0, weight = 1f))
-        addView(col, LayoutParams(Ui.MATCH, Ui.MATCH))
+        // The letter rail along the right edge, in the lower part of the screen where a thumb reaches.
+        addView(rail, LayoutParams((30 * d).toInt(), Ui.WRAP, Gravity.END or Gravity.BOTTOM))
+        page.dock.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ -> placeRail(bottom - top) }
+        rail.onLetter = { l ->
+            val y = rows.topOf(l)
+            if (y >= 0) page.scroll.scrollTo(0, rows.top + page.content.top + y - (8 * d).toInt())
+        }
 
         rows.onTap = { host.push(DetailScreen(host, it.id)) }
-        rows.onHold = { item, x, y -> openMenu(item, x, y) }
-        rows.onHoldMove = { x, y, up -> menu?.track(x, y, up) }
+        rows.onHold = { item, x, y -> openItemRing(item, x, y) }
+        rows.onHoldMove = { x, y, up -> ring?.track(x, y, up) }
+    }
+
+    private fun placeRail(dockH: Int) {
+        val lp = rail.layoutParams as LayoutParams
+        val h = (height * 0.55f).toInt().coerceAtLeast((240 * d).toInt())
+        if (lp.height != h || lp.bottomMargin != dockH) {
+            lp.height = h
+            lp.bottomMargin = dockH
+            rail.layoutParams = lp
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        super.onSizeChanged(w, h, ow, oh)
+        post { placeRail(page.dock.height) }
     }
 
     override fun onShown() {
+        if (reveal && !revealed) {
+            revealed = true
+            Motion.develop(page)
+        }
         if (seen == Session.version) return
+        val first = seen == -1
         seen = Session.version
         buildChips()
         refill()
+        // A long list opens at the bottom, where the dock and your thumb are.
+        if (first) page.scroll.post { page.scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
     override fun onBack(): Boolean {
-        if (menu != null) { closeMenu(); return true }
+        ring?.let { it.close(); return true }
         if (search.text.isNotEmpty()) { search.setText(""); return true }
         return false
     }
 
-    private fun addNew() {
-        host.push(EditorScreen(host, null, Kind.LOGIN))
-    }
+    private fun addNew(k: Kind) = host.push(EditorScreen(host, null, k))
 
     private fun buildChips() {
         val data = Session.data ?: return
@@ -114,21 +141,21 @@ class ListScreen(host: MainActivity) : Screen(host) {
         if (live.any { it.kind == Kind.CARD }) names.add("Cards")
         if (live.any { it.kind == Kind.NOTE }) names.add("Notes")
         if (live.any { it.kind == Kind.IDENTITY }) names.add("Identities")
-        val folders = live.map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted()
-        names.addAll(folders)
+        names.addAll(live.map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted())
         val prev = filterNames.getOrNull(filter)
         filterNames = names
         filter = names.indexOf(prev).coerceAtLeast(0)
         chipBox.removeAllViews()
         if (live.isEmpty()) return
-        chipBox.addView(Ui.pills(context, names, filter) { filter = it; refill(); scroll.scrollTo(0, 0) })
+        chipBox.addView(Ui.pills(context, names, filter) { filter = it; refill(); page.scroll.post { page.scroll.fullScroll(View.FOCUS_DOWN) } })
     }
 
     private fun refill() {
         val data = Session.data ?: return
         val q = search.text.toString().trim().lowercase()
         val f = filterNames.getOrNull(filter) ?: "All"
-        val list = data.live().filter { i ->
+        val live = data.live()
+        val list = live.filter { i ->
             val kindOk = when (f) {
                 "All" -> true
                 "Logins" -> i.kind == Kind.LOGIN
@@ -147,70 +174,145 @@ class ListScreen(host: MainActivity) : Screen(host) {
             for (i in favs) entries.add(RowsView.Entry(null, i))
         }
         var letter = ""
+        val letters = ArrayList<String>()
         for (i in list) {
             if (i.favorite && q.isEmpty()) continue
             val l = i.name.firstOrNull()?.uppercaseChar()?.takeIf { it.isLetter() }?.toString() ?: "#"
-            if (l != letter) { letter = l; entries.add(RowsView.Entry(l, null)) }
+            if (l != letter) { letter = l; letters.add(l); entries.add(RowsView.Entry(l, null)) }
             entries.add(RowsView.Entry(null, i))
         }
         rows.set(entries)
+        rail.set(if (q.isEmpty() && list.size > 25) letters else emptyList())
+        count.text = when (live.size) {
+            0 -> "Empty"
+            1 -> "1 item"
+            else -> "${live.size} items"
+        } + if (q.isNotEmpty() || f != "All") " · ${list.size} shown" else ""
 
         empty.removeAllViews()
-        if (data.live().isEmpty()) {
-            empty.addView(Ui.text(context, "Nothing here yet", 22f, Fonts.display), Ui.lp(Ui.WRAP))
-            empty.addView(Ui.text(context, "Add a login by hand, or bring everything over from Bitwarden.", 15f, Fonts.body, Retro.DIM)
+        if (live.isEmpty()) {
+            empty.addView(Dial(context).apply { keyhole = true }, LinearLayout.LayoutParams((120 * d).toInt(), (120 * d).toInt()).apply { bottomMargin = (20 * d).toInt() })
+            empty.addView(Ui.text(context, "Nothing here yet", 24f, Fonts.display), Ui.lp(Ui.WRAP))
+            empty.addView(Ui.text(context, "Bring everything over from Bitwarden, or tap + to add a login.", 15f, Fonts.body, Retro.DIM)
                 .apply { gravity = Gravity.CENTER }, Ui.lp(Ui.WRAP, top = (6 * d).toInt(), bottom = (18 * d).toInt()))
-            empty.addView(Ui.button(context, "Add a login", filled = true) { addNew() }, Ui.lp(Ui.WRAP))
-            empty.addView(Ui.button(context, "Import from Bitwarden") { ImportFlow.start(host) }, Ui.lp(Ui.WRAP, top = (10 * d).toInt()))
+            empty.addView(Ui.button(context, "Import from Bitwarden", filled = true) { ImportFlow.start(host) }, Ui.lp(Ui.WRAP, bottom = (12 * d).toInt()))
         } else if (entries.isEmpty()) {
-            empty.addView(Ui.text(context, "No matches", 16f, Fonts.body, Retro.DIM), Ui.lp(Ui.WRAP))
+            empty.addView(Ui.text(context, if (q.isNotEmpty()) "Nothing matches “$q”" else "Nothing in $f", 16f, Fonts.body, Retro.DIM), Ui.lp(Ui.WRAP, bottom = (20 * d).toInt()))
         }
         empty.visibility = if (empty.childCount > 0) View.VISIBLE else View.GONE
     }
 
-    // ---- Hold for quick actions ----
+    // ---- Rings around the thumb ----
 
-    private fun openMenu(item: Item, rawX: Float, rawY: Float) {
-        closeMenu()
-        Buzz.buzz(this, Buzz.Kind.LONG)
+    private fun showRing(r: ThumbRing, x: Float, y: Float) {
+        ring?.close()
         host.hideKeyboard()
-        val acts = QuickActions.forItem(host, item)
-        if (acts.isEmpty()) return
-        val m = ActionMenu(context, acts) { closeMenu() }
-        menu = m
-        addView(m, LayoutParams(Ui.MATCH, Ui.MATCH))
-        m.place(rawX, rawY)
+        Buzz.buzz(this, Buzz.Kind.LONG)
+        ring = r
+        addView(r)
+        Motion.blurBehind(page, true)
+        r.openAt(x, y)
     }
 
-    private fun closeMenu() {
-        val m = menu ?: return
-        menu = null
-        m.animate().alpha(0f).setDuration(140).setStartDelay(0).withEndAction { removeView(m) }.start()
+    private fun ringClosed(r: ThumbRing) {
+        if (ring === r) { ring = null; Motion.blurBehind(page, false) }
+    }
+
+    private fun openItemRing(item: Item, x: Float, y: Float) {
+        val acts = QuickActions.ring(host, item)
+        lateinit var r: ThumbRing
+        r = ThumbRing(context, item.name.ifEmpty { "Untitled" }, acts) { ringClosed(r) }
+        showRing(r, x, y)
+    }
+
+    private fun openNewRing(x: Float, y: Float): ThumbRing {
+        lateinit var r: ThumbRing
+        r = ThumbRing(context, "Add", listOf(
+            ThumbRing.Action("New login", Glyphs.G.KEY) { addNew(Kind.LOGIN) },
+            ThumbRing.Action("New card", Glyphs.G.CARD, Retro.ORANGE) { addNew(Kind.CARD) },
+            ThumbRing.Action("New note", Glyphs.G.NOTE, Retro.TEAL) { addNew(Kind.NOTE) },
+            ThumbRing.Action("Generator", Glyphs.G.DICE, Retro.AVOCADO) { GeneratorSheet.openFor(host, this, null) },
+        )) { ringClosed(r) }
+        showRing(r, x, y)
+        return r
     }
 }
 
-/** What a hold on a row offers, also used by the detail screen. */
-object QuickActions {
-    class Action(val label: String, val run: () -> Unit)
-
-    fun forItem(host: MainActivity, item: Item): List<Action> {
-        val out = ArrayList<Action>()
-        val secs = VaultApp.prefs(host).clipboardClearSec
-        val clears = if (secs > 0) " · clears in $secs s" else ""
-        item.login?.let { l ->
-            if (l.username.isNotEmpty()) out.add(Action("Copy username") { Clip.copy(host, "Username", l.username, sensitive = false); host.note("Username copied") })
-            if (l.password.isNotEmpty()) out.add(Action("Copy password") { Clip.copy(host, "Password", l.password); host.note("Password copied$clears") })
-            Totp.parse(l.totp)?.let { t -> out.add(Action("Copy code") { Clip.copy(host, "Code", t.code()); host.note("Code copied$clears") }) }
-            l.uris.firstOrNull { Domains.isWeb(it.value) }?.let { u ->
-                out.add(Action("Open site") { openSite(host, u.value) })
+/**
+ * A hold on a view that opens a [ThumbRing] and keeps following the same finger, so you can slide
+ * onto a bubble without lifting. A quick tap still works as a tap.
+ */
+object Hold {
+    @SuppressLint("ClickableViewAccessibility")
+    fun attach(v: View, open: (Float, Float) -> ThumbRing) {
+        val slop = ViewConfiguration.get(v.context).scaledTouchSlop
+        var ring: ThumbRing? = null
+        var downX = 0f
+        var downY = 0f
+        var lastX = 0f
+        var lastY = 0f
+        val fire = Runnable {
+            v.parent?.requestDisallowInterceptTouchEvent(true)
+            v.animate().scaleX(1f).scaleY(1f).setDuration(160).setStartDelay(0).start()
+            ring = open(lastX, lastY)
+        }
+        v.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    ring = null
+                    downX = e.rawX; downY = e.rawY; lastX = e.rawX; lastY = e.rawY
+                    v.animate().scaleX(0.9f).scaleY(0.9f).setDuration(90).setStartDelay(0).start()
+                    v.postDelayed(fire, 360L)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    lastX = e.rawX; lastY = e.rawY
+                    val r = ring
+                    if (r != null) r.track(e.rawX, e.rawY, false)
+                    else if (kotlin.math.hypot(e.rawX - downX, e.rawY - downY) > slop) v.removeCallbacks(fire)
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.removeCallbacks(fire)
+                    val r = ring
+                    if (r != null) r.track(e.rawX, e.rawY, true)
+                    else {
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(260).setStartDelay(0)
+                            .setInterpolator(android.view.animation.OvershootInterpolator(3f)).start()
+                        if (kotlin.math.hypot(e.rawX - downX, e.rawY - downY) <= slop) v.performClick()
+                    }
+                    ring = null
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.removeCallbacks(fire)
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(200).setStartDelay(0).start()
+                    ring = null
+                }
             }
+            true
+        }
+    }
+}
+
+/** What a hold on an item offers, for the list's ring and the detail screen's "more". */
+object QuickActions {
+    fun copied(host: MainActivity, what: String) {
+        val secs = VaultApp.prefs(host).clipboardClearSec
+        host.note(if (secs > 0) "$what copied · clears in $secs s" else "$what copied")
+    }
+
+    fun ring(host: MainActivity, item: Item): List<ThumbRing.Action> {
+        val out = ArrayList<ThumbRing.Action>()
+        item.login?.let { l ->
+            if (l.password.isNotEmpty()) out.add(ThumbRing.Action("Copy password", Glyphs.G.KEY) { Clip.copy(host, "Password", l.password); copied(host, "Password") })
+            if (l.username.isNotEmpty()) out.add(ThumbRing.Action("Copy username", Glyphs.G.USER, Retro.TEAL) { Clip.copy(host, "Username", l.username, sensitive = false); host.note("Username copied") })
+            Totp.parse(l.totp)?.let { t -> out.add(ThumbRing.Action("Copy code", Glyphs.G.CODE, Retro.ORANGE) { Clip.copy(host, "Code", t.code()); copied(host, "Code") }) }
+            l.uris.firstOrNull { Domains.isWeb(it.value) }?.let { u -> out.add(ThumbRing.Action("Open site", Glyphs.G.GLOBE, Retro.AVOCADO) { openSite(host, u.value) }) }
         }
         item.card?.let { c ->
-            if (c.number.isNotEmpty()) out.add(Action("Copy number") { Clip.copy(host, "Card number", c.number); host.note("Number copied$clears") })
-            if (c.code.isNotEmpty()) out.add(Action("Copy security code") { Clip.copy(host, "Security code", c.code); host.note("Security code copied$clears") })
+            if (c.number.isNotEmpty()) out.add(ThumbRing.Action("Copy number", Glyphs.G.CARD) { Clip.copy(host, "Card number", c.number); copied(host, "Number") })
+            if (c.code.isNotEmpty()) out.add(ThumbRing.Action("Copy security code", Glyphs.G.KEY, Retro.ORANGE) { Clip.copy(host, "Security code", c.code); copied(host, "Security code") })
         }
-        if (item.kind == Kind.NOTE && item.notes.isNotEmpty()) out.add(Action("Copy note") { Clip.copy(host, "Note", item.notes); host.note("Note copied$clears") })
-        out.add(Action("Edit") { host.push(EditorScreen(host, item.id, item.kind)) })
+        if (item.kind == Kind.NOTE && item.notes.isNotEmpty()) out.add(ThumbRing.Action("Copy note", Glyphs.G.COPY) { Clip.copy(host, "Note", item.notes); copied(host, "Note") })
+        out.add(ThumbRing.Action("Edit", Glyphs.G.EDIT, Retro.INK) { host.push(EditorScreen(host, item.id, item.kind)) })
         return out
     }
 
@@ -223,81 +325,73 @@ object QuickActions {
 }
 
 /**
- * The hold menu: glass pills beside your finger. Slide onto one and let go, or lift first and tap.
- * One tick as you reach each pill.
+ * The letter rail: the letters in the list, top to bottom, down the right edge. Slide a thumb along it
+ * to jump; a big letter shows beside your thumb and each new letter ticks.
  */
-@SuppressLint("ViewConstructor")
-class ActionMenu(ctx: Context, private val actions: List<QuickActions.Action>, private val close: () -> Unit) : FrameLayout(ctx) {
+class AlphaRail(ctx: Context) : View(ctx) {
     private val d = resources.displayMetrics.density
-    private val col = Ui.vbox(ctx)
-    private val pills = ArrayList<TextView>()
-    private var hot = -1
-    private val loc = IntArray(2)
-    private val r = Rect()
+    private var letters: List<String> = emptyList()
+    private val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textSize = 11f * d; textAlign = Paint.Align.CENTER }
+    private var active = -1
+    var onLetter: (String) -> Unit = {}
 
-    init {
-        setBackgroundColor(Retro.withAlpha(Retro.BG, 0.45f))
-        isClickable = true
-        setOnClickListener { close() }
-        for ((i, a) in actions.withIndex()) {
-            val t = Ui.text(ctx, a.label, 16f, Fonts.bodyMedium)
-            t.setPadding((20 * d).toInt(), (12 * d).toInt(), (22 * d).toInt(), (12 * d).toInt())
-            t.background = Glass(40 * d, d)
-            t.setOnClickListener { run(i) }
-            Ui.pressable(t)
-            pills.add(t)
-            col.addView(t, Ui.lp(Ui.WRAP, bottom = (8 * d).toInt()))
-        }
-        addView(col, LayoutParams(Ui.WRAP, Ui.WRAP))
-        alpha = 0f
-        animate().alpha(1f).setDuration(160).setStartDelay(0).start()
+    fun set(l: List<String>) {
+        letters = l
+        visibility = if (l.size >= 4) VISIBLE else GONE
+        invalidate()
     }
 
-    /** Puts the pills just beside the finger, kept on screen. */
-    fun place(rawX: Float, rawY: Float) {
-        post {
-            getLocationOnScreen(loc)
-            val x = rawX - loc[0]
-            val y = rawY - loc[1]
-            val w = col.width.toFloat()
-            val h = col.height.toFloat()
-            val left = if (x + 24 * d + w < width) x + 24 * d else (x - 24 * d - w).coerceAtLeast(12 * d)
-            col.x = left.coerceIn(12 * d, width - w - 12 * d)
-            col.y = (y - h / 2).coerceIn(12 * d, height - h - 12 * d)
-            for ((i, p) in pills.withIndex()) {
-                p.translationX = -18 * d
-                p.alpha = 0f
-                p.animate().translationX(0f).alpha(1f).setStartDelay(i * 28L).setDuration(220)
-                    .setInterpolator(android.view.animation.OvershootInterpolator(1.6f)).start()
+    override fun onDraw(c: Canvas) {
+        if (letters.isEmpty()) return
+        val step = height / letters.size.toFloat()
+        for ((i, l) in letters.withIndex()) {
+            p.color = if (i == active) Retro.MUSTARD else Retro.withAlpha(Retro.INK, 0.5f)
+            p.textSize = (if (i == active) 14f else 11f) * d
+            c.drawText(l, width / 2f, step * i + step / 2 + p.textSize * 0.36f, p)
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (letters.isEmpty()) return false
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                val i = ((e.y / height) * letters.size).toInt().coerceIn(0, letters.size - 1)
+                if (i != active) {
+                    active = i
+                    Buzz.buzz(this, Buzz.Kind.SOFT)
+                    onLetter(letters[i])
+                    (parent as? ListScreen)?.let { bubble(it, letters[i], e.rawY) }
+                    invalidate()
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                active = -1
+                invalidate()
+                bubbleView?.animate()?.alpha(0f)?.setDuration(220)?.setStartDelay(150)?.start()
             }
         }
+        return true
     }
 
-    /** The finger is still down from the hold: light up the pill under it, run it on release. */
-    fun track(rawX: Float, rawY: Float, up: Boolean) {
-        var under = -1
-        for ((i, p) in pills.withIndex()) {
-            p.getGlobalVisibleRect(r)
-            r.inset(0, (-4 * d).toInt())
-            if (r.contains(rawX.toInt(), rawY.toInt())) under = i
-        }
-        if (under != hot) {
-            if (hot >= 0) pills[hot].animate().scaleX(1f).scaleY(1f).setDuration(120).setStartDelay(0).start()
-            hot = under
-            if (hot >= 0) {
-                Buzz.buzz(this, Buzz.Kind.TICK)
-                pills[hot].animate().scaleX(1.06f).scaleY(1.06f).setDuration(120).setStartDelay(0).start()
-                (pills[hot].background as? Glass)?.fill = Retro.withAlpha(Retro.MUSTARD, 0.28f)
-            }
-            for ((i, p) in pills.withIndex()) if (i != hot) (p.background as? Glass)?.fill = Retro.withAlpha(Retro.SHEET, 0.97f)
-        }
-        if (up && hot >= 0) run(hot)
-    }
+    private var bubbleView: android.widget.TextView? = null
 
-    private fun run(i: Int) {
-        Buzz.buzz(this, Buzz.Kind.CONFIRM)
-        close()
-        actions[i].run()
+    /** The big letter beside the thumb. */
+    private fun bubble(parent: FrameLayout, l: String, rawY: Float) {
+        val b = bubbleView ?: Ui.text(context, "", 34f, Fonts.display).apply {
+            gravity = Gravity.CENTER
+            background = Glass(36 * d, d)
+            bubbleView = this
+            parent.addView(this, FrameLayout.LayoutParams((72 * d).toInt(), (72 * d).toInt()))
+        }
+        b.text = l
+        val loc = IntArray(2)
+        parent.getLocationOnScreen(loc)
+        b.x = parent.width - 120 * d
+        b.y = (rawY - loc[1] - 36 * d).coerceIn(0f, parent.height - 72 * d)
+        b.animate().cancel()
+        b.alpha = 1f
     }
 }
 
@@ -308,14 +402,16 @@ class RowsView(ctx: Context) : View(ctx) {
     private val d = resources.displayMetrics.density
     private var entries: List<Entry> = emptyList()
     private val tops = ArrayList<Int>()
-    private val headerH = (38 * d).toInt()
-    private val rowH = (66 * d).toInt()
+    private val headerH = (40 * d).toInt()
+    private val rowH = (68 * d).toInt()
     private val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.body; textSize = 16.5f * d; color = Retro.INK }
     private val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.body; textSize = 13.5f * d; color = Retro.DIM }
     private val headPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textSize = 11f * d; color = Retro.DIM; letterSpacing = 0.16f }
     private val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val letterPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.display; textSize = 20f * d; color = Retro.BG; textAlign = Paint.Align.CENTER }
+    private val tileRim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d }
+    private val letterPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.display; textSize = 20f * d; textAlign = Paint.Align.CENTER }
     private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.withAlpha(Retro.INK, 0.06f) }
+    private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.MUSTARD; strokeWidth = 1.4f * d }
     private val clip = Rect()
     private val rf = RectF()
     private var pressed = -1
@@ -332,6 +428,12 @@ class RowsView(ctx: Context) : View(ctx) {
         for (e in list) { tops.add(y); y += if (e.header != null) headerH else rowH }
         requestLayout()
         invalidate()
+    }
+
+    /** Where a letter's header starts, or -1. */
+    fun topOf(letter: String): Int {
+        for ((i, e) in entries.withIndex()) if (e.header == letter) return tops[i]
+        return -1
     }
 
     override fun onMeasure(w: Int, h: Int) {
@@ -358,24 +460,29 @@ class RowsView(ctx: Context) : View(ctx) {
             val e = entries[i]
             val top = tops[i].toFloat()
             if (e.header != null) {
-                c.drawText(e.header.uppercase(), 4 * d, top + headerH - 12 * d, headPaint)
+                c.drawText(e.header.uppercase(), 6 * d, top + headerH - 12 * d, headPaint)
             } else {
                 val it = e.item!!
                 if (i == pressed) {
                     rf.set(0f, top + 2 * d, width.toFloat(), top + rowH - 2 * d)
-                    c.drawRoundRect(rf, 16 * d, 16 * d, pressPaint)
+                    c.drawRoundRect(rf, 18 * d, 18 * d, pressPaint)
                 }
-                val tile = 42 * d
+                // A dark tile with the first letter in its accent, like a vault's numbered box.
+                val tile = 44 * d
                 val ty = top + (rowH - tile) / 2
                 rf.set(6 * d, ty, 6 * d + tile, ty + tile)
-                tilePaint.color = Retro.accentFor(it.site.ifEmpty { it.name })
-                c.drawRoundRect(rf, 12 * d, 12 * d, tilePaint)
+                val accent = Retro.accentFor(it.site.ifEmpty { it.name })
+                tilePaint.color = Retro.CHIP
+                c.drawRoundRect(rf, 13 * d, 13 * d, tilePaint)
+                tileRim.color = Retro.withAlpha(accent, 0.55f)
+                c.drawRoundRect(rf, 13 * d, 13 * d, tileRim)
+                letterPaint.color = accent
                 val letter = (it.name.firstOrNull { ch -> ch.isLetterOrDigit() } ?: '•').uppercaseChar().toString()
                 c.drawText(letter, rf.centerX(), rf.centerY() + letterPaint.textSize * 0.35f, letterPaint)
                 val tx = rf.right + 14 * d
-                val avail = width - tx - 8 * d
+                val avail = width - tx - 24 * d
                 val sub = when (it.kind) {
-                    Kind.LOGIN -> it.username.ifEmpty { it.site }
+                    Kind.LOGIN -> listOf(it.username, it.site).filter { s -> s.isNotEmpty() }.distinct().joinToString(" · ")
                     Kind.CARD -> it.card?.let { cd -> listOf(cd.brand, cd.number.takeLast(4).let { n -> if (n.isEmpty()) "" else "•••• $n" }).filter { s -> s.isNotEmpty() }.joinToString(" ") }.orEmpty()
                     Kind.NOTE -> "Note"
                     Kind.IDENTITY -> "Identity"
@@ -388,6 +495,7 @@ class RowsView(ctx: Context) : View(ctx) {
                     val s = TextUtils.ellipsize(sub, subPaint, avail, TextUtils.TruncateAt.END)
                     c.drawText(s, 0, s.length, tx, top + rowH / 2f + 17 * d, subPaint)
                 }
+                if (it.favorite) Glyphs.draw(c, Glyphs.G.STAR_FILLED, width - 12 * d, top + rowH / 2f, 12 * d, starPaint)
             }
             i++
         }

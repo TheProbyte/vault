@@ -1,0 +1,187 @@
+package com.theprobyte.vault
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.view.View
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * The vault's combination dial: a ring of 60 ticks around a thin track, with a mustard notch at the
+ * top. It's the one motif Vault repeats:
+ *  - while the master password is being checked it turns, lighting each tick as it passes the notch;
+ *  - on unlock it gives a quick turn and the ticks flash outward, with a little run of buzzes ([open]);
+ *  - for a 2FA code the track drains, and the dial clicks round one tick each second ([totp]);
+ *  - for a password the track fills with its strength ([level]).
+ */
+class Dial(ctx: Context) : View(ctx) {
+    enum class Mode { IDLE, BUSY, LEVEL, TOTP }
+
+    private val d = resources.displayMetrics.density
+    private val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val notch = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val center = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Fonts.bodyMedium; color = Retro.DIM }
+    private val notchPath = Path()
+    private val rf = RectF()
+    private val clock = Motion.Clock()
+    private val turn = Motion.bloom()        // degrees
+    private val levelSpring = Motion.arrive()
+    private var flash = -1f                  // 0..1 while the open flash runs
+    private var flashAt = 0L
+    private var spinStart = 0L
+    private var totpSec = 0L
+
+    var mode = Mode.IDLE
+        set(v) { field = v; if (v == Mode.BUSY) spinStart = System.nanoTime(); invalidate() }
+    /** What sits in the middle: a keyhole, a glyph, or nothing. */
+    var glyph: Glyphs.G? = null
+    var keyhole = false
+    var totp: Totp? = null
+    /** Text under the middle (seconds left, a strength word). */
+    var caption: String? = null
+    var accent = Retro.MUSTARD
+    var tickCount = 60
+    var stroke = 3f
+
+    fun level(f: Float) { mode = Mode.LEVEL; levelSpring.to(f.coerceIn(0f, 1f)); clock.rest(); invalidate() }
+
+    /** The unlock flourish: a quick quarter turn, ticks flashing outward, a run of buzzes. Then [after]. */
+    fun open(after: () -> Unit) {
+        mode = Mode.IDLE
+        turn.to(turn.target + 120f)
+        flash = 0f
+        flashAt = System.nanoTime()
+        clock.rest()
+        Motion.ripple(this, 4, 40)
+        postDelayed({ Buzz.buzz(this, Buzz.Kind.CONFIRM) }, 170)
+        postDelayed(after, 420)
+        invalidate()
+    }
+
+    override fun onDraw(c: Canvas) {
+        val dt = clock.dt()
+        val now = System.nanoTime()
+        var moving = turn.step(dt, now / 1_000_000)
+        moving = levelSpring.step(dt, now / 1_000_000) || moving
+
+        val cx = width / 2f
+        val cy = height / 2f
+        val outer = minOf(cx, cy) - 2 * d
+        val tickLong = outer * 0.13f
+        val tickShort = outer * 0.07f
+        val trackR = outer - tickLong - outer * 0.08f
+
+        var angle = turn.value
+        if (mode == Mode.BUSY) {
+            angle += ((now - spinStart) / 1e9f) * 150f
+            moving = true
+        }
+        val t = totp
+        if (mode == Mode.TOTP && t != null) {
+            // One tick per second, clicking round with the spring.
+            val secs = System.currentTimeMillis() / 1000L
+            if (totpSec == 0L) totpSec = secs
+            else if (secs != totpSec) {
+                turn.to(turn.target - 6f * (secs - totpSec).coerceIn(1, 5))
+                totpSec = secs
+            }
+        }
+        if (flash >= 0f) {
+            flash = ((now - flashAt) / 1e9f) / 0.6f
+            if (flash >= 1f) flash = -1f else moving = true
+        }
+
+        // The ticks.
+        for (i in 0 until tickCount) {
+            val a = Math.toRadians((i * 360.0 / tickCount) + angle - 90.0)
+            val long = i % 5 == 0
+            val len = if (long) tickLong else tickShort
+            val ca = cos(a).toFloat(); val sa = sin(a).toFloat()
+            // How close this tick is to the notch at the top (for the busy glow).
+            var deg = ((i * 360f / tickCount + angle) % 360f + 360f) % 360f
+            if (deg > 180f) deg -= 360f
+            val near = (1f - kotlin.math.abs(deg) / 40f).coerceIn(0f, 1f)
+            var col = Retro.withAlpha(Retro.INK, if (long) 0.42f else 0.2f)
+            if (mode == Mode.BUSY) col = Retro.blend(col, accent, near)
+            if (flash >= 0f) {
+                // A wave of light running out from the notch round both sides.
+                val wave = kotlin.math.abs(deg) / 180f
+                val k = (1f - kotlin.math.abs(wave - flash) * 5f).coerceIn(0f, 1f)
+                col = Retro.blend(col, accent, k)
+            }
+            tick.color = col
+            tick.strokeWidth = (if (long) 2.2f else 1.5f) * d
+            c.drawLine(cx + ca * (outer - len), cy + sa * (outer - len), cx + ca * outer, cy + sa * outer, tick)
+        }
+
+        // The track, and what it shows.
+        rf.set(cx - trackR, cy - trackR, cx + trackR, cy + trackR)
+        track.strokeWidth = stroke * d
+        track.color = Retro.withAlpha(Retro.INK, 0.1f)
+        c.drawOval(rf, track)
+        when (mode) {
+            Mode.LEVEL -> {
+                track.color = accent
+                c.drawArc(rf, -90f, 360f * levelSpring.value.coerceIn(0f, 1.02f), false, track)
+            }
+            Mode.TOTP -> if (t != null) {
+                val left = t.remaining()
+                track.color = if (left < 6) Retro.BRICK else accent
+                c.drawArc(rf, -90f, 360f * (left / t.period), false, track)
+            }
+            Mode.BUSY -> {
+                track.color = Retro.withAlpha(accent, 0.8f)
+                c.drawArc(rf, angle * 2f - 90f, 70f, false, track)
+            }
+            Mode.IDLE -> {}
+        }
+
+        // The notch at the top.
+        val ny = cy - outer - 1 * d
+        notchPath.reset()
+        notchPath.moveTo(cx - 5 * d, ny - 6 * d)
+        notchPath.lineTo(cx + 5 * d, ny - 6 * d)
+        notchPath.lineTo(cx, ny + 2 * d)
+        notchPath.close()
+        notch.color = accent
+        c.drawPath(notchPath, notch)
+
+        // The middle.
+        if (keyhole) {
+            center.color = Retro.withAlpha(Retro.INK, 0.85f)
+            center.style = Paint.Style.FILL
+            val k = trackR * 0.2f
+            c.drawCircle(cx, cy - k * 0.5f, k * 0.55f, center)
+            notchPath.reset()
+            notchPath.moveTo(cx - k * 0.28f, cy - k * 0.3f)
+            notchPath.lineTo(cx + k * 0.28f, cy - k * 0.3f)
+            notchPath.lineTo(cx + k * 0.45f, cy + k * 1.05f)
+            notchPath.lineTo(cx - k * 0.45f, cy + k * 1.05f)
+            notchPath.close()
+            c.drawPath(notchPath, center)
+        }
+        glyph?.let { g ->
+            center.color = Retro.INK
+            center.style = Paint.Style.STROKE
+            center.strokeWidth = 2.2f * d
+            Glyphs.draw(c, g, cx, cy, trackR * 0.8f, center)
+        }
+        caption?.let { s ->
+            label.textSize = (trackR * 0.26f).coerceIn(10 * d, 14 * d)
+            c.drawText(s, cx, cy + trackR * 0.62f, label)
+        }
+        if (mode == Mode.TOTP && t != null) {
+            label.textSize = (trackR * 0.42f).coerceIn(11 * d, 22 * d)
+            label.color = Retro.INK
+            c.drawText(t.remaining().toInt().coerceAtLeast(1).toString(), cx, cy + label.textSize * 0.36f, label)
+            label.color = Retro.DIM
+        }
+        if (moving && isShown) postInvalidateOnAnimation() else clock.rest()
+        if (mode == Mode.TOTP && isShown && !moving) postInvalidateDelayed(250)
+    }
+}

@@ -1,119 +1,292 @@
 package com.theprobyte.vault
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.autofill.AutofillManager
 import android.widget.LinearLayout
-import android.widget.TextView
-import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Settings, in Bloom's rows: autofill, locking, fingerprint, clipboard, vibration, backup, import, Trash. */
+/** The pages of Settings. */
+enum class SettingsPage(val title: String) {
+    AUTOFILL("Autofill"),
+    SECURITY("Locking and security"),
+    FEEL("Copying and feel"),
+    BACKUP("Backup and import"),
+    HELP("Help"),
+}
+
+/** Every setting, and the words it can be found by. */
+object SettingsIndex {
+    class Entry(val page: SettingsPage, val key: String, val title: String, val words: String)
+
+    val all = listOf(
+        Entry(SettingsPage.AUTOFILL, "system", "System autofill", "autofill service fill apps passwords on off"),
+        Entry(SettingsPage.AUTOFILL, "chrome", "Chrome", "browser chrome autofill another service"),
+        Entry(SettingsPage.AUTOFILL, "hide", "Hide sites until unlocked", "privacy locked sites index dropdown"),
+        Entry(SettingsPage.SECURITY, "lock", "Lock after leaving Vault", "lock timeout minutes screen off auto"),
+        Entry(SettingsPage.SECURITY, "finger", "Fingerprint unlock", "biometric fingerprint face unlock"),
+        Entry(SettingsPage.SECURITY, "master", "Change master password", "master password change key"),
+        Entry(SettingsPage.SECURITY, "now", "Lock now", "lock now"),
+        Entry(SettingsPage.FEEL, "clip", "Clear the clipboard after", "clipboard copy clear seconds"),
+        Entry(SettingsPage.FEEL, "buzz", "Vibration", "haptics vibration buzz ripple"),
+        Entry(SettingsPage.BACKUP, "save", "Save a copy", "backup save export drive file"),
+        Entry(SettingsPage.BACKUP, "import", "Import from Bitwarden or Google", "import bitwarden google csv json"),
+        Entry(SettingsPage.HELP, "shots", "Allow screenshots until Vault locks", "screenshot bug report"),
+        Entry(SettingsPage.HELP, "crash", "Crash log", "crash log error bug claude"),
+    )
+
+    fun search(q: String): List<Entry> {
+        val words = q.lowercase().split(' ').filter { it.isNotBlank() }
+        if (words.isEmpty()) return emptyList()
+        return all.filter { e ->
+            val hay = (e.title + " " + e.words + " " + e.page.title).lowercase()
+            words.all { hay.contains(it) }
+        }
+    }
+}
+
+/** Shared bits for Settings pages: rounded groups of rows with hairline dividers, Bloom-style. */
+object SettingsUi {
+    fun group(ctx: Context, rows: List<View>): LinearLayout {
+        val d = ctx.resources.displayMetrics.density
+        val g = Ui.vbox(ctx)
+        g.background = Glass(22 * d, d)
+        g.setPadding((18 * d).toInt(), (2 * d).toInt(), (14 * d).toInt(), (2 * d).toInt())
+        for ((i, r) in rows.withIndex()) {
+            if (i > 0) g.addView(View(ctx).apply { setBackgroundColor(Retro.withAlpha(Retro.INK, 0.08f)) }, Ui.lp(h = d.toInt().coerceAtLeast(1)))
+            if (r is LinearLayout && r.minimumHeight == 0) r.minimumHeight = (58 * d).toInt()
+            g.addView(r, Ui.lp())
+        }
+        return g
+    }
+
+    /** A row that opens something: a "›" on the right. */
+    fun link(ctx: Context, title: String, sub: String?, onClick: (View) -> Unit): LinearLayout =
+        Ui.row(ctx, title, sub, Ui.text(ctx, "›", 22f, Fonts.body, Retro.DIM), onClick)
+
+    /** Brings a setting to your eye after a search: it pulses mustard, then fades. */
+    fun pulse(v: View) {
+        val d = v.resources.displayMetrics.density
+        val bg = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 14 * d; setColor(Retro.withAlpha(Retro.MUSTARD, 0.28f)) }
+        v.background = bg
+        val a = android.animation.ValueAnimator.ofInt(255, 0)
+        a.duration = 1500
+        a.addUpdateListener { bg.alpha = it.animatedValue as Int }
+        a.start()
+        Buzz.buzz(v, Buzz.Kind.SOFT)
+    }
+}
+
+/** The Settings hub: a group of pages, and search in the dock. */
 @SuppressLint("ViewConstructor")
 class SettingsScreen(host: MainActivity) : Screen(host) {
 
     private val d = resources.displayMetrics.density
-    private val col = Ui.vbox(context)
-    private var seen = -1
+    private val page = Page(context, bottomAlign = true)
+    private val list = Ui.vbox(context)
+    private val search = Ui.input(context, "Search settings")
+    private var built = false
 
     init {
-        col.setPadding((16 * d).toInt(), (4 * d).toInt(), (16 * d).toInt(), (60 * d).toInt())
-        addView(Ui.scroller(context, col), LayoutParams(Ui.MATCH, Ui.MATCH))
+        val head = Ui.vbox(context)
+        head.setPadding((4 * d).toInt(), (28 * d).toInt(), 0, (18 * d).toInt())
+        head.addView(Ui.title(context, "Settings", 34f))
+        head.addView(Ui.text(context, "Vault ${BuildInfo.version(context)} · no internet permission", 13f, Fonts.body, Retro.DIM), Ui.lp(top = (2 * d).toInt()))
+        page.content.addView(head, Ui.lp())
+        page.content.addView(list, Ui.lp())
+
+        val bar = Ui.hbox(context)
+        bar.addView(RoundButton(context, Glyphs.G.BACK) { host.pop() })
+        search.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) = build(false)
+        })
+        bar.addView(Ui.pill(context, null, search).apply { minimumHeight = (52 * d).toInt() },
+            LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt() })
+        page.dock.addView(bar, Ui.lp())
+        addView(page, LayoutParams(Ui.MATCH, Ui.MATCH))
     }
 
     override fun onShown() {
         // Autofill can be switched on in system settings while we're away, so this always rebuilds.
-        seen = Session.version
-        build()
+        build(!built)
+        built = true
     }
 
-    private fun section(name: String) {
-        col.addView(Ui.label(context, name), Ui.lp(top = (22 * d).toInt(), bottom = (2 * d).toInt()))
+    override fun onBack(): Boolean {
+        if (search.text.isNotEmpty()) { search.setText(""); return true }
+        return false
     }
+
+    private fun build(animate: Boolean) {
+        list.removeAllViews()
+        val q = search.text.toString().trim()
+        if (q.isNotEmpty()) {
+            val hits = SettingsIndex.search(q)
+            if (hits.isEmpty()) {
+                list.addView(Ui.text(context, "Nothing matches “$q”", 15f, Fonts.body, Retro.DIM), Ui.lp(bottom = (12 * d).toInt()))
+                return
+            }
+            val rows = hits.map { e -> SettingsUi.link(context, e.title, e.page.title) { host.push(SettingsPageScreen(host, e.page, e.key)) } }
+            list.addView(SettingsUi.group(context, rows), Ui.lp(bottom = (10 * d).toInt()))
+            Motion.enter(rows, step = 22L)
+            return
+        }
+        val am = context.getSystemService(AutofillManager::class.java)
+        val autofillOn = am?.hasEnabledAutofillServices() == true
+        val trash = Session.data?.trash().orEmpty()
+        val groups = ArrayList<View>()
+        groups.add(SettingsUi.group(context, listOf(
+            SettingsUi.link(context, "Autofill", if (autofillOn) "On ✓ · fills apps and Chrome" else "Off · tap to set up") { host.push(SettingsPageScreen(host, SettingsPage.AUTOFILL)) },
+            SettingsUi.link(context, "Locking and security", lockWords()) { host.push(SettingsPageScreen(host, SettingsPage.SECURITY)) },
+            SettingsUi.link(context, "Copying and feel", "Clipboard, vibration") { host.push(SettingsPageScreen(host, SettingsPage.FEEL)) },
+        )))
+        groups.add(SettingsUi.group(context, listOf(
+            SettingsUi.link(context, "Backup and import", "Save a copy, bring logins in") { host.push(SettingsPageScreen(host, SettingsPage.BACKUP)) },
+            SettingsUi.link(context, if (trash.isEmpty()) "Trash" else "Trash (${trash.size})", "Deleted items stay for 30 days") { host.push(TrashScreen(host)) },
+            SettingsUi.link(context, "Help", "Screenshots, crash log") { host.push(SettingsPageScreen(host, SettingsPage.HELP)) },
+        )))
+        for (g in groups) list.addView(g, Ui.lp(bottom = (12 * d).toInt()))
+        if (animate) Motion.enter(groups)
+    }
+
+    private fun lockWords(): String {
+        val s = VaultApp.prefs(context).lockAfterSec
+        val lock = when { s == 0 -> "Locks right away"; s < 0 -> "Locks with the screen"; s < 60 -> "Locks after $s s"; else -> "Locks after ${s / 60} min" }
+        return lock + if (Session.hasBio(context)) " · fingerprint on" else ""
+    }
+}
+
+/** One page of Settings. [focus] is a setting to scroll to and pulse (from search). */
+@SuppressLint("ViewConstructor")
+class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, private val focus: String? = null) : Screen(host) {
+
+    private val d = resources.displayMetrics.density
+    private val page = Page(context, bottomAlign = true)
+    private val list = Ui.vbox(context)
+    private val keyed = HashMap<String, View>()
+    private var built = false
+
+    init {
+        val head = Ui.vbox(context)
+        head.setPadding((4 * d).toInt(), (28 * d).toInt(), 0, (18 * d).toInt())
+        head.addView(Ui.title(context, which.title, 30f))
+        page.content.addView(head, Ui.lp())
+        page.content.addView(list, Ui.lp())
+        val bar = Ui.hbox(context)
+        bar.addView(RoundButton(context, Glyphs.G.BACK) { host.pop() })
+        bar.addView(Ui.text(context, "Settings", 14f, Fonts.body, Retro.DIM), LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (14 * d).toInt() })
+        page.dock.addView(bar, Ui.lp())
+        addView(page, LayoutParams(Ui.MATCH, Ui.MATCH))
+    }
+
+    override fun onShown() {
+        build()
+        if (!built) {
+            built = true
+            Motion.enter((0 until list.childCount).map { list.getChildAt(it) })
+            focus?.let { k -> keyed[k]?.let { v -> postDelayed({
+                var y = 0
+                var p: View? = v
+                while (p != null && p !== page.scroll) { y += p.top; p = p.parent as? View }
+                page.scroll.smoothScrollTo(0, (y - 140 * d).toInt().coerceAtLeast(0))
+                SettingsUi.pulse(v)
+            }, 360) } }
+        }
+    }
+
+    private fun keep(key: String, v: View): View { keyed[key] = v; return v }
+
+    private fun note(text: String): View = Ui.text(context, text, 13f, Fonts.body, Retro.DIM).apply {
+        setPadding((6 * d).toInt(), (8 * d).toInt(), (6 * d).toInt(), (14 * d).toInt())
+    }
+
+    private fun gap() = list.addView(View(context), Ui.lp(h = (12 * d).toInt()))
 
     private fun build() {
-        col.removeAllViews()
+        list.removeAllViews()
+        keyed.clear()
         val prefs = VaultApp.prefs(context)
-        val head = Ui.hbox(context)
-        head.addView(Ui.link(context, "‹ Back", Retro.DIM) { host.pop() })
-        col.addView(head, Ui.lp())
-        col.addView(Ui.title(context, "Settings"), Ui.lp(bottom = (4 * d).toInt()))
-
-        // ---- Autofill ----
-        section("Autofill")
-        val am = context.getSystemService(AutofillManager::class.java)
-        val on = am?.hasEnabledAutofillServices() == true
-        col.addView(Ui.row(context, if (on) "System autofill: on ✓" else "System autofill: off",
-            if (on) "Vault fills logins in apps" else "Tap to make Vault your autofill service", null) {
-            if (!on) {
-                host.launchOutside(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).setData(Uri.parse("package:${context.packageName}")))
-            } else {
-                host.launchOutside(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).setData(Uri.parse("package:${context.packageName}")))
+        fun group(vararg rows: View) = list.addView(SettingsUi.group(context, rows.toList()), Ui.lp())
+        when (which) {
+            SettingsPage.AUTOFILL -> {
+                val am = context.getSystemService(AutofillManager::class.java)
+                val on = am?.hasEnabledAutofillServices() == true
+                group(keep("system", SettingsUi.link(context, if (on) "System autofill: on ✓" else "System autofill: off",
+                    if (on) "Vault fills logins in apps" else "Tap to make Vault your autofill service") {
+                    host.launchOutside(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).setData(Uri.parse("package:${context.packageName}")))
+                }))
+                list.addView(note("Websites are only filled in real browsers (Chrome, Firefox and others from Google Play). Every other app only gets logins saved for that exact app, checked by its signature."), Ui.lp())
+                group(keep("chrome", Ui.row(context, "Chrome: one more step",
+                    "Chrome → Settings → Autofill services → \"Autofill using another service\", then restart Chrome. Without it, Chrome keeps its own passwords.")))
+                gap()
+                group(keep("hide", Ui.row(context, "Hide sites until unlocked",
+                    "While locked, autofill shows only \"Unlock Vault\", so nothing about which sites you use is readable",
+                    Toggle(context, prefs.hideSitesWhenLocked) { v -> prefs.hideSitesWhenLocked = v; Session.writeIndex(context) })))
             }
-        })
-        col.addView(Ui.row(context, "Chrome: one more step",
-            "In Chrome, open Settings → Autofill services → \"Autofill using another service\", then restart Chrome. Without it, Chrome keeps its own passwords."))
-
-        // ---- Locking ----
-        section("Locking")
-        val lockOpts = listOf(0 to "Right away", 60 to "1 min", 300 to "5 min", 900 to "15 min", -1 to "Screen off only")
-        col.addView(Ui.pillsRow(context, "Lock after leaving Vault", lockOpts.map { it.second },
-            lockOpts.indexOfFirst { it.first == prefs.lockAfterSec }.coerceAtLeast(0)) { prefs.lockAfterSec = lockOpts[it].first }, Ui.lp())
-        col.addView(Ui.text(context, "Vault always locks when the screen turns off.", 13f, Fonts.body, Retro.DIM), Ui.lp(top = (6 * d).toInt()))
-
-        val bioOn = Session.hasBio(context)
-        col.addView(Ui.row(context, "Fingerprint unlock",
-            if (Keys.bioReady(context)) "Adding a new fingerprint turns this off until you unlock with your password" else "Set up a fingerprint in system settings first",
-            Toggle(context, bioOn) { want ->
-                if (want) host.offerFingerprint(quiet = false) else { Session.disableBio(context); host.note("Fingerprint unlock is off") }
-            }), Ui.lp(top = (8 * d).toInt()))
-        col.addView(Ui.row(context, "Hide sites until unlocked",
-            "Autofill shows only \"Unlock Vault\" while locked, so nothing about which sites you use is readable",
-            Toggle(context, prefs.hideSitesWhenLocked) { v -> prefs.hideSitesWhenLocked = v; Session.writeIndex(context) }))
-        col.addView(Ui.row(context, "Change master password", null, null) { host.push(ChangePasswordScreen(host)) })
-        col.addView(Ui.row(context, "Lock now", null, null) { Session.lock(context) })
-
-        // ---- Copying and feel ----
-        section("Copying")
-        val clipOpts = listOf(30 to "30 s", 60 to "60 s", 120 to "2 min", 0 to "Never")
-        col.addView(Ui.pillsRow(context, "Clear the clipboard after", clipOpts.map { it.second },
-            clipOpts.indexOfFirst { it.first == prefs.clipboardClearSec }.coerceAtLeast(1)) { prefs.clipboardClearSec = clipOpts[it].first }, Ui.lp())
-        col.addView(Ui.pillsRow(context, "Vibration", listOf("Off", "One buzz", "A ripple"), prefs.haptics) { prefs.haptics = it }, Ui.lp())
-
-        // ---- Backup ----
-        section("Backup")
-        col.addView(Ui.row(context, "Save a copy…",
-            "A .vault file that opens only with your master password. Pick Drive in the file picker to keep it off the phone.", null) { backup() })
-        col.addView(Ui.row(context, "Import from Bitwarden or Google…",
-            "Bitwarden: Tools → Export vault → .json. Google: passwords.google.com → Export.", null) { ImportFlow.start(host) })
-
-        // ---- Trash ----
-        val trash = Session.data?.trash().orEmpty()
-        section("Trash")
-        col.addView(Ui.row(context, if (trash.isEmpty()) "Trash is empty" else "Trash (${trash.size})",
-            "Deleted items stay for 30 days", null) { if (trash.isNotEmpty()) host.push(TrashScreen(host)) })
-
-        // ---- Help ----
-        section("Help")
-        col.addView(Ui.row(context, "Allow screenshots until Vault locks",
-            "For showing a layout bug. Everything on screen will be in the picture.",
-            Toggle(context, prefs.allowScreenshots) { v -> prefs.allowScreenshots = v; host.applySecure() }))
-        val crash = CrashLog.read(context)
-        if (crash.isNotEmpty()) {
-            col.addView(Ui.row(context, "Crash log", "Stack traces only, no vault contents. Tap to copy, to paste to Claude.", null) {
-                Clip.copy(context, "Vault crash log", crash, sensitive = false)
-                host.note("Crash log copied")
-            })
-            col.addView(Ui.row(context, "Clear crash log", null, null) { CrashLog.clear(context); build() })
+            SettingsPage.SECURITY -> {
+                val lockOpts = listOf(0 to "Right away", 60 to "1 min", 300 to "5 min", 900 to "15 min", -1 to "Screen off only")
+                group(keep("lock", Ui.pillsRow(context, "Lock after leaving Vault", lockOpts.map { it.second },
+                    lockOpts.indexOfFirst { it.first == prefs.lockAfterSec }.coerceAtLeast(0)) { prefs.lockAfterSec = lockOpts[it].first }
+                    .apply { setPadding(0, (14 * d).toInt(), 0, (14 * d).toInt()) }))
+                list.addView(note("Vault always locks when the screen turns off."), Ui.lp())
+                group(
+                    keep("finger", Ui.row(context, "Fingerprint unlock",
+                        if (Keys.bioReady(context)) "Adding a new fingerprint turns this off until you unlock with your password" else "Set up a fingerprint in system settings first",
+                        Toggle(context, Session.hasBio(context)) { want ->
+                            if (want) host.offerFingerprint(quiet = false) else { Session.disableBio(context); host.note("Fingerprint unlock is off") }
+                        })),
+                    keep("master", SettingsUi.link(context, "Change master password", "Makes a new key for everything") { host.push(ChangePasswordScreen(host)) }),
+                )
+                gap()
+                list.addView(keep("now", HoldPill(context, "Hold to lock now", Retro.MUSTARD, 450L, { host.note(it) }) { Session.lock(context) }), Ui.lp())
+            }
+            SettingsPage.FEEL -> {
+                val clipOpts = listOf(30 to "30 s", 60 to "60 s", 120 to "2 min", 0 to "Never")
+                group(
+                    keep("clip", Ui.pillsRow(context, "Clear the clipboard after", clipOpts.map { it.second },
+                        clipOpts.indexOfFirst { it.first == prefs.clipboardClearSec }.coerceAtLeast(1)) { prefs.clipboardClearSec = clipOpts[it].first }
+                        .apply { setPadding(0, (14 * d).toInt(), 0, (14 * d).toInt()) }),
+                    keep("buzz", Ui.pillsRow(context, "Vibration", listOf("Off", "One buzz", "A ripple"), prefs.haptics) { prefs.haptics = it; Buzz.buzz(list, Buzz.Kind.CONFIRM) }
+                        .apply { setPadding(0, (14 * d).toInt(), 0, (14 * d).toInt()) }),
+                )
+                list.addView(note("Locking, and the screen turning off, also clear anything Vault copied."), Ui.lp())
+            }
+            SettingsPage.BACKUP -> {
+                group(
+                    keep("save", SettingsUi.link(context, "Save a copy…", "A .vault file that opens only with your master password. Pick Drive in the file picker to keep it off the phone.") { backup() }),
+                    keep("import", SettingsUi.link(context, "Import from Bitwarden or Google…", "Bitwarden: Tools → Export vault → .json. Google: passwords.google.com → Export.") { ImportFlow.start(host) }),
+                )
+                list.addView(note("Save a new copy after big changes, and after changing your master password."), Ui.lp())
+            }
+            SettingsPage.HELP -> {
+                group(keep("shots", Ui.row(context, "Allow screenshots until Vault locks",
+                    "For showing a layout bug. Everything on screen will be in the picture.",
+                    Toggle(context, prefs.allowScreenshots) { v -> prefs.allowScreenshots = v; host.applySecure() })))
+                gap()
+                val crash = CrashLog.read(context)
+                if (crash.isNotEmpty()) {
+                    group(
+                        keep("crash", SettingsUi.link(context, "Copy crash log", "Error kinds and where they happened, nothing from your vault. Paste it to Claude.") {
+                            Clip.copy(context, "Vault crash log", crash, sensitive = false)
+                            host.note("Crash log copied")
+                        }),
+                        SettingsUi.link(context, "Clear crash log", null) { CrashLog.clear(context); build() },
+                    )
+                } else group(keep("crash", Ui.row(context, "No crashes", "If Vault ever crashes, the details show up here to copy")))
+            }
         }
-        col.addView(Ui.text(context, "Vault ${BuildInfo.version(context)} · no internet permission", 12f, Fonts.body, Retro.FAINT),
-            Ui.lp(top = (24 * d).toInt()))
     }
 
     private fun backup() {
@@ -131,83 +304,92 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
     }
 }
 
-/** Deleted items: bring one back, or delete it for good (tap twice). */
+/** Deleted items: bring one back, or hold to delete it for good. */
 @SuppressLint("ViewConstructor")
 class TrashScreen(host: MainActivity) : Screen(host) {
     private val d = resources.displayMetrics.density
-    private val col = Ui.vbox(context)
+    private val page = Page(context, bottomAlign = true)
 
     init {
-        col.setPadding((16 * d).toInt(), (4 * d).toInt(), (16 * d).toInt(), (60 * d).toInt())
-        addView(Ui.scroller(context, col), LayoutParams(Ui.MATCH, Ui.MATCH))
+        val bar = Ui.hbox(context)
+        bar.addView(RoundButton(context, Glyphs.G.BACK) { host.pop() })
+        bar.addView(Ui.text(context, "Deleted items stay for 30 days", 14f, Fonts.body, Retro.DIM), LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (14 * d).toInt() })
+        page.dock.addView(bar, Ui.lp())
+        addView(page, LayoutParams(Ui.MATCH, Ui.MATCH))
     }
 
     override fun onShown() = build()
 
     private fun build() {
+        val col = page.content
         col.removeAllViews()
-        col.addView(Ui.link(context, "‹ Back", Retro.DIM) { host.pop() }, Ui.lp(Ui.WRAP))
-        col.addView(Ui.title(context, "Trash"), Ui.lp(bottom = (12 * d).toInt()))
+        val head = Ui.vbox(context)
+        head.setPadding((4 * d).toInt(), (28 * d).toInt(), 0, (18 * d).toInt())
+        head.addView(Ui.title(context, "Trash", 30f))
+        col.addView(head, Ui.lp())
         val items = Session.data?.trash().orEmpty().sortedByDescending { it.deleted }
-        if (items.isEmpty()) col.addView(Ui.text(context, "Nothing in Trash", 15f, Fonts.body, Retro.DIM))
+        if (items.isEmpty()) col.addView(Ui.text(context, "Nothing in Trash", 15f, Fonts.body, Retro.DIM), Ui.lp(bottom = (12 * d).toInt()))
         for (it in items) {
             val left = ((it.deleted!! + 30L * 86400_000 - System.currentTimeMillis()) / 86400_000).coerceAtLeast(0)
-            val restore = Ui.link(context, "Restore", Retro.MUSTARD) { _ ->
+            val box = Ui.vbox(context)
+            box.background = Glass(22 * d, d)
+            box.setPadding((18 * d).toInt(), (14 * d).toInt(), (14 * d).toInt(), (14 * d).toInt())
+            box.addView(Ui.text(context, it.name.ifEmpty { "Untitled" }, 16.5f))
+            box.addView(Ui.text(context, "${it.username.ifEmpty { it.kind.name.lowercase() }} · gone in $left days", 13f, Fonts.body, Retro.DIM), Ui.lp(top = (2 * d).toInt()))
+            val row = Ui.hbox(context)
+            row.addView(Ui.button(context, "Restore", filled = true) { _ ->
                 it.deleted = null
                 Session.save(context)
                 host.note("Restored")
                 build()
-            }
-            var armed = false
-            val forever = Ui.link(context, "Delete", Retro.BRICK) { v ->
-                if (!armed) {
-                    armed = true
-                    (v as TextView).text = "Tap again"
-                    v.postDelayed({ armed = false; v.text = "Delete" }, 3000)
-                } else {
-                    Session.data?.items?.remove(it)
-                    Session.save(context)
-                    host.note("Deleted for good")
-                    build()
-                }
-            }
-            val box = Ui.vbox(context)
-            box.addView(Ui.text(context, it.name.ifEmpty { "Untitled" }, 16f))
-            box.addView(Ui.text(context, "${it.username.ifEmpty { it.kind.name.lowercase() }} · gone in $left days", 13f, Fonts.body, Retro.DIM))
-            col.addView(Ui.pill(context, null, box, restore, forever), Ui.lp(bottom = (8 * d).toInt()))
+            }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = (10 * d).toInt() })
+            row.addView(HoldPill(context, "Hold to delete", Retro.BRICK, 700L, { m -> host.note(m) }) {
+                Session.data?.items?.remove(it)
+                Session.save(context)
+                host.note("Deleted for good")
+                build()
+            }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+            box.addView(row, Ui.lp(top = (12 * d).toInt()))
+            col.addView(box, Ui.lp(bottom = (10 * d).toInt()))
         }
     }
 }
 
-/** New master password: checks the old one first. Same vault key, new salt and wrapping. */
+/** New master password: checks the old one first, then re-seals everything under a new key. */
 @SuppressLint("ViewConstructor")
 class ChangePasswordScreen(host: MainActivity) : Screen(host) {
     private val d = resources.displayMetrics.density
+    private val page = Page(context, bottomAlign = true)
     private val old = Ui.input(context, "Current master password", secret = true, mono = true)
     private val new = Ui.input(context, "New master password", secret = true, mono = true)
     private val again = Ui.input(context, "New one again", secret = true, mono = true)
     private val error = Ui.text(context, "", 14f, Fonts.body, Retro.BRICK)
-    private val ring = RingView(context)
+    private val dial = Dial(context)
     private var busy = false
 
     init {
-        val col = Ui.vbox(context)
-        col.setPadding((16 * d).toInt(), (4 * d).toInt(), (16 * d).toInt(), (40 * d).toInt())
-        col.addView(Ui.link(context, "‹ Back", Retro.DIM) { host.pop() }, Ui.lp(Ui.WRAP))
-        col.addView(Ui.title(context, "Master password"), Ui.lp(bottom = (6 * d).toInt()))
-        col.addView(Ui.text(context, "Everything is re-sealed with a new key. Old backups still open only with the old password, so save a new one after. You'll be asked for your fingerprint again.", 14f, Fonts.body, Retro.DIM),
-            Ui.lp(bottom = (16 * d).toInt()))
-        col.addView(Ui.pill(context, null, old), Ui.lp(bottom = (10 * d).toInt()))
-        col.addView(Ui.pill(context, null, new), Ui.lp(bottom = (10 * d).toInt()))
-        col.addView(Ui.pill(context, null, again), Ui.lp(bottom = (10 * d).toInt()))
+        val col = page.content
+        val head = Ui.vbox(context)
+        head.setPadding((4 * d).toInt(), (28 * d).toInt(), 0, (10 * d).toInt())
+        head.addView(Ui.title(context, "Master password", 30f))
+        head.addView(Ui.text(context, "Everything is re-sealed with a new key. Old backups still open only with the old password, so save a new one after. You'll be asked for your fingerprint again.",
+            14f, Fonts.body, Retro.DIM), Ui.lp(top = (6 * d).toInt()))
+        col.addView(head, Ui.lp(bottom = (10 * d).toInt()))
+        dial.keyhole = true
+        col.addView(dial, LinearLayout.LayoutParams((96 * d).toInt(), (96 * d).toInt()).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = (14 * d).toInt() })
+        col.addView(Ui.pill(context, null, old).apply { minimumHeight = (56 * d).toInt() }, Ui.lp(bottom = (10 * d).toInt()))
+        col.addView(Ui.pill(context, null, new).apply { minimumHeight = (56 * d).toInt() }, Ui.lp(bottom = (10 * d).toInt()))
+        col.addView(Ui.pill(context, null, again).apply { minimumHeight = (56 * d).toInt() }, Ui.lp(bottom = (6 * d).toInt()))
         col.addView(error, Ui.lp())
-        val row = Ui.hbox(context)
-        row.addView(Ui.button(context, "Change it", filled = true) { submit() })
-        ring.visibility = View.INVISIBLE
-        row.addView(ring, LinearLayout.LayoutParams((26 * d).toInt(), (26 * d).toInt()).apply { leftMargin = (14 * d).toInt() })
-        col.addView(row, Ui.lp(top = (10 * d).toInt()))
-        addView(Ui.scroller(context, col), LayoutParams(Ui.MATCH, Ui.MATCH))
+        val bar = Ui.hbox(context)
+        bar.addView(RoundButton(context, Glyphs.G.BACK) { host.pop() })
+        bar.addView(Ui.button(context, "Change it", filled = true) { submit() }.apply { minHeight = (52 * d).toInt() },
+            LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt() })
+        page.dock.addView(bar, Ui.lp())
+        addView(page, LayoutParams(Ui.MATCH, Ui.MATCH))
     }
+
+    override fun onShown() = host.showKeyboard(old)
 
     private fun chars(e: android.widget.EditText) = CharArray(e.text.length) { e.text[it] }
 
@@ -217,7 +399,7 @@ class ChangePasswordScreen(host: MainActivity) : Screen(host) {
         if (!n.contentEquals(a)) { error.text = "The new ones don't match"; Crypto.wipe(o); Crypto.wipe(n); Crypto.wipe(a); return }
         Crypto.wipe(a)
         if (n.size < 8) { error.text = "Use at least 8 characters"; Crypto.wipe(o); Crypto.wipe(n); return }
-        busy = true; ring.visibility = View.VISIBLE; ring.spinning = true; error.text = ""
+        busy = true; dial.mode = Dial.Mode.BUSY; error.text = ""
         host.hideKeyboard()
         val app = context.applicationContext
         Thread {
@@ -232,9 +414,9 @@ class ChangePasswordScreen(host: MainActivity) : Screen(host) {
                 Crypto.wipe(o); Crypto.wipe(n)
             }
             post {
-                busy = false; ring.spinning = false; ring.visibility = View.INVISIBLE
-                if (msg != null) error.text = msg
-                else {
+                busy = false
+                if (msg != null) { dial.mode = Dial.Mode.IDLE; error.text = msg; Ui.shake(dial) }
+                else dial.open {
                     host.pop()
                     host.note("Master password changed. Save a new backup.")
                     host.offerFingerprint()
@@ -265,22 +447,32 @@ object ImportFlow {
 @SuppressLint("ViewConstructor")
 class ImportScreen(host: MainActivity, private val result: Importer.Result) : Screen(host) {
     private val d = resources.displayMetrics.density
+    private val page = Page(context, bottomAlign = true)
 
     init {
-        val col = Ui.vbox(context)
-        col.setPadding((16 * d).toInt(), (4 * d).toInt(), (16 * d).toInt(), (40 * d).toInt())
-        col.addView(Ui.link(context, "‹ Back", Retro.DIM) { host.pop() }, Ui.lp(Ui.WRAP))
-        col.addView(Ui.title(context, "Import"), Ui.lp(bottom = (10 * d).toInt()))
-        col.addView(Ui.text(context, result.summary(), 22f, Fonts.display), Ui.lp())
-        if (result.skipped > 0) col.addView(Ui.text(context, "${result.skipped} skipped (already in Vault, or in Bitwarden's trash)", 14f, Fonts.body, Retro.DIM), Ui.lp(top = (6 * d).toInt()))
-        if (result.folders.isNotEmpty()) col.addView(Ui.text(context, "Folders: ${result.folders.joinToString(", ")}", 14f, Fonts.body, Retro.DIM), Ui.lp(top = (6 * d).toInt()))
-        if (result.passkeys > 0) col.addView(Ui.text(context, "Passkeys are kept with their logins, but Vault can't sign in with them yet.", 14f, Fonts.body, Retro.DIM), Ui.lp(top = (6 * d).toInt()))
+        val col = page.content
+        val head = Ui.vbox(context)
+        head.setPadding((4 * d).toInt(), (28 * d).toInt(), 0, (14 * d).toInt())
+        head.addView(Ui.title(context, "Import", 30f))
+        col.addView(head, Ui.lp())
+        val box = Ui.vbox(context)
+        box.background = Glass(22 * d, d)
+        box.setPadding((18 * d).toInt(), (16 * d).toInt(), (18 * d).toInt(), (16 * d).toInt())
+        box.addView(Ui.text(context, result.summary(), 22f, Fonts.display))
+        if (result.skipped > 0) box.addView(Ui.text(context, "${result.skipped} skipped (already in Vault, or in Bitwarden's trash)", 14f, Fonts.body, Retro.DIM), Ui.lp(top = (6 * d).toInt()))
+        if (result.folders.isNotEmpty()) box.addView(Ui.text(context, "Folders: ${result.folders.joinToString(", ")}", 14f, Fonts.body, Retro.DIM), Ui.lp(top = (6 * d).toInt()))
+        if (result.passkeys > 0) box.addView(Ui.text(context, "Passkeys are kept with their logins, but Vault can't sign in with them yet.", 14f, Fonts.body, Retro.DIM), Ui.lp(top = (6 * d).toInt()))
+        col.addView(box, Ui.lp(bottom = (12 * d).toInt()))
+        col.addView(Ui.text(context, "The export file isn't encrypted. Once this is done, delete it from Downloads (and empty the Files app's Trash) and from your PC.",
+            14f, Fonts.bodyMedium, Retro.ORANGE), Ui.lp(bottom = (6 * d).toInt()))
+        val bar = Ui.hbox(context)
+        bar.addView(RoundButton(context, Glyphs.G.BACK) { host.pop() })
         if (result.items.isNotEmpty()) {
-            col.addView(Ui.button(context, "Import", filled = true) { run() }, Ui.lp(Ui.WRAP, top = (20 * d).toInt()))
+            bar.addView(Ui.button(context, "Import ${result.items.size}", filled = true) { run() }.apply { minHeight = (52 * d).toInt() },
+                LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt() })
         }
-        col.addView(Ui.text(context, "The export file isn't encrypted. Once this is done, delete it from Downloads and from your PC.",
-            14f, Fonts.bodyMedium, Retro.ORANGE).apply { gravity = Gravity.START }, Ui.lp(top = (22 * d).toInt()))
-        addView(Ui.scroller(context, col), LayoutParams(Ui.MATCH, Ui.MATCH))
+        page.dock.addView(bar, Ui.lp())
+        addView(page, LayoutParams(Ui.MATCH, Ui.MATCH))
     }
 
     private fun run() {

@@ -64,7 +64,18 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
 | `MainActivity.kt` | The one activity: a stack of `Screen`s, back gestures, file pickers, fingerprint prompt |
 | `LockScreen`, `ListScreen`, `DetailScreen`, `EditorScreen`, `SettingsScreen` | The screens |
 | `VaultAutofillService.kt`, `FillActivity.kt` | Autofill: finding fields, offering matches, unlocking per fill, saving new logins |
-| `Theme.kt`, `Ui.kt`, `Spring.kt`, `UndoPill.kt` | Bloom's palette, fonts, glass, controls, spring, undo pill |
+| `Theme.kt`, `Ui.kt`, `Spring.kt`, `UndoPill.kt` | Bloom's palette, fonts, dark panels (`Glass`, no photo), controls, spring, undo pill |
+| `Motion.kt` | The house springs (Bloom's table), staggered entrances, the unlock "develop" reveal, blur behind |
+| `Dial.kt` | The combination dial: unlocking, 2FA countdown, password strength |
+| `ThumbRing.kt` | Hold-and-slide bubbles around the thumb (Bloom's arc), with `Hold.attach` in ListScreen.kt |
+| `Sheet.kt` | `Page` (content + bottom dock), `Sheet` (pull-down-to-close), `HoldPill` (hold to confirm) |
+| `Glyphs.kt` | Hand-drawn line icons and `RoundButton` |
+
+## Layout rules (thumb first)
+
+- Everything you press lives in a `Page`'s bottom dock or low on the screen; the top is for reading only.
+- Destructive things are held, not tapped (`HoldPill`, or a ring bubble with `armMs`), and can be undone.
+- Use `Motion`'s springs and `Buzz` kinds rather than new constants.
 
 ## Kotlin traps (each one broke Bloom at least once)
 

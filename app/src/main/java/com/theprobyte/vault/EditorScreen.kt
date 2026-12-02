@@ -1,9 +1,12 @@
 package com.theprobyte.vault
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -11,8 +14,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * Adding or changing an item. Built from Settings-style rows; the password field has a Generate
- * button that slides the generator up as a sheet. Leaving without saving can be undone.
+ * Adding or changing an item. The fields read top to bottom; Cancel and Save ride in the dock just
+ * above the keyboard, so you never reach up to finish. For a new item the kind (login, card, note)
+ * is picked in the dock too. The password field opens the generator as a sheet. Leaving without
+ * saving can be undone.
  */
 @SuppressLint("ViewConstructor")
 class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind, private val restored: Item? = null) : Screen(host) {
@@ -21,9 +26,10 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private val original: Item? = id?.let { Session.data?.byId(it) }
     private val draft: Item = restored ?: original?.copy() ?: Item(kind = startKind, login = if (startKind == Kind.LOGIN) Login() else null)
     private val originalJson = (original ?: Item(id = draft.id, kind = startKind, created = draft.created, login = if (startKind == Kind.LOGIN) Login() else null)).toJson().toString()
-    private val col = Ui.vbox(context)
+    private val page = Page(context, bottomAlign = false)
     private val form = Ui.vbox(context)
-    private var sheet: GeneratorSheet? = null
+    private val title = Ui.title(context, "", 30f)
+    private var sheet: Sheet? = null
     private var saved = false
 
     // Fields, by kind (only the ones on screen are used).
@@ -50,31 +56,31 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private val fav = Toggle(context, draft.favorite) {}
 
     init {
-        col.setPadding((16 * d).toInt(), (4 * d).toInt(), (16 * d).toInt(), (60 * d).toInt())
-        val head = Ui.hbox(context)
-        head.addView(Ui.link(context, "Cancel", Retro.DIM) { leave() })
-        head.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-        head.addView(Ui.button(context, "Save", filled = true) { save() })
-        col.addView(head, Ui.lp(bottom = (8 * d).toInt()))
-        col.addView(Ui.title(context, when {
-            original != null -> "Edit"
-            else -> "New ${draft.kind.name.lowercase()}"
-        }), Ui.lp(bottom = (10 * d).toInt()))
+        title.setPadding((4 * d).toInt(), (28 * d).toInt(), 0, (14 * d).toInt())
+        page.content.addView(title, Ui.lp())
+        page.content.addView(form, Ui.lp())
+        page.content.setPadding((16 * d).toInt(), 0, (16 * d).toInt(), (24 * d).toInt())
 
+        // ---- The dock: kind (when new), then Cancel · Save ----
         if (original == null && restored == null) {
             val kinds = listOf(Kind.LOGIN, Kind.CARD, Kind.NOTE)
-            col.addView(Ui.pills(context, listOf("Login", "Card", "Note"), kinds.indexOf(draft.kind).coerceAtLeast(0)) { k ->
+            page.dock.addView(Ui.pills(context, listOf("Login", "Card", "Note"), kinds.indexOf(draft.kind).coerceAtLeast(0)) { k ->
                 readInto(draft)
                 draft.kind = kinds[k]
                 if (draft.kind == Kind.LOGIN && draft.login == null) draft.login = Login()
                 if (draft.kind == Kind.CARD && draft.card == null) draft.card = Card()
-                (col.getChildAt(1) as? TextView)?.text = "New ${draft.kind.name.lowercase()}"
                 buildForm()
-            }, Ui.lp(bottom = (8 * d).toInt()))
+            }, Ui.lp(bottom = (10 * d).toInt()))
         }
+        val bar = Ui.hbox(context)
+        bar.addView(RoundButton(context, Glyphs.G.CLOSE) { leave() })
+        val saveBtn = Ui.button(context, "Save", filled = true) { save() }
+        saveBtn.minHeight = (52 * d).toInt()
+        bar.addView(saveBtn, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt() })
+        page.dock.addView(bar, Ui.lp())
+        addView(page, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+
         if (draft.kind == Kind.CARD && draft.card == null) draft.card = Card()
-        col.addView(form, Ui.lp())
-        addView(Ui.scroller(context, col), FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
         buildForm()
         pass.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -94,11 +100,11 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     }
 
     private fun gap() = (10 * d).toInt()
-
     private fun add(v: View) = form.addView(v, Ui.lp(bottom = gap()))
 
     private fun buildForm() {
         form.removeAllViews()
+        title.text = if (original != null) "Edit" else "New ${draft.kind.name.lowercase()}"
         name.setText(draft.name)
         add(Ui.pill(context, "Name", name))
         when (draft.kind) {
@@ -112,15 +118,13 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         notes.gravity = Gravity.TOP
         add(Ui.pill(context, "Notes", notes))
 
-        // Custom fields.
         fieldRows.clear()
         fieldBox.removeAllViews()
         for (f in draft.fields) addFieldRow(f)
         Ui.detach(fieldBox)
         form.addView(fieldBox, Ui.lp())
-        form.addView(Ui.link(context, "Add a field", Retro.MUSTARD) { addFieldRow(CustomField("", "")) }, Ui.lp(Ui.WRAP))
+        form.addView(Ui.link(context, "+ Add a field", Retro.MUSTARD) { addFieldRow(CustomField("", "")) }, Ui.lp(Ui.WRAP, bottom = gap()))
 
-        // Folder and favorite.
         val folders = (Session.data?.live()?.map { it.folder }.orEmpty() + Session.data?.folders.orEmpty() + listOf(draft.folder))
             .filter { it.isNotEmpty() }.distinct().sorted()
         val options = listOf("None") + folders + listOf("New…")
@@ -148,7 +152,8 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
             Ui.reveal(pass, showing)
             (v as TextView).text = if (showing) "Hide" else "Show"
         }
-        val gen = Ui.link(context, "Generate", Retro.MUSTARD) { openGenerator() }
+        val gen = RoundButton(context, Glyphs.G.DICE) { openGenerator() }
+        gen.size = 42
         val pp = Ui.pill(context, "Password", pass, show, gen)
         form.addView(pp, Ui.lp())
         Ui.detach(strength)
@@ -165,21 +170,18 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         if (l.uris.isEmpty()) addUriRow(null)
         Ui.detach(uriBox)
         form.addView(uriBox, Ui.lp())
-        form.addView(Ui.link(context, "Add another", Retro.MUSTARD) { addUriRow(null) }, Ui.lp(Ui.WRAP, bottom = gap()))
+        form.addView(Ui.link(context, "+ Add another", Retro.MUSTARD) { addUriRow(null) }, Ui.lp(Ui.WRAP, bottom = gap()))
     }
 
     private fun addUriRow(u: LoginUri?) {
-        val e = Ui.input(context, "example.com", mono = false)
+        val e = Ui.input(context, "example.com")
         e.setText(u?.value.orEmpty())
         e.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
         val pair = e to u
         lateinit var row: View
-        val remove = Ui.link(context, "×", Retro.DIM) {
-            uriRows.remove(pair)
-            uriBox.removeView(row)
-        }.apply { setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f) }
+        val remove = RoundButton(context, Glyphs.G.CLOSE) { uriRows.remove(pair); uriBox.removeView(row) }.apply { size = 36 }
         val caption = when {
-            u?.value?.startsWith(Domains.APP_SCHEME) == true -> "App"
+            u?.value?.startsWith(Domains.APP_SCHEME) == true -> if (u.certPin != null) "App · signature checked" else "App"
             u?.match == Match.HOST -> "Website · exact host"
             u?.match == Match.NEVER -> "Website · never fill"
             u?.match == Match.EXACT || u?.match == Match.STARTS -> "Website · exact address"
@@ -198,8 +200,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         box.addView(n); box.addView(v)
         val t = Triple(n, v, f)
         lateinit var row: View
-        val remove = Ui.link(context, "×", Retro.DIM) { fieldRows.remove(t); fieldBox.removeView(row) }
-            .apply { setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f) }
+        val remove = RoundButton(context, Glyphs.G.CLOSE) { fieldRows.remove(t); fieldBox.removeView(row) }.apply { size = 36 }
         row = Ui.pill(context, if (f.type == FieldType.HIDDEN) "Hidden field" else "Field", box, remove)
         fieldRows.add(t)
         fieldBox.addView(row, Ui.lp(bottom = (8 * d).toInt()))
@@ -245,13 +246,10 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private fun openGenerator() {
         host.hideKeyboard()
         if (sheet != null) return
-        val s = GeneratorSheet(context, VaultApp.prefs(context), { pw ->
+        sheet = GeneratorSheet.openFor(host, this, { pw ->
             pass.setText(pw)
             Ui.reveal(pass, true)
-        }, { sheet = null })
-        sheet = s
-        addView(s, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
-        s.open()
+        }) { sheet = null }
     }
 
     /** Copies what's on screen into [it]. */
@@ -317,7 +315,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         try {
             Session.save(context)
         } catch (e: Exception) {
-            host.note("Couldn't save: ${e.message}")
+            host.note("Couldn't save: ${e.javaClass.simpleName}")
             return
         }
         saved = true
@@ -326,11 +324,8 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         if (original == null) {
             host.popTo { it is ListScreen }
             host.push(DetailScreen(host, draft.id))
-            host.note("Saved")
-        } else {
-            host.pop()
-            host.note("Saved")
-        }
+        } else host.pop()
+        host.note("Saved")
     }
 
     /** Back or Cancel: if anything changed, it's dropped but can be brought back from the undo pill. */
@@ -347,124 +342,167 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
 }
 
 /**
- * The generator, slid up from the bottom like Bloom's widget bar: Words (default) or Characters, a big
- * preview in Space Mono, a strength arc that fills as you drag, and a filled "Use this" button.
+ * The generator, as a sheet you can pull down to close: Words (default), Characters or PIN; a big
+ * preview in Space Mono that crossfades as it changes, the strength dial filling beside it, steppers
+ * you can hold to repeat, and "Use this" (or Copy, when it's opened on its own).
  */
 @SuppressLint("ViewConstructor")
-class GeneratorSheet(ctx: android.content.Context, private val prefs: Prefs, private val onUse: (String) -> Unit, private val onClosed: () -> Unit) : FrameLayout(ctx) {
-    private val d = resources.displayMetrics.density
-    private val panel = Ui.vbox(ctx)
+class GeneratorSheet(ctx: Context, private val prefs: Prefs, private val onUse: ((String) -> Unit)?, private val copy: (String) -> Unit,
+                     onClosed: () -> Unit) : Sheet(ctx, onClosed) {
     private val preview = Ui.text(ctx, "", 20f, Fonts.mono)
-    private val arc = StrengthArc(ctx)
+    private val dial = Dial(ctx)
     private val strengthText = Ui.text(ctx, "", 13f, Fonts.bodyMedium, Retro.DIM)
     private val controls = Ui.vbox(ctx)
     private var current = ""
 
+    companion object {
+        /** Opens over [screen]; [onUse] fills a password field, or null to only copy. */
+        fun openFor(host: MainActivity, screen: Screen, onUse: ((String) -> Unit)?, onClosed: () -> Unit = {}): GeneratorSheet {
+            val s = GeneratorSheet(host, VaultApp.prefs(host), onUse, { pw ->
+                Clip.copy(host, "Password", pw)
+                QuickActions.copied(host, "Password")
+            }, onClosed)
+            screen.addView(s, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+            s.open()
+            return s
+        }
+    }
+
     init {
         VaultApp.loadWords(ctx)
-        setBackgroundColor(Retro.withAlpha(Retro.BG, 0.5f))
-        isClickable = true
-        setOnClickListener { close() }
-        panel.isClickable = true
-        panel.background = Glass(28 * d, d)
-        panel.setPadding((20 * d).toInt(), (18 * d).toInt(), (20 * d).toInt(), (22 * d).toInt())
-
         val head = Ui.hbox(ctx)
         head.addView(Ui.title(ctx, "Generator", 24f), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        head.addView(Ui.link(ctx, "Close", Retro.DIM) { close() })
-        panel.addView(head)
+        body.addView(head)
 
         val pv = Ui.hbox(ctx)
-        preview.setTextIsSelectable(false)
-        pv.addView(preview, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        pv.addView(arc, LinearLayout.LayoutParams((52 * d).toInt(), (52 * d).toInt()).apply { leftMargin = (10 * d).toInt() })
-        panel.addView(pv, Ui.lp(top = (12 * d).toInt()))
-        panel.addView(strengthText, Ui.lp(top = (4 * d).toInt()))
+        val pcol = Ui.vbox(ctx)
+        pcol.addView(preview, Ui.lp())
+        pcol.addView(strengthText, Ui.lp(top = (6 * d).toInt()))
+        pv.addView(pcol, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        dial.tickCount = 40
+        pv.addView(dial, LinearLayout.LayoutParams((72 * d).toInt(), (72 * d).toInt()).apply { leftMargin = (12 * d).toInt() })
+        pv.background = Glass(22 * d, d, Retro.withAlpha(Retro.BG, 0.6f))
+        pv.setPadding((16 * d).toInt(), (14 * d).toInt(), (12 * d).toInt(), (14 * d).toInt())
+        Ui.pressable(pv, 0.98f)
+        pv.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); regenerate() }
+        body.addView(pv, Ui.lp(top = (12 * d).toInt()))
+        body.addView(Ui.text(ctx, "Tap it for another", 12f, Fonts.body, Retro.FAINT), Ui.lp(top = (6 * d).toInt()))
 
-        panel.addView(Ui.pillsRow(ctx, "Kind", listOf("Words", "Characters"), if (prefs.genWords) 0 else 1) {
+        val kind = when { prefs.genPin -> 2; prefs.genWords -> 0; else -> 1 }
+        body.addView(Ui.pillsRow(ctx, "Kind", listOf("Words", "Characters", "PIN"), kind) {
             prefs.genWords = it == 0
+            prefs.genPin = it == 2
             buildControls(); regenerate()
         })
-        panel.addView(controls, Ui.lp())
+        body.addView(controls, Ui.lp())
 
         val actions = Ui.hbox(ctx)
-        actions.addView(Ui.button(ctx, "Again") { regenerate() }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = (10 * d).toInt() })
-        actions.addView(Ui.button(ctx, "Use this", filled = true) {
-            onUse(current)
-            close()
-        }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        panel.addView(actions, Ui.lp(top = (18 * d).toInt()))
-
-        addView(panel, LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM).apply {
-            leftMargin = (8 * d).toInt(); rightMargin = (8 * d).toInt(); bottomMargin = (8 * d).toInt()
-        })
+        actions.addView(Ui.button(ctx, if (onUse != null) "Copy" else "Again") {
+            if (onUse != null) copy(current) else regenerate()
+        }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = (10 * d).toInt() })
+        actions.addView(Ui.button(ctx, if (onUse != null) "Use this" else "Copy", filled = true) {
+            if (onUse != null) { onUse.invoke(current); close() } else copy(current)
+        }.apply { minHeight = (52 * d).toInt() }, LinearLayout.LayoutParams(0, Ui.WRAP, 1.4f))
+        body.addView(actions, Ui.lp(top = (18 * d).toInt()))
         buildControls()
         regenerate()
     }
 
     private fun buildControls() {
         controls.removeAllViews()
-        if (prefs.genWords) {
-            controls.addView(Ui.sliderRow(context, "Words", 3, 10, prefs.genWordCount, { "$it" }) { v, _ ->
-                if (v != prefs.genWordCount) { prefs.genWordCount = v; regenerate() }
-            })
-        } else {
-            controls.addView(Ui.sliderRow(context, "Length", 8, 64, prefs.genLength, { "$it" }) { v, _ ->
-                if (v != prefs.genLength) { prefs.genLength = v; regenerate() }
-            })
-            controls.addView(Ui.row(context, "Digits", null, Toggle(context, prefs.genDigits) { prefs.genDigits = it; regenerate() }))
-            controls.addView(Ui.row(context, "Symbols", null, Toggle(context, prefs.genSymbols) { prefs.genSymbols = it; regenerate() }))
+        when {
+            prefs.genPin -> controls.addView(Stepper(context, "Digits", 4, 12, prefs.genPinLength) { v -> prefs.genPinLength = v; regenerate() })
+            prefs.genWords -> controls.addView(Stepper(context, "Words", 3, 10, prefs.genWordCount) { v -> prefs.genWordCount = v; regenerate() })
+            else -> {
+                controls.addView(Stepper(context, "Length", 8, 64, prefs.genLength) { v -> prefs.genLength = v; regenerate() })
+                controls.addView(Ui.row(context, "Digits", null, Toggle(context, prefs.genDigits) { prefs.genDigits = it; regenerate() }))
+                controls.addView(Ui.row(context, "Symbols", null, Toggle(context, prefs.genSymbols) { prefs.genSymbols = it; regenerate() }))
+            }
         }
     }
 
     private fun regenerate() {
         val o = prefs.genOptions()
         current = Generator.generate(o)
-        preview.text = current
+        // The old one drifts up and fades; the new one settles in.
+        preview.animate().cancel()
+        preview.animate().alpha(0f).translationY(-7 * d).setDuration(90).setStartDelay(0).withEndAction {
+            preview.text = current
+            preview.translationY = 7 * d
+            preview.animate().alpha(1f).translationY(0f).setDuration(160).setStartDelay(0).start()
+        }.start()
         val bits = Generator.bits(o)
-        arc.to(Generator.strength(bits))
+        val f = Generator.strength(bits)
+        dial.accent = Retro.strengthColor(f)
+        dial.level(f)
         strengthText.text = "${Generator.strengthWord(bits)} · ${bits.toInt()} bits"
-        strengthText.setTextColor(Retro.strengthColor(Generator.strength(bits)))
-    }
-
-    fun open() {
-        panel.translationY = 400 * d
-        alpha = 0f
-        animate().alpha(1f).setDuration(200).setStartDelay(0).start()
-        panel.animate().translationY(0f).setDuration(280).setStartDelay(0).setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).start()
-    }
-
-    fun close() {
-        onClosed()
-        panel.animate().translationY(panel.height.toFloat() + 40 * d).setDuration(220).setStartDelay(0).start()
-        animate().alpha(0f).setDuration(220).setStartDelay(0).withEndAction { (parent as? android.view.ViewGroup)?.removeView(this) }.start()
+        strengthText.setTextColor(Retro.strengthColor(f))
     }
 }
 
-/** The strength arc: fills on a spring as you drag, brick when weak through to teal when strong. */
-class StrengthArc(ctx: android.content.Context) : View(ctx) {
+/**
+ * Bloom's stepper: − and + either side of a slider. Hold − or + and it repeats, speeding up.
+ */
+@SuppressLint("ViewConstructor")
+class Stepper(ctx: Context, name: String, private val min: Int, private val max: Int, start: Int, private val onChange: (Int) -> Unit) : LinearLayout(ctx) {
     private val d = resources.displayMetrics.density
-    private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        style = android.graphics.Paint.Style.STROKE; strokeWidth = 4f * d; strokeCap = android.graphics.Paint.Cap.ROUND
+    private var v = start.coerceIn(min, max)
+    private val value = Ui.text(ctx, "$v", 15f, Fonts.bodyMedium, Retro.MUSTARD)
+    private val slider: GlassSlider
+
+    init {
+        orientation = VERTICAL
+        setPadding(0, (12 * d).toInt(), 0, 0)
+        val head = Ui.hbox(ctx)
+        head.addView(Ui.label(ctx, name), LayoutParams(0, Ui.WRAP, 1f))
+        head.addView(value)
+        addView(head)
+        val row = Ui.hbox(ctx)
+        row.addView(key(-1))
+        slider = GlassSlider(ctx, min, max, v) { nv, _ -> set(nv, fromSlider = true) }
+        row.addView(slider, LayoutParams(0, (40 * d).toInt(), 1f))
+        row.addView(key(+1))
+        addView(row, Ui.lp(top = (6 * d).toInt()))
     }
-    private val r = android.graphics.RectF()
-    private val spring = Spring(0f)
-    private var last = 0L
 
-    fun to(f: Float) { spring.to(f); last = 0L; invalidate() }
+    private fun set(nv: Int, fromSlider: Boolean = false) {
+        val c = nv.coerceIn(min, max)
+        if (c == v) return
+        v = c
+        value.text = "$v"
+        if (!fromSlider) slider.set(v)
+        onChange(v)
+    }
 
-    override fun onDraw(c: android.graphics.Canvas) {
-        val now = System.nanoTime()
-        val dt = if (last == 0L) 1f / 60f else ((now - last) / 1e9f).coerceAtMost(0.05f)
-        last = now
-        val moving = spring.step(dt, now / 1_000_000)
-        val s = 4 * d
-        r.set(s, s, width - s, height - s)
-        p.color = Retro.withAlpha(Retro.INK, 0.12f)
-        c.drawArc(r, 135f, 270f, false, p)
-        val f = spring.value.coerceIn(0f, 1.05f)
-        p.color = Retro.strengthColor(spring.target)
-        c.drawArc(r, 135f, 270f * f, false, p)
-        if (moving) postInvalidateOnAnimation() else last = 0L
+    @SuppressLint("ClickableViewAccessibility")
+    private fun key(step: Int): View {
+        val b = RoundButton(context, if (step < 0) Glyphs.G.MINUS else Glyphs.G.PLUS) {}
+        b.size = 40
+        var delay = 380L
+        var count = 0
+        val repeat = object : Runnable {
+            override fun run() {
+                count++
+                set(v + step * (if (count > 12) 5 else 1))
+                Buzz.buzz(b, Buzz.Kind.SOFT)
+                delay = (delay * 0.88).toLong().coerceAtLeast(28L)
+                b.postDelayed(this, if (count == 1) 380L else delay)
+            }
+        }
+        b.setOnTouchListener { view, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    view.animate().scaleX(0.88f).scaleY(0.88f).setDuration(80).setStartDelay(0).start()
+                    delay = 110L; count = 0
+                    repeat.run()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.removeCallbacks(repeat)
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(240).setStartDelay(0).setInterpolator(android.view.animation.OvershootInterpolator(3f)).start()
+                }
+            }
+            true
+        }
+        return b
     }
 }

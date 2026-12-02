@@ -126,13 +126,24 @@ class FillActivity : Activity() {
         finish()
     }
 
+    /**
+     * The card's top: who is asking (the app's own icon and name, or the website in a browser), so a
+     * look-alike is easier to spot, then the title and a close button.
+     */
     private fun header(title: String, sub: String?) {
         card.removeAllViews()
         val head = Ui.hbox(this)
-        head.addView(Ui.title(this, title, 24f), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        head.addView(Ui.link(this, "Close", Retro.DIM) { cancel() })
+        val icon = android.widget.ImageView(this)
+        try { icon.setImageDrawable(packageManager.getApplicationIcon(pkg)) } catch (e: Exception) {}
+        head.addView(icon, LinearLayout.LayoutParams((40 * d).toInt(), (40 * d).toInt()).apply { rightMargin = (12 * d).toInt() })
+        val col = Ui.vbox(this)
+        col.addView(Ui.text(this, if (web != null) "${appLabel(pkg)} · $web" else appLabel(pkg), 13f, Fonts.bodyMedium, Retro.DIM).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END })
+        col.addView(Ui.title(this, title, 24f))
+        head.addView(col, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        head.addView(RoundButton(this, Glyphs.G.CLOSE) { cancel() }.apply { size = 44 })
         card.addView(head)
-        if (sub != null) card.addView(Ui.text(this, sub, 14f, Fonts.body, Retro.DIM), Ui.lp(top = (2 * d).toInt(), bottom = (14 * d).toInt()))
+        if (sub != null) card.addView(Ui.text(this, sub, 14f, Fonts.body, Retro.DIM), Ui.lp(top = (8 * d).toInt(), bottom = (14 * d).toInt()))
+        else card.addView(View(this), Ui.lp(h = (12 * d).toInt()))
     }
 
     private fun who(): String = web?.removePrefix("www.") ?: appLabel(pkg)
@@ -144,7 +155,7 @@ class FillActivity : Activity() {
     // ---- Unlocking ----
 
     private fun showLock() {
-        header("Unlock Vault", if (mode == MODE_SAVE) "To save this login for ${who()}" else "To fill ${who()}")
+        header("Unlock Vault", if (mode == MODE_SAVE) "To save this login" else null)
         val pw = Ui.input(this, "Master password", secret = true, mono = true)
         pw.imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         val pill = Ui.pill(this, null, pw)
@@ -175,12 +186,12 @@ class FillActivity : Activity() {
                 }
             }.start()
         }
-        row.addView(Ui.button(this, "Unlock", filled = true) { submit() })
-        row.addView(ring, LinearLayout.LayoutParams((26 * d).toInt(), (26 * d).toInt()).apply { leftMargin = (14 * d).toInt() })
         if (Session.hasBio(this)) {
-            row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-            row.addView(Ui.link(this, "Fingerprint", Retro.INK) { fingerprint(err, pw) })
+            row.addView(RoundButton(this, Glyphs.G.FINGER) { fingerprint(err, pw) }.apply { size = 56 },
+                LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = (12 * d).toInt() })
         }
+        row.addView(Ui.button(this, "Unlock", filled = true) { submit() }.apply { minHeight = (56 * d).toInt() }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        row.addView(ring, LinearLayout.LayoutParams((26 * d).toInt(), (26 * d).toInt()).apply { leftMargin = (14 * d).toInt() })
         card.addView(row, Ui.lp(top = (12 * d).toInt()))
         pw.setOnEditorActionListener { _, _, _ -> submit(); true }
         if (Session.hasBio(this) && Keys.bioReady(this)) card.post { fingerprint(err, pw) }

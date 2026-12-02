@@ -52,7 +52,15 @@ class Prefs(ctx: Context) {
         get() = bool("genSymbols", true)
         set(v) = put("genSymbols", v)
 
+    var genPin: Boolean
+        get() = bool("genPin", false)
+        set(v) = put("genPin", v)
+    var genPinLength: Int
+        get() = int("genPinLength", 6)
+        set(v) = put("genPinLength", v)
+
     fun genOptions() = Generator.Options(
         useWords = genWords, wordCount = genWordCount, length = genLength, digits = genDigits, symbols = genSymbols,
+        pin = genPin, pinLength = genPinLength,
     )
 }

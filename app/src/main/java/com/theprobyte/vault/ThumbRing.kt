@@ -1,0 +1,317 @@
+package com.theprobyte.vault
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.text.TextPaint
+import android.text.TextUtils
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.sin
+
+/**
+ * Bloom's hold-and-slide ring, for Vault: hold something and round bubbles bloom out in an arc around
+ * your thumb, fanned toward the middle of the screen so none hides under your hand. Slide onto one (a
+ * tick as you reach it, the bubble lifts and wobbles), and let go to pick it. Let go back where you
+ * started and the ring stays open for a tap. A caption above the ring names the bubble you're on.
+ * A bubble with [Action.armMs] (Move to Trash) has to be held until its ring fills.
+ */
+@SuppressLint("ViewConstructor")
+class ThumbRing(ctx: Context, private val title: String, private val actions: List<Action>, private val onClosed: () -> Unit) : View(ctx) {
+
+    class Action(val label: String, val glyph: Glyphs.G, val accent: Int = Retro.MUSTARD, val armMs: Long = 0L, val run: () -> Unit)
+
+    private val d = resources.displayMetrics.density
+    private val n = actions.size
+    private val radius = 112 * d
+    private val bubble = 27 * d
+    private val spacing = Math.toRadians(40.0).toFloat()
+    private val angles = FloatArray(n)
+    private val bloom = Array(n) { Motion.bloom() }
+    private val hover = Array(n) { Motion.hover() }
+    private val landAt = LongArray(n)
+    private val clock = Motion.Clock()
+    private var ax = 0f
+    private var ay = 0f
+    private var hot = -1
+    private var armStart = 0L
+    private var armedDone = false
+    private var travelled = 0f
+    private var closing = false
+    private var placed = false
+
+    private val scrim = Paint()
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
+    private val guide = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * d; strokeCap = Paint.Cap.ROUND }
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val armPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3 * d; strokeCap = Paint.Cap.ROUND }
+    private val big = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.display; textSize = 26 * d; color = Retro.INK; textAlign = Paint.Align.CENTER }
+    private val hint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.body; textSize = 13.5f * d; color = Retro.DIM; textAlign = Paint.Align.CENTER }
+    private val rf = RectF()
+    private val loc = IntArray(2)
+
+    // The caption crossfade: the old words drift up and fade as the new ones settle.
+    private var words = title
+    private var oldWords: String? = null
+    private val swap = Motion.text(1f)
+
+    init {
+        isClickable = true
+        layoutParams = ViewGroup.LayoutParams(Ui.MATCH, Ui.MATCH)
+    }
+
+    /** Opens around a finger at screen coordinates. */
+    fun openAt(rawX: Float, rawY: Float) {
+        post {
+            getLocationOnScreen(loc)
+            ax = rawX - loc[0]
+            ay = rawY - loc[1]
+            layoutArc()
+            placed = true
+            val now = System.nanoTime() / 1_000_000
+            for (i in 0 until n) bloom[i].to(1f, delayMs = 40L * i, now = now)
+            Motion.ripple(this, n, 30)
+            clock.rest()
+            invalidate()
+        }
+    }
+
+    /** Fans the bubbles toward the middle of the screen, tilting until every one fits on screen. */
+    private fun layoutArc() {
+        val tx = width / 2f
+        val ty = height * 0.42f
+        val base = if (hypot(tx - ax, ty - ay) < radius) (-Math.PI / 2).toFloat() else atan2(ty - ay, tx - ax)
+        val margin = bubble + 14 * d
+        val top = 120 * d
+        var best = 0f
+        val tilts = floatArrayOf(0f, -12f, 12f, -24f, 24f, -36f, 36f, -48f, 48f, -60f, 60f, -72f, 72f)
+        for (t in tilts) {
+            val tilt = Math.toRadians(t.toDouble()).toFloat()
+            var ok = true
+            for (i in 0 until n) {
+                val a = base + tilt + (i - (n - 1) / 2f) * spacing
+                val x = ax + cos(a) * radius
+                val y = ay + sin(a) * radius
+                if (x < margin || x > width - margin || y < top || y > height - margin) { ok = false; break }
+            }
+            if (ok) { best = tilt; break }
+            best = tilt
+        }
+        for (i in 0 until n) angles[i] = base + best + (i - (n - 1) / 2f) * spacing
+    }
+
+    private fun pos(i: Int, out: FloatArray) {
+        val f = bloom[i].value
+        val lift = 14 * d * hover[i].value.coerceIn(0f, 1.3f)
+        out[0] = ax + cos(angles[i]) * (radius * f + lift)
+        out[1] = ay + sin(angles[i]) * (radius * f + lift)
+    }
+
+    private val p2 = FloatArray(2)
+
+    /** Which bubble the finger is on: by direction from the thumb, once it has moved out a little. */
+    private fun under(x: Float, y: Float): Int {
+        val dist = hypot(x - ax, y - ay)
+        if (dist < radius * 0.42f) return -1
+        val a = atan2(y - ay, x - ax)
+        var best = -1
+        var bestDiff = Float.MAX_VALUE
+        for (i in 0 until n) {
+            var diff = abs(a - angles[i])
+            while (diff > Math.PI) diff = abs(diff - (2 * Math.PI).toFloat())
+            if (diff < bestDiff) { bestDiff = diff; best = i }
+        }
+        val tolerance = spacing / 2f + Math.toRadians(8.0).toFloat()
+        return if (bestDiff <= tolerance && dist < radius + bubble * 2.6f) best else -1
+    }
+
+    private fun setHot(i: Int) {
+        if (i == hot) return
+        val now = System.nanoTime() / 1_000_000
+        if (hot >= 0) hover[hot].to(0f)
+        hot = i
+        armStart = now
+        armedDone = false
+        if (i >= 0) {
+            hover[i].to(1f)
+            landAt[i] = now
+            Buzz.buzz(this, Buzz.Kind.TICK)
+        }
+        changeWords(if (i >= 0) actions[i].label else title)
+        clock.rest()
+        invalidate()
+    }
+
+    private fun changeWords(w: String) {
+        if (w == words) return
+        oldWords = words
+        words = w
+        swap.snap(0f)
+        swap.to(1f)
+    }
+
+    /** The finger from the hold, still down: track it, and pick on release. Screen coordinates. */
+    fun track(rawX: Float, rawY: Float, up: Boolean) {
+        if (!placed || closing) return
+        getLocationOnScreen(loc)
+        val x = rawX - loc[0]
+        val y = rawY - loc[1]
+        travelled = maxOf(travelled, hypot(x - ax, y - ay))
+        setHot(under(x, y))
+        if (up) release()
+    }
+
+    private fun release() {
+        val i = hot
+        when {
+            i >= 0 && actions[i].armMs == 0L -> pick(i)
+            i >= 0 -> { setHot(-1); changeWords("Keep holding to ${actions[i].label.lowercase()}") }
+            travelled < 28 * d -> { /* stays open for a tap */ changeWords(title) }
+            else -> close()
+        }
+    }
+
+    private fun pick(i: Int) {
+        Buzz.buzz(this, Buzz.Kind.CONFIRM)
+        val a = actions[i]
+        close()
+        a.run()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!placed || closing) return true
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> setHot(nearest(e.x, e.y))
+            MotionEvent.ACTION_UP -> {
+                val i = nearest(e.x, e.y)
+                if (i < 0) close() else if (actions[i].armMs == 0L) pick(i) else { setHot(-1); changeWords("Keep holding to ${actions[i].label.lowercase()}") }
+            }
+            MotionEvent.ACTION_CANCEL -> setHot(-1)
+        }
+        return true
+    }
+
+    /** For taps once the ring is open: the bubble under the finger, by distance. */
+    private fun nearest(x: Float, y: Float): Int {
+        for (i in 0 until n) {
+            pos(i, p2)
+            if (hypot(x - p2[0], y - p2[1]) < bubble * 1.5f) return i
+        }
+        return -1
+    }
+
+    fun close() {
+        if (closing) return
+        closing = true
+        val now = System.nanoTime() / 1_000_000
+        for (i in 0 until n) { bloom[i].to(0f, delayMs = 25L * (n - 1 - i), now = now); hover[i].to(0f) }
+        clock.rest()
+        invalidate()
+        postDelayed({
+            (parent as? ViewGroup)?.removeView(this)
+            onClosed()
+        }, 260L + 25L * n)
+    }
+
+    override fun onDraw(c: Canvas) {
+        if (!placed) return
+        val dt = clock.dt()
+        val now = System.nanoTime() / 1_000_000
+        var moving = swap.step(dt, now)
+        var open = 0f
+        for (i in 0 until n) {
+            moving = bloom[i].step(dt, now) || moving
+            moving = hover[i].step(dt, now) || moving
+            open = maxOf(open, bloom[i].value)
+        }
+        val o = open.coerceIn(0f, 1f)
+        scrim.color = Retro.withAlpha(Retro.BG, 0.55f * o)
+        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrim)
+
+        // The thumb's spot, and a faint arc through the bubbles.
+        fill.color = Retro.withAlpha(Retro.INK, 0.22f * o)
+        c.drawCircle(ax, ay, 10 * d * o, fill)
+        if (n > 1) {
+            rf.set(ax - radius, ay - radius, ax + radius, ay + radius)
+            guide.color = Retro.withAlpha(Retro.INK, 0.08f * o)
+            val start = Math.toDegrees(angles.first().toDouble()).toFloat()
+            val sweep = Math.toDegrees((angles.last() - angles.first()).toDouble()).toFloat()
+            c.drawArc(rf, start, sweep, false, guide)
+        }
+
+        var topMost = ay
+        for (i in 0 until n) {
+            val f = bloom[i].value
+            if (f <= 0.01f) continue
+            pos(i, p2)
+            val x = p2[0]; val y = p2[1]
+            topMost = minOf(topMost, y)
+            val h = hover[i].value.coerceIn(0f, 1.3f)
+            // Landing on a bubble squashes it a little, then it settles.
+            val t = (now - landAt[i]) / 1000f
+            val wobble = if (i == hot && t < 0.7f) (exp(-6.5f * t) * sin(30f * t) * 0.13f) else 0f
+            val r = bubble * (0.55f + 0.45f * f.coerceIn(0f, 1.2f)) * (1f + 0.22f * h) * (1f + wobble)
+            if (wobble != 0f) moving = true
+            val a = actions[i]
+            if (h > 0.02f) {
+                fill.color = Retro.withAlpha(a.accent, 0.18f * h.coerceAtMost(1f))
+                c.drawCircle(x, y, r * 1.9f, fill)
+            }
+            fill.color = Retro.blend(Retro.CHIP, a.accent, 0.9f * h.coerceIn(0f, 1f))
+            fill.alpha = (255 * f.coerceIn(0f, 1f)).toInt()
+            c.drawCircle(x, y, r, fill)
+            rim.color = Retro.withAlpha(Retro.INK, 0.16f * f.coerceIn(0f, 1f))
+            c.drawCircle(x, y, r, rim)
+            ink.color = Retro.withAlpha(Retro.blend(Retro.INK, Retro.BG, h.coerceIn(0f, 1f)), f.coerceIn(0f, 1f))
+            ink.strokeWidth = 2.1f * d
+            Glyphs.draw(c, a.glyph, x, y, r * 0.85f, ink)
+
+            // Hold-to-arm: after a short grace the ring fills, and the action runs when it's full.
+            if (i == hot && a.armMs > 0 && !armedDone) {
+                val held = now - armStart - 260L
+                if (held > 0) {
+                    val k = (held.toFloat() / a.armMs).coerceIn(0f, 1f)
+                    armPaint.color = a.accent
+                    rf.set(x - r - 6 * d, y - r - 6 * d, x + r + 6 * d, y + r + 6 * d)
+                    c.drawArc(rf, -90f, 360f * k, false, armPaint)
+                    if (k >= 1f) { armedDone = true; Buzz.buzz(this, Buzz.Kind.LONG); post { pick(i) } }
+                }
+                moving = true
+            }
+        }
+
+        // The caption above the ring.
+        val cy = (topMost - bubble * 1.6f - 34 * d).coerceAtLeast(96 * d)
+        val k = swap.value.coerceIn(0f, 1f)
+        val avail = width - 48 * d
+        oldWords?.let { w ->
+            if (k < 1f) {
+                big.alpha = (255 * (1f - k) * o).toInt()
+                val s = TextUtils.ellipsize(w, big, avail, TextUtils.TruncateAt.END).toString()
+                c.drawText(s, width / 2f, cy - 7 * d * k, big)
+            }
+        }
+        big.alpha = (255 * k * o).toInt()
+        val s = TextUtils.ellipsize(words, big, avail, TextUtils.TruncateAt.END).toString()
+        c.drawText(s, width / 2f, cy + 7 * d * (1f - k), big)
+        hint.alpha = (255 * o).toInt()
+        val sub = when {
+            hot >= 0 && actions[hot].armMs > 0 -> "Keep holding"
+            hot >= 0 -> "Let go to ${actions[hot].label.lowercase()}"
+            else -> "Slide to one and let go"
+        }
+        c.drawText(sub, width / 2f, cy + 26 * d, hint)
+
+        if (moving) postInvalidateOnAnimation() else clock.rest()
+    }
+}

@@ -1,0 +1,79 @@
+package com.theprobyte.vault
+
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.view.View
+import android.view.animation.DecelerateInterpolator
+
+/**
+ * Vault's motion, taken from Bloom so the two feel alike. Every moving thing uses one of these
+ * springs; views step them each frame and redraw only while one is still moving.
+ */
+object Motion {
+    /** Things opening out (the thumb ring, the dial turning). */
+    fun bloom(v: Float = 0f) = Spring(v, 300f, 0.7f)
+    /** A press going down and coming back. */
+    fun press(v: Float = 0f) = Spring(v, 500f, 0.5f)
+    /** Following the finger. */
+    fun follow(v: Float = 0f) = Spring(v, 650f, 0.78f)
+    /** The bubble under your thumb lifting (bouncy). */
+    fun hover(v: Float = 0f) = Spring(v, 420f, 0.38f)
+    /** Something arriving and settling. */
+    fun arrive(v: Float = 0f) = Spring(v, 430f, 0.52f)
+    /** Text changing: no overshoot. */
+    fun text(v: Float = 0f) = Spring(v, 260f, 1f)
+
+    /** Frame timing for Canvas views: seconds since the last frame, kept sane after a pause. */
+    class Clock {
+        private var last = 0L
+        fun dt(): Float {
+            val now = System.nanoTime()
+            val dt = if (last == 0L) 1f / 60f else ((now - last) / 1e9f).coerceIn(0f, 0.05f)
+            last = now
+            return dt
+        }
+        fun rest() { last = 0L }
+        val nowMs get() = System.nanoTime() / 1_000_000
+    }
+
+    /** New content eases in: each view rises 18dp and fades in, 34ms after the one before. */
+    fun enter(views: List<View>, step: Long = 34L, startDelay: Long = 0L) {
+        for ((i, v) in views.withIndex()) {
+            val d = v.resources.displayMetrics.density
+            v.alpha = 0f
+            v.translationY = 18 * d
+            v.animate().alpha(1f).translationY(0f).setStartDelay(startDelay + i * step).setDuration(320)
+                .setInterpolator(DecelerateInterpolator(2f)).start()
+        }
+    }
+
+    /** Bloom's Develop, made quick: the view starts blurred and sharpens, as if the vault just opened. */
+    fun develop(v: View, ms: Long = 700L) {
+        val d = v.resources.displayMetrics.density
+        val start = 24f * d
+        val a = android.animation.ValueAnimator.ofFloat(1f, 0f)
+        a.duration = ms
+        a.interpolator = DecelerateInterpolator(1.6f)
+        a.addUpdateListener {
+            val f = it.animatedValue as Float
+            val r = start * f
+            v.setRenderEffect(if (r < 0.5f) null else RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP))
+            v.alpha = 1f - 0.55f * f
+        }
+        a.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) { v.setRenderEffect(null); v.alpha = 1f }
+        })
+        a.start()
+    }
+
+    /** A soft blur behind something opened on top (the thumb ring, a sheet). */
+    fun blurBehind(v: View, on: Boolean) {
+        val d = v.resources.displayMetrics.density
+        v.setRenderEffect(if (on) RenderEffect.createBlurEffect(10 * d, 10 * d, Shader.TileMode.CLAMP) else null)
+    }
+
+    /** A little run of soft buzzes, one per thing appearing (Bloom's tickRise). */
+    fun ripple(v: View, count: Int, gap: Long = 30L) {
+        for (i in 0 until count) v.postDelayed({ Buzz.buzz(v, Buzz.Kind.SOFT) }, i * gap)
+    }
+}
