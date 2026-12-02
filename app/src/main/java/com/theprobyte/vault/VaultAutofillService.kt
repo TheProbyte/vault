@@ -46,6 +46,8 @@ class VaultAutofillService : AutofillService() {
 
         val r = FillResponse.Builder()
         var count = 0
+        // Suggestions can also show as chips on the keyboard (Gboard), when it asks for them.
+        val inline = Inline(this, request)
         val matches = Session.readIndex(this).filter { e -> e.uris.any { Domains.matches(it, form.webDomain, form.pkg) } }
             .sortedBy { it.name.lowercase() }
         val loginIds = form.usernames + form.passwords
@@ -53,22 +55,28 @@ class VaultAutofillService : AutofillService() {
             for (m in matches.take(8)) {
                 val label = m.user.ifEmpty { m.name }
                 val site = form.webDomain?.removePrefix("www.") ?: m.name
-                val ds = dataset(this, label, if (m.user.isEmpty()) site else "${m.name} · $site", loginIds,
-                    FillActivity.intent(this, FillActivity.MODE_FILL, form, m.id))
-                r.addDataset(ds); count++
+                val sub = if (m.user.isEmpty()) site else "${m.name} · $site"
+                r.addDataset(dataset(this, label, sub, loginIds, FillActivity.intent(this, FillActivity.MODE_FILL, form, m.id), inline.next(label, sub)))
+                count++
             }
         }
         if (form.otps.isNotEmpty()) {
             for (m in matches.filter { it.hasTotp }.take(3)) {
-                r.addDataset(dataset(this, "2FA code", m.name, form.otps, FillActivity.intent(this, FillActivity.MODE_CODE, form, m.id)))
+                r.addDataset(dataset(this, "2FA code", m.name, form.otps, FillActivity.intent(this, FillActivity.MODE_CODE, form, m.id), inline.next("2FA code", m.name)))
                 count++
             }
+        }
+        // Signing up somewhere: a strong new password, filled in (and offered to save when you submit).
+        if (form.newPassword && form.passwords.isNotEmpty()) {
+            r.addDataset(dataset(this, "Use a strong new password", "Vault will offer to save it", form.passwords,
+                FillActivity.intent(this, FillActivity.MODE_GENERATE, form, null), inline.next("Strong password", "New")))
         }
         // Always a way to find any login by hand (or just unlock, when sites are hidden).
         val anyIds = (loginIds + form.otps).distinct()
         val hidden = !Session.unlocked && VaultApp.prefs(this).hideSitesWhenLocked
-        r.addDataset(dataset(this, if (hidden) "Unlock Vault" else "Search Vault", if (count == 0) "Pick a login to fill" else "Something else",
-            anyIds, FillActivity.intent(this, FillActivity.MODE_PICK, form, null)))
+        val title = if (hidden) "Unlock Vault" else "Search Vault"
+        r.addDataset(dataset(this, title, if (count == 0) "Pick a login to fill" else "Something else",
+            anyIds, FillActivity.intent(this, FillActivity.MODE_PICK, form, null), inline.next(title, null, pinned = true)))
 
         if (form.passwords.isNotEmpty()) {
             val save = SaveInfo.Builder(
@@ -113,11 +121,14 @@ class VaultAutofillService : AutofillService() {
         fun nextCode(): Int = synchronized(this) { ++code }
 
         @Suppress("DEPRECATION")
-        fun dataset(ctx: Context, title: String, sub: String, ids: List<AutofillId>, auth: Intent): Dataset {
+        fun dataset(ctx: Context, title: String, sub: String, ids: List<AutofillId>, auth: Intent,
+                    inline: android.service.autofill.InlinePresentation? = null): Dataset {
             val rv = RemoteViews(ctx.packageName, R.layout.fill_row)
             rv.setTextViewText(R.id.title, title)
             rv.setTextViewText(R.id.subtitle, sub)
-            val pres = Presentations.Builder().setMenuPresentation(rv).build()
+            val pb = Presentations.Builder().setMenuPresentation(rv)
+            if (inline != null) pb.setInlinePresentation(inline)
+            val pres = pb.build()
             val b = Dataset.Builder(pres)
             // No values here: they arrive from FillActivity after unlocking.
             for (id in ids) b.setValue(id, null)
@@ -142,6 +153,8 @@ object FormParser {
         val otps: List<AutofillId>,
         val usernameValue: String?,
         val passwordValue: String?,
+        /** A sign-up or change-password form (it asks for a new password). */
+        val newPassword: Boolean = false,
     ) {
         fun isEmpty() = usernames.isEmpty() && passwords.isEmpty() && otps.isEmpty()
     }
@@ -196,7 +209,8 @@ object FormParser {
         }
         // A browser page with no site to go on gets nothing; an app is matched by its package.
         if (browser && web == null) return Form(pkg, null, emptyList(), emptyList(), emptyList(), null, null)
-        return Form(pkg, web?.lowercase()?.trimEnd('.'), users, passes, otps, userVal, passVal)
+        val fresh = nodes.withIndex().any { (i, pair) -> kinds[i] == Kind.PASS && (!browser || pair.second == web) && isNewPassword(pair.first) }
+        return Form(pkg, web?.lowercase()?.trimEnd('.'), users, passes, otps, userVal, passVal, fresh)
     }
 
     /** Every visible text field, with the website it sits in (a frame's domain passes down to its fields). */
@@ -207,6 +221,14 @@ object FormParser {
         val domain = n.webDomain?.takeIf { it.isNotEmpty() }?.lowercase() ?: inherited
         if (n.autofillId != null && n.autofillType == View.AUTOFILL_TYPE_TEXT) out.add(n to domain)
         for (i in 0 until n.childCount) walk(n.getChildAt(i), domain, out)
+    }
+
+    /** The field asks for a new password (autocomplete="new-password", or the app's hint says so). */
+    private fun isNewPassword(n: AssistStructure.ViewNode): Boolean {
+        if (n.autofillHints?.any { it.lowercase().replace("-", "").contains("newpassword") } == true) return true
+        val ac = n.htmlInfo?.attributes?.firstOrNull { it.first.equals("autocomplete", true) }?.second.orEmpty().lowercase()
+        if (ac.contains("new-password")) return true
+        return has("${n.idEntry} ${n.hint}", "new_password", "newpassword", "new password", "create password", "confirm")
     }
 
     private fun has(words: String?, vararg any: String): Boolean {
@@ -285,5 +307,30 @@ object Browsers {
             return true
         }
         return pinned in certs
+    }
+}
+
+/**
+ * Keyboard chips: when the keyboard (Gboard) asks for inline suggestions, each offer also gets a
+ * chip in its suggestion strip, in Vault's look where the keyboard allows. Gives nothing when the
+ * keyboard doesn't ask, and the dropdown is used instead.
+ */
+class Inline(private val ctx: Context, request: FillRequest) {
+    private val specs = request.inlineSuggestionsRequest?.inlinePresentationSpecs.orEmpty()
+    private val max = request.inlineSuggestionsRequest?.maxSuggestionCount ?: 0
+    private var used = 0
+
+    fun next(title: String, sub: String?, pinned: Boolean = false): android.service.autofill.InlinePresentation? {
+        if (specs.isEmpty() || used >= max) return null
+        val spec = specs[minOf(used, specs.size - 1)]
+        if (!androidx.autofill.inline.UiVersions.getVersions(spec.style).contains(androidx.autofill.inline.UiVersions.INLINE_UI_VERSION_1)) return null
+        used++
+        val attribution = PendingIntent.getActivity(ctx, VaultAutofillService.nextCode(), Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val b = androidx.autofill.inline.v1.InlineSuggestionUi.newContentBuilder(attribution)
+            .setTitle(title)
+            .setStartIcon(android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.ic_fill))
+            .setContentDescription(listOfNotNull(title, sub).joinToString(", "))
+        if (sub != null) b.setSubtitle(sub)
+        return android.service.autofill.InlinePresentation(b.build().slice, spec, pinned)
     }
 }

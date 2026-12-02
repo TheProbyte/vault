@@ -35,6 +35,7 @@ class FillActivity : Activity() {
         const val MODE_CODE = "code"
         const val MODE_PICK = "pick"
         const val MODE_SAVE = "save"
+        const val MODE_GENERATE = "generate"
 
         private const val X_MODE = "mode"
         private const val X_ID = "id"
@@ -101,6 +102,8 @@ class FillActivity : Activity() {
         card.animate().translationY(0f).setDuration(280).setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).start()
 
         Secure.window(this, root)
+        // A strong new password for a sign-up form: nothing to unlock, it's made and filled at once.
+        if (mode == MODE_GENERATE) { fillNewPassword(); return }
         // The lock timer may have run out while Vault was paused: check before filling anything.
         Session.checkExpiry(this)
         // Autofill never works from the demo vault: it's locked, and the real one is asked for.
@@ -352,6 +355,20 @@ class FillActivity : Activity() {
         }
         if (!any) { Toast.makeText(this, "That login has nothing to fill here", Toast.LENGTH_SHORT).show(); return cancel() }
         Session.used(this, item)
+        done = true
+        setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, b.build()))
+        finish()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun fillNewPassword() {
+        VaultApp.loadWords(this)
+        val prefs = VaultApp.prefs(this)
+        // Sites' rules vary, so characters (with digits and symbols) rather than words.
+        val pw = Generator.characters(Generator.Options(useWords = false, length = prefs.genLength.coerceAtLeast(16), digits = true, symbols = true))
+        val b = Dataset.Builder(presentation("Strong password"))
+        for (id in passes) b.setValue(id, AutofillValue.forText(pw))
+        Toast.makeText(this, "Strong password filled · Vault will offer to save it", Toast.LENGTH_LONG).show()
         done = true
         setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, b.build()))
         finish()
