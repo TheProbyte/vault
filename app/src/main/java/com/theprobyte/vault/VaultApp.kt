@@ -34,6 +34,7 @@ class VaultApp : Application() {
     override fun onCreate() {
         super.onCreate()
         prefsInstance = Prefs(this)
+        Retro.pureBlack(prefsInstance.pureBlack)
         CrashLog.install(this)
         try {
             assets.open("psl.txt").bufferedReader().useLines { Domains.load(it) }

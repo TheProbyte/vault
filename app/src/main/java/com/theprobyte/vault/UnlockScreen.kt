@@ -55,6 +55,7 @@ class UnlockScreen(host: MainActivity) : Screen(host), DoorScreen {
         low.addView(error, Ui.lp(Ui.WRAP, bottom = (10 * d).toInt()))
 
         dial.keyhole = true
+        dial.bolts = true
         dial.tickCount = 60
         dial.isClickable = true
         Ui.pressable(dial, 0.95f)

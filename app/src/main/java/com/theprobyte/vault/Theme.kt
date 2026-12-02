@@ -16,12 +16,23 @@ import kotlin.random.Random
 
 /** Bloom's retro 70s palette, exactly, so Vault feels like a room in the same house. */
 object Retro {
-    val BG = Color.parseColor("#0D0B09")
+    /** The background: Bloom's warm near-black, or pure black (Settings → Copying and feel). */
+    var BG = Color.parseColor("#0D0B09")
+        private set
     val INK = Color.parseColor("#F3E7D3")
     val DIM = Color.parseColor("#9A8B76")
     val FAINT = Color.parseColor("#7D705F")
-    val SHEET = Color.parseColor("#1A1511")
-    val CHIP = Color.parseColor("#241D17")
+    var SHEET = Color.parseColor("#1A1511")
+        private set
+    var CHIP = Color.parseColor("#241D17")
+        private set
+
+    /** Pure black: the darkest, most vault-like look (and the panels a touch deeper to match). */
+    fun pureBlack(on: Boolean) {
+        BG = Color.parseColor(if (on) "#000000" else "#0D0B09")
+        SHEET = Color.parseColor(if (on) "#141110" else "#1A1511")
+        CHIP = Color.parseColor(if (on) "#1D1814" else "#241D17")
+    }
     val RING = intArrayOf(
         Color.parseColor("#E2702F"), // burnt orange
         Color.parseColor("#E8B53A"), // mustard (primary actions)

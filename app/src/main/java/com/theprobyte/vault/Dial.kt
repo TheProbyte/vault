@@ -47,19 +47,25 @@ class Dial(ctx: Context) : View(ctx) {
     var accent = Retro.MUSTARD
     var tickCount = 60
     var stroke = 3f
+    /** A vault door's bolts, sticking out of the dial while locked; they slide back in on [open]. */
+    var bolts = false
+    private val boltOut = Motion.arrive(1f)
+    private val bolt = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
 
     fun level(f: Float) { mode = Mode.LEVEL; levelSpring.to(f.coerceIn(0f, 1f)); clock.rest(); invalidate() }
 
     /** The unlock flourish: a quick quarter turn, ticks flashing outward, a run of buzzes. Then [after]. */
     fun open(after: () -> Unit) {
         mode = Mode.IDLE
-        turn.to(turn.target + 120f)
-        flash = 0f
-        flashAt = System.nanoTime()
+        val now = System.nanoTime() / 1_000_000
+        // The bolts slide back first, with a heavier clunk, then the dial turns and the ticks flash.
+        val lead = if (bolts) 160L else 0L
+        if (bolts) { boltOut.to(0f); Buzz.buzz(this, Buzz.Kind.LONG) }
+        turn.to(turn.target + 120f, delayMs = lead, now = now)
+        postDelayed({ flash = 0f; flashAt = System.nanoTime(); Motion.ripple(this, 4, 40) }, lead)
         clock.rest()
-        Motion.ripple(this, 4, 40)
-        postDelayed({ Buzz.buzz(this, Buzz.Kind.CONFIRM) }, 170)
-        postDelayed(after, 420)
+        postDelayed({ Buzz.buzz(this, Buzz.Kind.CONFIRM) }, 170 + lead)
+        postDelayed(after, 420 + lead)
         invalidate()
     }
 
@@ -68,10 +74,12 @@ class Dial(ctx: Context) : View(ctx) {
         val now = System.nanoTime()
         var moving = turn.step(dt, now / 1_000_000)
         moving = levelSpring.step(dt, now / 1_000_000) || moving
+        moving = boltOut.step(dt, now / 1_000_000) || moving
 
         val cx = width / 2f
         val cy = height / 2f
-        val outer = minOf(cx, cy) - 2 * d
+        val boltLen = if (bolts) minOf(cx, cy) * 0.14f else 0f
+        val outer = minOf(cx, cy) - 2 * d - boltLen
         val tickLong = outer * 0.13f
         val tickShort = outer * 0.07f
         val trackR = outer - tickLong - outer * 0.08f
@@ -117,6 +125,20 @@ class Dial(ctx: Context) : View(ctx) {
             tick.color = col
             tick.strokeWidth = (if (long) 2.2f else 1.5f) * d
             c.drawLine(cx + ca * (outer - len), cy + sa * (outer - len), cx + ca * outer, cy + sa * outer, tick)
+        }
+
+        // The bolts: four thick bars at the corners, out while locked.
+        if (bolts) {
+            val o = boltOut.value.coerceIn(0f, 1.1f)
+            bolt.strokeWidth = outer * 0.075f
+            bolt.color = Retro.withAlpha(Retro.INK, 0.18f + 0.3f * o)
+            for (k in 0 until 4) {
+                val a = Math.toRadians(45.0 + 90.0 * k)
+                val ca = cos(a).toFloat(); val sa = sin(a).toFloat()
+                val r0 = outer - boltLen * 0.2f
+                val r1 = outer + boltLen * o
+                if (r1 > r0) c.drawLine(cx + ca * r0, cy + sa * r0, cx + ca * r1, cy + sa * r1, bolt)
+            }
         }
 
         // The track, and what it shows.

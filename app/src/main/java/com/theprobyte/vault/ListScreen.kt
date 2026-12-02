@@ -118,7 +118,12 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
 
         rows.icon = { AppIcons.forItem(context, it) }
         rows.onTap = { item ->
-            if (selected.isNotEmpty()) toggle(item) else host.push(DetailScreen(host, item.id))
+            if (selected.isNotEmpty()) toggle(item)
+            else {
+                // The row's tile and name grow into the detail page's header.
+                val d = DetailScreen(host, item.id, RectF(rows.tappedTile))
+                host.push(d, slide = false)
+            }
         }
         rows.onHold = { item, x, y -> if (selected.isEmpty()) openItemRing(item, x, y) else toggle(item) }
         rows.onHoldMove = { x, y, up -> ring?.track(x, y, up) }
@@ -145,7 +150,8 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     override fun onShown() {
         if (reveal && !revealed) {
             revealed = true
-            Motion.develop(page)
+            Motion.develop(page, 520L)
+            rows.cascade()
         }
         if (seen != Session.version) {
             val first = seen == -1
@@ -709,6 +715,8 @@ class RowsView(ctx: Context) : View(ctx) {
     var icon: (Item) -> android.graphics.drawable.Drawable? = { null }
     var selected: Set<String> = emptySet()
     var onTap: (Item) -> Unit = {}
+    /** Where the last tapped row's tile sits on screen (for the detail page's header to grow out of). */
+    val tappedTile = RectF()
     var onHold: (Item, Float, Float) -> Unit = { _, _, _ -> }
     var onHoldMove: (Float, Float, Boolean) -> Unit = { _, _, _ -> }
     var onSwipe: (Item, Boolean) -> Unit = { _, _ -> }
@@ -726,6 +734,15 @@ class RowsView(ctx: Context) : View(ctx) {
         var y = 0
         for (e in list) { tops.add(y); y += if (e.header != null) headerH else rowH }
         requestLayout()
+        invalidate()
+    }
+
+    private var cascadeAt = 0L
+
+    /** The rows on screen come in one after another, from the bottom up (after unlocking). */
+    fun cascade() {
+        cascadeAt = System.nanoTime() / 1_000_000 + 80
+        clock.rest()
         invalidate()
     }
 
@@ -764,10 +781,23 @@ class RowsView(ctx: Context) : View(ctx) {
         val dt = clock.dt()
         val moving = spring.step(dt, clock.nowMs)
         val start = indexAt(clip.top.toFloat()).coerceAtLeast(0)
+        val last = indexAt(clip.bottom.toFloat()).coerceAtLeast(start)
+        val sinceCascade = clock.nowMs - cascadeAt
+        var cascading = cascadeAt > 0 && sinceCascade < 900
         var i = start
         while (i < entries.size && tops[i] < clip.bottom) {
             val e = entries[i]
             val top = tops[i].toFloat()
+            var layered = false
+            if (cascading) {
+                val k = ((sinceCascade - (last - i) * 26L) / 260f).coerceIn(0f, 1f)
+                val eased = 1f - (1f - k) * (1f - k) * (1f - k)
+                if (eased < 1f) {
+                    c.saveLayerAlpha(0f, top, width.toFloat(), top + (if (e.header != null) headerH else rowH), (255 * eased).toInt())
+                    c.translate(0f, 18 * d * (1f - eased))
+                    layered = true
+                }
+            }
             if (e.header != null) {
                 c.drawText(e.header.uppercase(), 6 * d, top + headerH - 12 * d, headPaint)
             } else {
@@ -778,9 +808,11 @@ class RowsView(ctx: Context) : View(ctx) {
                 drawRow(c, i, e.item!!, top)
                 c.restore()
             }
+            if (layered) c.restore()
             i++
         }
-        if (moving) postInvalidateOnAnimation() else { clock.rest(); if (!swiping) swipeRow = -1 }
+        if (cascading) postInvalidateOnAnimation()
+        else if (moving) postInvalidateOnAnimation() else { clock.rest(); if (!swiping) swipeRow = -1 }
     }
 
     private fun drawRow(c: Canvas, i: Int, it: Item, top: Float) {
@@ -792,40 +824,17 @@ class RowsView(ctx: Context) : View(ctx) {
         val tile = 44 * d
         val ty = top + (rowH - tile) / 2
         rf.set(6 * d, ty, 6 * d + tile, ty + tile)
-        val accent = Retro.accentFor(it.site.ifEmpty { it.name })
-        tilePaint.color = Retro.CHIP
-        c.drawRoundRect(rf, 13 * d, 13 * d, tilePaint)
-        val app = if (selected.isEmpty()) icon(it) else null
-        when {
-            selected.isNotEmpty() -> {
-                val on = it.id in selected
-                tileRim.color = if (on) Retro.MUSTARD else Retro.withAlpha(Retro.INK, 0.3f)
-                c.drawRoundRect(rf, 13 * d, 13 * d, tileRim)
-                if (on) {
-                    tilePaint.color = Retro.MUSTARD
-                    c.drawRoundRect(rf, 13 * d, 13 * d, tilePaint)
-                    swipeInk.color = Retro.BG; swipeInk.strokeWidth = 2.4f * d
-                    Glyphs.draw(c, Glyphs.G.CHECK, rf.centerX(), rf.centerY(), 22 * d, swipeInk)
-                }
+        if (selected.isNotEmpty()) {
+            val on = it.id in selected
+            tilePaint.color = if (on) Retro.MUSTARD else Retro.CHIP
+            c.drawRoundRect(rf, 13 * d, 13 * d, tilePaint)
+            tileRim.color = if (on) Retro.MUSTARD else Retro.withAlpha(Retro.INK, 0.3f)
+            c.drawRoundRect(rf, 13 * d, 13 * d, tileRim)
+            if (on) {
+                swipeInk.color = Retro.BG; swipeInk.strokeWidth = 2.4f * d
+                Glyphs.draw(c, Glyphs.G.CHECK, rf.centerX(), rf.centerY(), 22 * d, swipeInk)
             }
-            app != null -> {
-                // The app's own icon, in the tile's rounded shape.
-                c.save()
-                clipPath.reset()
-                clipPath.addRoundRect(rf, 13 * d, 13 * d, Path.Direction.CW)
-                c.clipPath(clipPath)
-                app.setBounds(rf.left.toInt() - (4 * d).toInt(), rf.top.toInt() - (4 * d).toInt(), rf.right.toInt() + (4 * d).toInt(), rf.bottom.toInt() + (4 * d).toInt())
-                app.draw(c)
-                c.restore()
-            }
-            else -> {
-                tileRim.color = Retro.withAlpha(accent, 0.55f)
-                c.drawRoundRect(rf, 13 * d, 13 * d, tileRim)
-                letterPaint.color = accent
-                val letter = (it.name.firstOrNull { ch -> ch.isLetterOrDigit() } ?: '•').uppercaseChar().toString()
-                c.drawText(letter, rf.centerX(), rf.centerY() + letterPaint.textSize * 0.35f, letterPaint)
-            }
-        }
+        } else TileArt.draw(c, rf, it, icon(it), d)
         val tx = rf.right + 14 * d
         val avail = width - tx - 24 * d
         val name = names[i] ?: TextUtils.ellipsize(it.name.ifEmpty { "Untitled" }, namePaint, avail, TextUtils.TruncateAt.END).also { n -> names[i] = n }
@@ -886,6 +895,11 @@ class RowsView(ctx: Context) : View(ctx) {
             val i = indexAt(e.y)
             val item = entries.getOrNull(i)?.item ?: return false
             Buzz.buzz(this@RowsView, Buzz.Kind.TICK)
+            val loc = IntArray(2)
+            getLocationOnScreen(loc)
+            val tile = 44 * d
+            val ty = tops[i] + (rowH - tile) / 2
+            tappedTile.set(loc[0] + 6 * d, loc[1] + ty, loc[0] + 6 * d + tile, loc[1] + ty + tile)
             onTap(item)
             return true
         }

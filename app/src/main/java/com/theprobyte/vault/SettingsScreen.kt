@@ -39,6 +39,7 @@ object SettingsIndex {
         Entry(SettingsPage.SECURITY, "now", "Lock now", "lock now"),
         Entry(SettingsPage.FEEL, "clip", "Clear the clipboard after", "clipboard copy clear seconds"),
         Entry(SettingsPage.FEEL, "buzz", "Vibration", "haptics vibration buzz ripple"),
+        Entry(SettingsPage.FEEL, "black", "Pure black", "black dark amoled oled background theme"),
         Entry(SettingsPage.FEEL, "search", "Open in search", "search keyboard start open"),
         Entry(SettingsPage.BACKUP, "auto", "Automatic backups", "backup automatic folder daily copies"),
         Entry(SettingsPage.BACKUP, "save", "Save a copy", "backup save export drive file"),
@@ -280,6 +281,8 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                         .apply { setPadding(0, (14 * d).toInt(), 0, (14 * d).toInt()) }),
                 )
                 list.addView(note("Locking, and the screen turning off, also clear anything Vault copied."), Ui.lp())
+                group(keep("black", Ui.row(context, "Pure black", "The darkest look. Vault redraws itself to switch",
+                    Toggle(context, prefs.pureBlack) { v -> prefs.pureBlack = v; Retro.pureBlack(v); host.postDelayedRecreate() })))
                 group(keep("search", Ui.row(context, "Open in search", "After unlocking, the keyboard is up and ready to find a login",
                     Toggle(context, prefs.startInSearch) { v -> prefs.startInSearch = v })))
             }

@@ -19,6 +19,24 @@ import javax.crypto.Cipher
 
 /** A full-screen page in Vault's stack (lock, list, detail, editor, settings…). */
 abstract class Screen(val host: MainActivity) : FrameLayout(host) {
+    init {
+        // Solid, so a screen never shows the one under it through itself (while sliding, or mid back-swipe).
+        background = Backdrop()
+    }
+
+    /** Rounded corners while it's being swiped back, like the system's own back gesture. */
+    var corner = 0f
+        set(v) {
+            field = v
+            if (v > 0f && !clipToOutline) {
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: android.graphics.Outline) = outline.setRoundRect(0, 0, view.width, view.height, corner)
+                }
+                clipToOutline = true
+            }
+            if (v <= 0f) clipToOutline = false else invalidateOutline()
+        }
+
     /** True if the screen handled back itself (closing a sheet, say). */
     open fun onBack(): Boolean = false
     /** The screen is on top again, maybe after something changed underneath. */
@@ -55,6 +73,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Fonts.init(this)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Retro.BG))
         applySecure()
         window.setDecorFitsSystemWindows(false)
 
@@ -260,17 +279,18 @@ class MainActivity : Activity() {
     }
 
     /** Slides a new screen in from the right; the one below drifts back a little and fades. */
-    fun push(s: Screen) {
+    /** [slide] false: the new screen fades in where it is (something on it is already moving into place). */
+    fun push(s: Screen, slide: Boolean = true) {
         val below = stack.lastOrNull()
         stack.add(s)
         stage.addView(s, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
-        s.translationX = w * 0.3f
+        s.translationX = if (slide) w * 0.3f else 0f
         s.alpha = 0f
-        s.animate().translationX(0f).alpha(1f).setDuration(300).setStartDelay(0)
-            .setInterpolator(DecelerateInterpolator(2.2f)).withLayer().start()
+        s.animate().translationX(0f).alpha(1f).setDuration(if (slide) 300 else 220).setStartDelay(0)
+            .setInterpolator(DecelerateInterpolator(2.2f)).start()
         below?.let { b ->
             b.animate().cancel()
-            b.animate().translationX(-w * 0.08f).alpha(0f).setDuration(300).setStartDelay(0)
+            b.animate().translationX(-w * 0.08f).alpha(0f).setDuration(300).setStartDelay(0).setUpdateListener(null)
                 .setInterpolator(DecelerateInterpolator(2.2f)).withLayer().start()
             hideWhenCovered(b, 320)
         }
@@ -290,12 +310,12 @@ class MainActivity : Activity() {
         hideKeyboard()
         top.isEnabled = false
         top.animate().cancel()
-        top.animate().translationX(w * 0.3f).alpha(0f).setDuration(220).setStartDelay(0)
+        top.animate().translationX(w * 0.3f).alpha(0f).setDuration(220).setStartDelay(0).setUpdateListener(null)
             .setInterpolator(DecelerateInterpolator(1.6f)).withLayer().start()
         stage.postDelayed({ stage.removeView(top) }, 240)
         below.animate().cancel()
         below.visibility = View.VISIBLE
-        below.animate().translationX(0f).alpha(1f).setDuration(280).setStartDelay(0)
+        below.animate().translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(280).setStartDelay(0).setUpdateListener(null)
             .setInterpolator(DecelerateInterpolator(2.2f)).withLayer().start()
         top.onLeaving()
         below.onShown()
@@ -320,10 +340,21 @@ class MainActivity : Activity() {
         override fun onBackProgressed(e: BackEvent) {
             if (stack.size <= 1) return
             val top = stack.last()
+            val p = e.progress
+            val d = resources.displayMetrics.density
             top.animate().cancel()
-            top.translationX = e.progress * w * 0.16f
-            top.alpha = 1f - e.progress * 0.2f
-            stack[stack.size - 2].let { it.animate().cancel(); it.visibility = View.VISIBLE; it.alpha = e.progress * 0.6f; it.translationX = -w * 0.08f * (1 - e.progress) }
+            // Like Android's own back: the screen shrinks a little, rounds its corners and leans away from your thumb.
+            top.pivotX = w / 2f; top.pivotY = top.height / 2f
+            top.scaleX = 1f - 0.1f * p; top.scaleY = 1f - 0.1f * p
+            top.translationX = (if (e.swipeEdge == BackEvent.EDGE_LEFT) 1f else -1f) * p * w * 0.06f
+            top.corner = 30f * d * p
+            stack[stack.size - 2].let {
+                it.animate().cancel()
+                it.visibility = View.VISIBLE
+                it.alpha = 0.35f + 0.65f * p
+                it.translationX = 0f
+                it.scaleX = 0.96f + 0.04f * p; it.scaleY = it.scaleX
+            }
         }
         override fun onBackCancelled() {
             if (stack.size <= 1) return
@@ -344,10 +375,14 @@ class MainActivity : Activity() {
     /** The top screen slides back into place and the one below fades away again. */
     private fun settleTop() {
         val top = stack.lastOrNull() ?: return
-        top.animate().translationX(0f).alpha(1f).setDuration(200).setStartDelay(0).setInterpolator(DecelerateInterpolator(2f)).start()
+        val from = top.corner
+        top.animate().translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).setStartDelay(0)
+            .setInterpolator(DecelerateInterpolator(2f))
+            .setUpdateListener { a -> top.corner = from * (1f - a.animatedFraction) }
+            .withEndAction { top.corner = 0f }.start()
         if (stack.size >= 2) {
             val b = stack[stack.size - 2]
-            b.animate().alpha(0f).setDuration(200).setStartDelay(0).start()
+            b.animate().alpha(0f).scaleX(1f).scaleY(1f).setDuration(200).setStartDelay(0).setUpdateListener(null).start()
             hideWhenCovered(b, 220)
         }
     }
@@ -362,6 +397,11 @@ class MainActivity : Activity() {
     fun showKeyboard(v: View) {
         v.requestFocus()
         v.post { getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.showSoftInput(v, 0) }
+    }
+
+    /** Redraws everything (after switching to or from pure black), keeping the vault as it is. */
+    fun postDelayedRecreate() {
+        root.postDelayed({ recreate() }, 260)
     }
 
     /** A short note in the undo pill's spot ("Copied · clears in 60 s"). */

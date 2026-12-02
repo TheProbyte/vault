@@ -18,7 +18,7 @@ import java.util.Date
  * The dock has Back, the main copy (the password, for a login), Edit, and More around your thumb.
  */
 @SuppressLint("ViewConstructor")
-class DetailScreen(host: MainActivity, private val id: String) : Screen(host) {
+class DetailScreen(host: MainActivity, private val id: String, private val from: android.graphics.RectF? = null) : Screen(host) {
 
     private val d = resources.displayMetrics.density
     private val page = Page(context, bottomAlign = true)
@@ -54,13 +54,20 @@ class DetailScreen(host: MainActivity, private val id: String) : Screen(host) {
         val parts = ArrayList<View>()
 
         // ---- Reading: the name ----
-        val head = Ui.vbox(context)
+        val head = Ui.hbox(context)
         head.setPadding((4 * d).toInt(), (36 * d).toInt(), 0, (18 * d).toInt())
-        head.addView(Ui.title(context, it.name.ifEmpty { "Untitled" }, 32f).apply { isSingleLine = false; maxLines = 3 })
+        val tile = TileView(context, it)
+        head.addView(tile, LinearLayout.LayoutParams((56 * d).toInt(), (56 * d).toInt()).apply { rightMargin = (16 * d).toInt() })
+        val words = Ui.vbox(context)
+        val title = Ui.title(context, it.name.ifEmpty { "Untitled" }, 30f).apply { isSingleLine = false; maxLines = 3 }
+        words.addView(title)
         val kindWord = when (it.kind) { Kind.LOGIN -> "Login"; Kind.CARD -> "Card"; Kind.NOTE -> "Note"; Kind.IDENTITY -> "Identity" }
         val sub = listOf(kindWord, it.folder, if (it.favorite) "★ Favorite" else "").filter { s -> s.isNotEmpty() }.joinToString(" · ")
-        head.addView(Ui.text(context, sub, 14f, Fonts.body, Retro.DIM), Ui.lp(top = (4 * d).toInt()))
-        col.addView(head, Ui.lp()); parts.add(head)
+        val subText = Ui.text(context, sub, 14f, Fonts.body, Retro.DIM)
+        words.addView(subText, Ui.lp(top = (2 * d).toInt()))
+        head.addView(words, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        col.addView(head, Ui.lp())
+        if (animate && from != null) post { growFrom(from, tile, title, subText) } else parts.add(head)
 
         fun add(v: View) { col.addView(v, Ui.lp(bottom = (10 * d).toInt())); parts.add(v) }
 
@@ -141,6 +148,31 @@ class DetailScreen(host: MainActivity, private val id: String) : Screen(host) {
 
         if (animate) Motion.enter(parts.reversed(), step = 28L)
         if (animate) page.scroll.post { page.scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    /**
+     * The tapped row's tile and name glide up into this header (and grow to size), so it reads as the
+     * same thing opening rather than a new page sliding in.
+     */
+    private fun growFrom(r: android.graphics.RectF, tile: View, title: TextView, sub: View) {
+        val loc = IntArray(2)
+        tile.getLocationOnScreen(loc)
+        val s = r.width() / tile.width.coerceAtLeast(1)
+        tile.pivotX = 0f; tile.pivotY = 0f
+        tile.scaleX = s; tile.scaleY = s
+        tile.translationX = r.left - loc[0]
+        tile.translationY = r.top - loc[1]
+        title.getLocationOnScreen(loc)
+        val ts = 16.5f / 30f
+        title.pivotX = 0f; title.pivotY = 0f
+        title.scaleX = ts; title.scaleY = ts
+        title.translationX = r.right + 14 * d - loc[0]
+        title.translationY = r.top + 4 * d - loc[1]
+        sub.alpha = 0f
+        val ease = android.view.animation.DecelerateInterpolator(2.4f)
+        for (v in listOf(tile, title)) v.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f)
+            .setDuration(380).setStartDelay(0).setInterpolator(ease).start()
+        sub.animate().alpha(1f).setDuration(260).setStartDelay(200).start()
     }
 
     /** The dock's filled button: the thing you most often want from this kind of item. */

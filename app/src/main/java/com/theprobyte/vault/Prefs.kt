@@ -85,6 +85,10 @@ class Prefs(ctx: Context) {
         get() = int("idleLockMin", 10)
         set(v) = put("idleLockMin", v)
 
+    var pureBlack: Boolean
+        get() = bool("pureBlack", false)
+        set(v) = put("pureBlack", v)
+
     /** Open straight into search after unlocking. */
     var startInSearch: Boolean
         get() = bool("startInSearch", false)
