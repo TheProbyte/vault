@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
@@ -32,9 +33,12 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
     private val d = resources.displayMetrics.density
     private val n = actions.size
     // More bubbles sit further out and closer together, so the arc stays within about half a circle.
-    private val radius = (if (n >= 5) 128 else 112) * d
+    private val baseRadius = (if (n >= 5) 128 else 112) * d
     private val bubble = 27 * d
-    private val spacing = Math.toRadians(if (n >= 5) 33.0 else 40.0).toFloat()
+    private val baseSpacing = Math.toRadians(if (n >= 5) 33.0 else 40.0).toFloat()
+    // In a corner there's less room: the arc can sit closer together or further out (see layoutArc).
+    private var radius = baseRadius
+    private var spacing = baseSpacing
     private val angles = FloatArray(n)
     private val bloom = Array(n) { Motion.bloom() }
     private val hover = Array(n) { Motion.hover() }
@@ -65,6 +69,11 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
     private var oldWords: String? = null
     private val swap = Motion.text(1f)
 
+    private companion object {
+        /** Tilts to try, smallest first, in degrees. */
+        val TILTS = (0..90 step 6).flatMap { if (it == 0) listOf(0) else listOf(-it, it) }
+    }
+
     init {
         isClickable = true
         layoutParams = ViewGroup.LayoutParams(Ui.MATCH, Ui.MATCH)
@@ -86,28 +95,44 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
         }
     }
 
-    /** Fans the bubbles toward the middle of the screen, tilting until every one fits on screen. */
+    /**
+     * Fans the bubbles toward the middle of the screen so every one is on screen, even from a corner
+     * (+ at the bottom right). It tries the usual arc tilted a little, then the bubbles a little closer
+     * together, then a little further from the thumb; if nothing fits, the arc that spills the least.
+     */
     private fun layoutArc() {
         val tx = width / 2f
         val ty = height * 0.42f
-        val base = if (hypot(tx - ax, ty - ay) < radius) (-Math.PI / 2).toFloat() else atan2(ty - ay, tx - ax)
-        val margin = bubble + 14 * d
+        val base = if (hypot(tx - ax, ty - ay) < baseRadius) (-Math.PI / 2).toFloat() else atan2(ty - ay, tx - ax)
+        val margin = bubble + 10 * d
         val top = 120 * d
-        var best = 0f
-        val tilts = floatArrayOf(0f, -12f, 12f, -24f, 24f, -36f, 36f, -48f, 48f, -60f, 60f, -72f, 72f)
-        for (t in tilts) {
-            val tilt = Math.toRadians(t.toDouble()).toFloat()
-            var ok = true
-            for (i in 0 until n) {
-                val a = base + tilt + (i - (n - 1) / 2f) * spacing
-                val x = ax + cos(a) * radius
-                val y = ay + sin(a) * radius
-                if (x < margin || x > width - margin || y < top || y > height - margin) { ok = false; break }
+        var bestSpill = Float.MAX_VALUE
+        var bestR = baseRadius
+        var bestS = baseSpacing
+        var bestT = 0f
+        search@ for (grow in 0..3) {
+            val r = baseRadius + grow * 18 * d
+            // Closest the bubbles may sit: a small gap between neighbours.
+            val minS = 2f * asin(((bubble + 5 * d) / r).coerceAtMost(1f))
+            for (squeeze in 0..3) {
+                val sp = maxOf(minS, baseSpacing - squeeze * (baseSpacing - minS) / 3f)
+                for (t in TILTS) {
+                    val tilt = Math.toRadians(t.toDouble()).toFloat()
+                    var spill = 0f
+                    for (i in 0 until n) {
+                        val a = base + tilt + (i - (n - 1) / 2f) * sp
+                        val x = ax + cos(a) * r
+                        val y = ay + sin(a) * r
+                        spill += maxOf(0f, margin - x) + maxOf(0f, x - (width - margin)) + maxOf(0f, top - y) + maxOf(0f, y - (height - margin))
+                    }
+                    if (spill < bestSpill - 0.5f) { bestSpill = spill; bestR = r; bestS = sp; bestT = tilt }
+                    if (spill == 0f) break@search
+                }
             }
-            if (ok) { best = tilt; break }
-            best = tilt
         }
-        for (i in 0 until n) angles[i] = base + best + (i - (n - 1) / 2f) * spacing
+        radius = bestR
+        spacing = bestS
+        for (i in 0 until n) angles[i] = base + bestT + (i - (n - 1) / 2f) * spacing
     }
 
     private fun pos(i: Int, out: FloatArray) {

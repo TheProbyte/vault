@@ -21,6 +21,7 @@ object DebugHooks {
             "unlock_password" -> { Session.lock(a); val u = UnlockScreen(a); a.replaceAll(u); u.postDelayed({ u.showPassword() }, 600) }
             "list" -> list()
             "list_ring" -> { val l = list(); l.postDelayed({ l.demoRing() }, 900) }
+            "add_ring" -> { val l = list(); l.postDelayed({ l.demoAddRing() }, 900) }
             "detail" -> { list(); a.push(DetailScreen(a, loginWithCode().id)) }
             "editor" -> { list(); a.push(EditorScreen(a, loginWithCode().id, Kind.LOGIN)) }
             "generator" -> { list(); val e = EditorScreen(a, loginWithCode().id, Kind.LOGIN); a.push(e); e.postDelayed({ e.showGenerator() }, 600) }

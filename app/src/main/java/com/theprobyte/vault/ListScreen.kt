@@ -54,6 +54,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     private var ring: ThumbRing? = null
     private var revealed = false
     private val selected = LinkedHashSet<String>()
+    private lateinit var plus: View
 
     init {
         // The top is only for looking: the name and how much is in here.
@@ -89,7 +90,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         val sp = Ui.pill(context, null, search, clear)
         sp.minimumHeight = (52 * d).toInt()
         bar.addView(sp, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt(); rightMargin = (10 * d).toInt() })
-        val plus = RoundButton(context, Glyphs.G.PLUS, filled = true) { addNew(Kind.LOGIN) }
+        plus = RoundButton(context, Glyphs.G.PLUS, filled = true) { addNew(Kind.LOGIN) }
         Hold.attach(plus) { x, y -> openNewRing(x, y) }
         bar.addView(plus)
         normalDock.addView(bar, Ui.lp())
@@ -433,6 +434,13 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         val loc = IntArray(2)
         getLocationOnScreen(loc)
         openItemRing(item, loc[0] + width * 0.3f, loc[1] + height * 0.62f)
+    }
+
+    /** For the screenshots: the Add ring, held from + in the corner. */
+    fun demoAddRing() {
+        val loc = IntArray(2)
+        plus.getLocationOnScreen(loc)
+        openNewRing(loc[0] + plus.width / 2f, loc[1] + plus.height / 2f)
     }
 
     private fun openItemRing(item: Item, x: Float, y: Float) {
