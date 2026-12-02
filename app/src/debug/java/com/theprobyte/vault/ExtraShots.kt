@@ -1,8 +1,17 @@
 package com.theprobyte.vault
 
-/** More screenshot screens, as features arrive. */
+/** More screenshot screens, as features arrive (debug builds only). */
 object ExtraShots {
     fun open(a: MainActivity, shot: String) {
-        a.note("No screen called $shot")
+        fun list(): ListScreen { if (!Session.demo) Session.openDemo(a); val l = ListScreen(a); a.replaceAll(l); return l }
+        when (shot) {
+            "health" -> { list(); a.push(HealthScreen(a)) }
+            "folders" -> { list(); a.push(FoldersScreen(a)) }
+            "chrome" -> { list(); a.push(ChromeSetupScreen(a)) }
+            "search" -> { val l = list(); l.postDelayed({ l.demoSearch("bnk") }, 500) }
+            "select" -> { val l = list(); l.postDelayed({ Session.data?.live()?.take(3)?.forEach { l.demoSelect(it) } }, 500) }
+            "backup" -> { list(); a.push(SettingsPageScreen(a, SettingsPage.BACKUP)) }
+            else -> a.note("No screen called $shot")
+        }
     }
 }

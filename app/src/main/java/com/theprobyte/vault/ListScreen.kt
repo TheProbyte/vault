@@ -416,6 +416,12 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         if (ring === r) { ring = null; Motion.blurBehind(page, false) }
     }
 
+    /** Types into search, as you would (for screenshots). */
+    fun demoSearch(q: String) = search.setText(q)
+
+    /** Picks an item, as "Select" then taps would (for screenshots). */
+    fun demoSelect(item: Item) { if (selected.isEmpty()) startSelect(item) else if (item.id !in selected) toggle(item) }
+
     /** Opens the hold ring on a row in the lower part of the list, as a hold would (for screenshots). */
     fun demoRing() {
         val item = Session.data?.live()?.firstOrNull { it.login?.totp?.isNotEmpty() == true } ?: return
