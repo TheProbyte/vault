@@ -80,6 +80,8 @@ class LockScreen(host: MainActivity, private val mode: Mode, private val backup:
 
         val actions = Ui.hbox(context)
         actions.gravity = Gravity.CENTER
+        // A spacer as wide as the ring on the right, so the button sits in the middle.
+        actions.addView(View(context), LinearLayout.LayoutParams((40 * d).toInt(), 1))
         go = Ui.button(context, when (mode) {
             Mode.CREATE -> "Create vault"
             Mode.UNLOCK -> "Unlock"

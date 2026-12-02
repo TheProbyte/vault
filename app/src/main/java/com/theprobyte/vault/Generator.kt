@@ -72,6 +72,13 @@ object Generator {
      */
     fun estimateBits(p: String): Double {
         if (p.isEmpty()) return 0.0
+        // Words joined by - _ . or spaces: count it as a passphrase from a wordlist (about 12.9 bits a word),
+        // not as a long string of random letters.
+        val parts = p.split('-', '_', '.', ' ', '+').filter { it.isNotEmpty() }
+        if (parts.size >= 3 && parts.all { w -> w.trimEnd { it.isDigit() }.let { it.length >= 2 && it.all(Char::isLetter) } }) {
+            val digits = if (parts.any { it.last().isDigit() }) log2(10.0 * parts.size) else 0.0
+            return parts.size * 12.9 + digits
+        }
         var pool = 0
         if (p.any { it.isLowerCase() }) pool += 26
         if (p.any { it.isUpperCase() }) pool += 26

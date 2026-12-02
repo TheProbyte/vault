@@ -224,6 +224,9 @@ class CoreTest {
         }
         assertTrue(Generator.bits(Generator.Options(wordCount = 5)) > 64)
         assertTrue(Generator.estimateBits("aaaaaaaa") < Generator.estimateBits("kT9#vR2!qW"))
+        // Five random words is about 65 bits, not the 190 a letter-by-letter count would claim.
+        val five = Generator.estimateBits("Antennae-Wound-Jockey-Atlas-Dedicator7")
+        assertTrue(five in 60.0..72.0)
     }
 
     // ---- Import ----
