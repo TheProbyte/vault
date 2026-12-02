@@ -26,9 +26,9 @@ import kotlin.math.abs
 
 /**
  * Home. Everything you press is at the bottom, in reach of your thumb: the search pill, the chips for
- * kinds and folders, Settings and + . The list opens at its bottom: Recent (what you copied or filled
- * last) sits right above the dock, then Favorites, then everything A–Z going up, with a letter rail
- * for long lists. Tap a row for its details; swipe it right to copy the password or left for the
+ * kinds and folders, Settings and + . The list opens at its top, at A: everything A–Z going down,
+ * then Favorites and Recent (what you copied or filled last) at the end, right above the dock, with a
+ * letter rail for long lists (its ★ jumps to Favorites and Recent). Tap a row for its details; swipe it right to copy the password or left for the
  * username; hold it and copies bloom out around your thumb. Hold + for a new card, note or the
  * generator. "Select" (in the hold ring) picks several items to move to a folder or Trash.
  */
@@ -83,7 +83,8 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
             override fun afterTextChanged(s: Editable?) {
                 clear.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
                 refill()
-                toBottom()
+                // Search results sit right above the search pill; clearing it goes back to A.
+                if (s.isNullOrEmpty()) toTop() else toBottom()
             }
         })
         search.setOnEditorActionListener { _, _, _ -> host.hideKeyboard(); true }
@@ -111,10 +112,10 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         addView(rail, LayoutParams((30 * d).toInt(), Ui.WRAP, Gravity.END or Gravity.BOTTOM))
         page.dock.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ -> placeRail(bottom - top) }
         rail.onLetter = { l ->
-            val y = rows.topOf(l)
             // smoothScrollTo takes over from a fling that's still coasting (a plain scrollTo would be
             // overridden by it until it stopped), so the rail works mid-scroll too.
-            if (y >= 0) page.scroll.smoothScrollTo(0, rows.top + page.content.top + y - (8 * d).toInt())
+            val at = if (l == STAR) rows.topOf("Favorites").takeIf { it >= 0 } ?: rows.topOf("Recent") else rows.topOf(l)
+            if (at >= 0) page.scroll.smoothScrollTo(0, rows.top + page.content.top + at - (8 * d).toInt())
         }
 
         rows.icon = { AppIcons.forItem(context, it) }
@@ -132,6 +133,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     }
 
     private fun toBottom() = page.scroll.post { page.scroll.fullScroll(View.FOCUS_DOWN) }
+    private fun toTop() = page.scroll.post { page.scroll.scrollTo(0, 0) }
 
     private fun placeRail(dockH: Int) {
         val lp = rail.layoutParams as LayoutParams
@@ -159,7 +161,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
             seen = Session.version
             buildChips()
             refill()
-            if (first) toBottom()
+            if (first) toTop()
         } else buildSetup() // autofill may have been switched on while we were away
         // A launcher shortcut, or "start in search", asked for something once the vault is open.
         when (host.takePending() ?: if (revealed && reveal && VaultApp.prefs(context).startInSearch && !startedSearch) "search" else null) {
@@ -169,6 +171,11 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     }
 
     private var startedSearch = false
+
+    private companion object {
+        /** The rail's last mark: Favorites and Recent, at the end of the list. */
+        const val STAR = "★"
+    }
 
     override fun onBack(): Boolean {
         ring?.let { it.close(); return true }
@@ -194,7 +201,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         filter = names.indexOf(prev).coerceAtLeast(0)
         chipBox.removeAllViews()
         if (live.isEmpty()) return
-        chipBox.addView(Ui.pills(context, names, filter) { filter = it; refill(); toBottom() })
+        chipBox.addView(Ui.pills(context, names, filter) { filter = it; refill(); toTop() })
     }
 
     private fun refill() {
@@ -239,6 +246,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         }
         rows.set(entries)
         rows.selected = selected
+        if (entries.any { it.header == "Favorites" || it.header == "Recent" }) letters.add(STAR)
         rail.set(if (q.isEmpty() && inFilter.size > 25) letters else emptyList())
         count.setTextColor(if (Session.demo) Retro.MUSTARD else Retro.DIM)
         count.text = if (Session.demo) "Demo vault · nothing here is real · lock to leave" else when (live.size) {
@@ -809,7 +817,8 @@ class RowsView(ctx: Context) : View(ctx) {
             val top = tops[i].toFloat()
             var layered = false
             if (cascading) {
-                val k = ((sinceCascade - (last - i) * 26L) / 260f).coerceIn(0f, 1f)
+                // Rows come in from the top down, the way the list reads.
+                val k = ((sinceCascade - (i - start).coerceAtMost(last - start) * 26L) / 260f).coerceIn(0f, 1f)
                 val eased = 1f - (1f - k) * (1f - k) * (1f - k)
                 if (eased < 1f) {
                     c.saveLayerAlpha(0f, top, width.toFloat(), top + (if (e.header != null) headerH else rowH), (255 * eased).toInt())
