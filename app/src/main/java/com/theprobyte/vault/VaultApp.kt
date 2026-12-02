@@ -49,6 +49,9 @@ class VaultApp : Application() {
     }
 
     companion object {
+        /** Local debug builds only (CI ships release builds): screenshots allowed, for testing on an emulator. */
+        fun debuggable(ctx: Context) = (ctx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
         fun prefs(ctx: Context): Prefs = (ctx.applicationContext as VaultApp).prefsInstance
 
         /** The EFF wordlist, read the first time the generator needs it. */

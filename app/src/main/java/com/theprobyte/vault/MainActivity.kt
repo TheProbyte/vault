@@ -92,7 +92,7 @@ class MainActivity : Activity() {
     }
 
     fun applySecure() {
-        if (VaultApp.prefs(this).allowScreenshots) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (VaultApp.prefs(this).allowScreenshots || VaultApp.debuggable(this)) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
