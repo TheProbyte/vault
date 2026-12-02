@@ -48,6 +48,10 @@ dependencies {
     implementation("org.bouncycastle:bcprov-jdk18on:1.79")
     // Autofill suggestions as chips on the keyboard (the one piece that needs AndroidX's helper).
     implementation("androidx.autofill:autofill:1.1.0")
+    // Passkeys: Android's Credential Manager provider helpers (the Play Services part is left out).
+    implementation("androidx.credentials:credentials:1.3.0") {
+        exclude(group = "androidx.credentials", module = "credentials-play-services-auth")
+    }
     // Reading a 2FA QR code from a screenshot (offline, pure Java).
     implementation("com.google.zxing:core:3.5.3")
     // Plain JVM tests: Android's own org.json is only a stub off the phone.

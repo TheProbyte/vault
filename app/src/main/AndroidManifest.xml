@@ -52,6 +52,22 @@
             android:name=".ClipClearReceiver"
             android:exported="false" />
 
+        <!-- Passkeys (Android 14 and up): Vault answers the system's Credential Manager. -->
+        <service
+            android:name=".PasskeyService"
+            android:enabled="@bool/passkeys"
+            android:exported="true"
+            android:label="Vault"
+            android:icon="@drawable/ic_launcher"
+            android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.credentials.CredentialProviderService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.credentials.provider"
+                android:resource="@xml/vault_passkeys" />
+        </service>
+
         <service
             android:name=".VaultAutofillService"
             android:exported="true"

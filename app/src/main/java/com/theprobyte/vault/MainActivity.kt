@@ -446,6 +446,26 @@ class MainActivity : Activity() {
 
 /** The system fingerprint prompt, tied to a Keystore key through a CryptoObject. */
 object Bio {
+    /** "Is it you?" with no key behind it: for confirming a passkey while the vault is already open. */
+    fun confirm(a: Activity, title: String, sub: String?, onOk: () -> Unit, onNo: (String?) -> Unit, onPassword: () -> Unit) {
+        val b = BiometricPrompt.Builder(a)
+            .setTitle(title)
+            .setNegativeButton("Use password", a.mainExecutor) { _, _ -> onPassword() }
+            .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            .setConfirmationRequired(false)
+        if (!sub.isNullOrEmpty()) b.setSubtitle(sub)
+        try {
+            b.build().authenticate(CancellationSignal(), a.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onOk()
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    onNo(if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED || errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED) null else errString.toString())
+                }
+            })
+        } catch (e: Exception) {
+            onNo("Fingerprint isn't available right now")
+        }
+    }
+
     /** [onPassword]: the prompt's "Use password" button (otherwise it counts as a cancel). */
     fun prompt(a: Activity, title: String, cipher: Cipher, onOk: (Cipher) -> Unit, onNo: (String?) -> Unit, negative: String = "Use password",
                onPassword: (() -> Unit)? = null) {

@@ -26,6 +26,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          # Libraries are kept between runs (every one is still checked against its checksum), so
+          # Maven Central isn't asked again each time and can't turn a build away for asking too often.
+          cache: gradle
 
       - name: Android SDK (from Google, on the runner)
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
@@ -34,12 +37,13 @@ jobs:
       - name: Test
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon testReleaseUnitTest
+          # One retry: a library server can briefly refuse a download ("too many requests").
+          ./gradlew --no-daemon testReleaseUnitTest || { sleep 30; ./gradlew --no-daemon testReleaseUnitTest; }
 
       # Gradle checks every download against gradle/verification-metadata.xml, and itself against
       # distributionSha256Sum. Fonts are in the repo (assets/fonts), not fetched.
       - name: Build (unsigned release, and a debug build for screenshots)
-        run: ./gradlew --no-daemon assembleRelease assembleDebug
+        run: ./gradlew --no-daemon assembleRelease assembleDebug || { sleep 30; ./gradlew --no-daemon assembleRelease assembleDebug; }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

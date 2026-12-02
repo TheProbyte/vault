@@ -311,15 +311,18 @@ object Session {
         val arr = JSONArray()
         for (i in d.live()) {
             val l = i.login ?: continue
-            if (l.uris.isEmpty()) continue
+            if (l.uris.isEmpty() && l.passkeys.isEmpty()) continue
             val ua = JSONArray()
             for (u in l.uris) {
                 val uo = JSONObject().put("v", u.value).put("m", u.match.name)
                 u.certPin?.let { uo.put("c", it) }
                 ua.put(uo)
             }
+            // Passkeys: only which site and account, never the key.
+            val pa = JSONArray()
+            for (p in l.passkeys) pa.put(JSONObject().put("rp", p.optString("rpId")).put("user", p.optString("userName")).put("cred", p.optString("credentialId")))
             arr.put(JSONObject().put("id", i.id).put("name", i.name).put("user", l.username).put("uris", ua)
-                .put("totp", l.totp.isNotEmpty()))
+                .put("totp", l.totp.isNotEmpty()).put("pk", pa))
         }
         try {
             VaultFile.writeAtomic(f, Keys.sealIndex(ctx, arr.toString().toByteArray()))
@@ -328,15 +331,18 @@ object Session {
         }
     }
 
-    class IndexEntry(val id: String, val name: String, val user: String, val uris: List<LoginUri>, val hasTotp: Boolean)
+    class PasskeyMeta(val rpId: String, val user: String, val credentialId: String)
+    class IndexEntry(val id: String, val name: String, val user: String, val uris: List<LoginUri>, val hasTotp: Boolean,
+                     val passkeys: List<PasskeyMeta> = emptyList())
 
     /** What autofill can see while locked. Empty when there's no index (or sites are hidden). */
     fun readIndex(ctx: Context): List<IndexEntry> {
         // The demo's made-up logins are never offered to other apps.
         if (demo) return emptyList()
         if (unlocked) {
-            return data!!.live().filter { it.login?.uris?.isNotEmpty() == true }.map {
-                IndexEntry(it.id, it.name, it.username, it.login!!.uris, it.login!!.totp.isNotEmpty())
+            return data!!.live().filter { it.login != null && (it.login!!.uris.isNotEmpty() || it.login!!.passkeys.isNotEmpty()) }.map {
+                IndexEntry(it.id, it.name, it.username, it.login!!.uris, it.login!!.totp.isNotEmpty(),
+                    it.login!!.passkeys.map { p -> PasskeyMeta(p.optString("rpId"), p.optString("userName"), p.optString("credentialId")) })
             }
         }
         val f = indexFile(ctx)
@@ -350,7 +356,12 @@ object Session {
                     val u = ua.getJSONObject(k)
                     LoginUri(u.getString("v"), Item.enumOr(u.optString("m"), Match.BASE), u.optString("c").ifEmpty { null })
                 }
-                IndexEntry(o.getString("id"), o.optString("name"), o.optString("user"), uris, o.optBoolean("totp"))
+                val pa = o.optJSONArray("pk")
+                val pks = if (pa == null) emptyList() else (0 until pa.length()).map { k ->
+                    val p = pa.getJSONObject(k)
+                    PasskeyMeta(p.optString("rp"), p.optString("user"), p.optString("cred"))
+                }
+                IndexEntry(o.getString("id"), o.optString("name"), o.optString("user"), uris, o.optBoolean("totp"), pks)
             }
         } catch (e: Exception) {
             emptyList()

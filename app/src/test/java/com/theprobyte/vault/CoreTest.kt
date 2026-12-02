@@ -423,4 +423,49 @@ class CoreTest {
         assertEquals(2, Importer.read(opened, emptyList()).logins)
         try { BitwardenEncrypted.decrypt(export, "nope".toCharArray()); fail() } catch (e: BitwardenEncrypted.WrongPassword) {}
     }
+
+    // ---- Passkeys ----
+
+    @Test fun passkeySignsAndVerifies() {
+        val m = WebAuthn.make("example.com", "Example", byteArrayOf(1, 2, 3), "sam", "Sam")
+        val pk = WebAuthn.Passkey(org.json.JSONObject(m.passkey.json.toString()))   // through storage and back
+        assertEquals(16, pk.credentialId.size)
+        assertEquals(pk.credentialIdText, WebAuthn.idText(pk.credentialId))
+        val auth = WebAuthn.authData("example.com", WebAuthn.FLAGS_GET)
+        assertEquals(37, auth.size)
+        assertEquals(0x1D, auth[32].toInt() and 0xFF)
+        assertArrayEquals(WebAuthn.sha256("example.com".toByteArray()), auth.copyOf(32))
+        val cdh = WebAuthn.sha256("{}".toByteArray())
+        val sig = WebAuthn.sign(pk.privateKey(), auth, cdh)
+        val v = java.security.Signature.getInstance("SHA256withECDSA")
+        v.initVerify(m.publicKey); v.update(auth); v.update(cdh)
+        assertTrue(v.verify(sig))
+        assertArrayEquals(byteArrayOf(1, 2, 3), pk.userHandle)
+    }
+
+    @Test fun registrationDataHasTheRightShape() {
+        val m = WebAuthn.make("example.com", "Example", byteArrayOf(9), "sam", "Sam")
+        val att = WebAuthn.attestedData(m.passkey.credentialId, m.publicKey)
+        val auth = WebAuthn.authData("example.com", WebAuthn.FLAGS_CREATE, 0, att)
+        // rpIdHash 32 | flags 1 | counter 4 | aaguid 16 | idLen 2 | id 16 | COSE key
+        assertEquals(0x5D, auth[32].toInt() and 0xFF)
+        assertEquals(16, ((auth[53].toInt() and 0xFF) shl 8) or (auth[54].toInt() and 0xFF))
+        assertArrayEquals(m.passkey.credentialId, auth.copyOfRange(55, 71))
+        val cose = auth.copyOfRange(71, auth.size)
+        assertEquals(0xA5, cose[0].toInt() and 0xFF)                 // a map of 5
+        assertArrayEquals(byteArrayOf(0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20), cose.copyOfRange(1, 10))
+        val att2 = WebAuthn.attestationObject(auth)
+        assertEquals(0xA3, att2[0].toInt() and 0xFF)                 // {"fmt","attStmt","authData"}
+        val json = org.json.JSONObject(WebAuthn.registrationJson(m.passkey.credentialId, "{}".toByteArray(), auth, m.publicKey))
+        assertEquals(WebAuthn.b64url(m.passkey.credentialId), json.getString("id"))
+    }
+
+    @Test fun passkeyOriginsMustFit() {
+        assertTrue(WebAuthn.originFits("https://example.com", "example.com"))
+        assertTrue(WebAuthn.originFits("https://login.example.com", "example.com"))
+        assertFalse(WebAuthn.originFits("https://example.com.evil.io", "example.com"))
+        assertFalse(WebAuthn.originFits("http://example.com", "example.com"))
+        assertFalse(WebAuthn.originFits("https://notexample.com", "example.com"))
+        assertArrayEquals(WebAuthn.unb64("AQID"), byteArrayOf(1, 2, 3))
+    }
 }

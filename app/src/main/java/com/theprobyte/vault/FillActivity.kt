@@ -36,6 +36,14 @@ class FillActivity : Activity() {
         const val MODE_PICK = "pick"
         const val MODE_SAVE = "save"
         const val MODE_GENERATE = "generate"
+        const val MODE_PK_CREATE = "pk_create"
+        const val MODE_PK_GET = "pk_get"
+        const val MODE_PK_UNLOCK = "pk_unlock"
+        private const val X_CRED = "cred"
+
+        /** For the passkey provider: which step, and (for using one) which login and passkey. */
+        fun passkeyIntent(ctx: Context, mode: String, itemId: String?, credentialId: String?): Intent =
+            Intent(ctx, FillActivity::class.java).putExtra(X_MODE, mode).putExtra(X_ID, itemId).putExtra(X_CRED, credentialId)
 
         private const val X_MODE = "mode"
         private const val X_ID = "id"
@@ -102,6 +110,7 @@ class FillActivity : Activity() {
         card.animate().translationY(0f).setDuration(280).setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).start()
 
         Secure.window(this, root)
+        if (mode.startsWith("pk_")) passkeyCaller()
         // A strong new password for a sign-up form: nothing to unlock, it's made and filled at once.
         if (mode == MODE_GENERATE) { fillNewPassword(); return }
         // The lock timer may have run out while Vault was paused: check before filling anything.
@@ -124,6 +133,9 @@ class FillActivity : Activity() {
         Session.left(this)
         if (!done && !isChangingConfigurations) { setResult(RESULT_CANCELED); finish() }
     }
+
+    /** The vault was unlocked in this card just now (so that already counts as you, for a passkey). */
+    private var unlockedHere = false
 
     private fun cancel() {
         done = true
@@ -186,7 +198,7 @@ class FillActivity : Activity() {
                     when {
                         wrong -> { err.text = "That's not it"; Ui.shake(pill) }
                         fail -> err.text = "Couldn't open the vault"
-                        else -> proceed()
+                        else -> { unlockedHere = true; proceed() }
                     }
                 }
             }.start()
@@ -209,6 +221,7 @@ class FillActivity : Activity() {
         Bio.prompt(this, "Unlock Vault", c, { ok ->
             try {
                 Session.unlockWithBio(this, ok)
+                unlockedHere = true
                 proceed()
             } catch (e: Exception) {
                 err.text = "Couldn't unlock with fingerprint"
@@ -224,6 +237,11 @@ class FillActivity : Activity() {
 
     private fun proceed() {
         val data = Session.data ?: return showLock()
+        when (mode) {
+            MODE_PK_CREATE -> return passkeyCreate()
+            MODE_PK_GET -> return passkeyGet()
+            MODE_PK_UNLOCK -> return passkeyList()
+        }
         when (mode) {
             MODE_FILL, MODE_CODE -> {
                 val item = itemId?.let { data.byId(it) }
@@ -483,5 +501,148 @@ class FillActivity : Activity() {
         row.addView(View(this), LinearLayout.LayoutParams((10 * d).toInt(), 1))
         row.addView(Ui.button(this, "Not now") { cancel() })
         card.addView(row, Ui.lp(top = (8 * d).toInt()))
+    }
+
+    // ---- Passkeys ----
+
+    private var callerOrigin: String? = null
+    private var callerIsBrowser = false
+
+    /**
+     * Who is asking for a passkey. A real browser (the same ones autofill trusts) says which website;
+     * any other app is identified by its own signing key, which the site checks against its app list.
+     */
+    private fun passkeyCaller() {
+        val info = when (mode) {
+            MODE_PK_CREATE -> androidx.credentials.provider.PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent)?.callingAppInfo
+            MODE_PK_GET -> androidx.credentials.provider.PendingIntentHandler.retrieveProviderGetCredentialRequest(intent)?.callingAppInfo
+            else -> androidx.credentials.provider.PendingIntentHandler.retrieveBeginGetCredentialRequest(intent)?.callingAppInfo
+        } ?: return
+        pkg = info.packageName
+        val origin = try { info.getOrigin(Browsers.allowlistJson(this)) } catch (e: Exception) { null }
+        if (origin != null && Browsers.trusted(this, pkg)) {
+            callerOrigin = origin.trimEnd('/')
+            callerIsBrowser = true
+            web = callerOrigin!!.removePrefix("https://").substringBefore('/')
+        } else {
+            val si = info.signingInfo
+            val cert = (if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory).firstOrNull()
+            callerOrigin = cert?.let { "android:apk-key-hash:" + WebAuthn.b64url(WebAuthn.sha256(it.toByteArray())) }
+        }
+    }
+
+    /** A fresh "it's you" for every passkey use: the fingerprint (or the master password), unless you just unlocked. */
+    private fun verify(title: String, then: () -> Unit) {
+        if (unlockedHere) return then()
+        val byPassword = { askPassword(title, "Type your master password") { then() } }
+        if (!Keys.bioReady(this)) return byPassword()
+        Bio.confirm(this, title, web ?: appLabel(pkg), { then() }, { msg -> if (msg != null) byPassword() }, byPassword)
+    }
+
+    private fun passkeyFail(message: String) {
+        val r = Intent()
+        if (mode == MODE_PK_CREATE) androidx.credentials.provider.PendingIntentHandler.setCreateCredentialException(r,
+            androidx.credentials.exceptions.CreateCredentialUnknownException(message))
+        else androidx.credentials.provider.PendingIntentHandler.setGetCredentialException(r,
+            androidx.credentials.exceptions.GetCredentialUnknownException(message))
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        done = true
+        setResult(RESULT_OK, r)
+        finish()
+    }
+
+    /** Saving a new passkey: where it's for and which account, then your fingerprint. */
+    private fun passkeyCreate() {
+        val data = Session.data ?: return showLock()
+        val req = androidx.credentials.provider.PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent) ?: return passkeyFail("Nothing to save")
+        val call = req.callingRequest as? androidx.credentials.CreatePublicKeyCredentialRequest ?: return passkeyFail("Vault only keeps passkeys here")
+        val origin = callerOrigin ?: return passkeyFail("Vault couldn't tell which app is asking")
+        val json = try { org.json.JSONObject(call.requestJson) } catch (e: Exception) { return passkeyFail("That request didn't make sense") }
+        val rp = json.optJSONObject("rp") ?: org.json.JSONObject()
+        val rpId = rp.optString("id").ifEmpty { web ?: "" }
+        if (rpId.isEmpty()) return passkeyFail("The site didn't say who it is")
+        if (callerIsBrowser && !WebAuthn.originFits(origin, rpId)) return passkeyFail("$web can't make a passkey for $rpId")
+        val algs = json.optJSONArray("pubKeyCredParams")
+        if (algs != null && (0 until algs.length()).none { algs.getJSONObject(it).optInt("alg") == -7 }) return passkeyFail("That site wants a kind of passkey Vault can't make")
+        val user = json.optJSONObject("user") ?: org.json.JSONObject()
+        val userName = user.optString("name")
+        val display = user.optString("displayName").ifEmpty { userName }
+        val userHandle = try { WebAuthn.unb64(user.optString("id")) } catch (e: Exception) { ByteArray(0) }
+        // Already saved here: the site asked not to make another.
+        val exclude = PasskeyService.allowed(org.json.JSONObject().put("allowCredentials", json.optJSONArray("excludeCredentials") ?: org.json.JSONArray()))
+        val have = data.live().flatMap { it.login?.passkeys.orEmpty() }.map { WebAuthn.idText(WebAuthn.idBytes(it.optString("credentialId"))) }
+        if (exclude.any { it in have }) return passkeyFail("You already have a passkey for $rpId in Vault")
+
+        header("Save a passkey?", "For $rpId · ${userName.ifEmpty { display }}")
+        val row = Ui.hbox(this)
+        row.addView(Ui.button(this, "Not now") { cancel() }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = (10 * d).toInt() })
+        row.addView(Ui.button(this, "Save", filled = true) {
+            verify("Save a passkey for $rpId") {
+                val made = WebAuthn.make(rpId, rp.optString("name").ifEmpty { rpId }, userHandle, userName, display)
+                // It goes with the login for that site and account, or a new login.
+                val item = data.live().firstOrNull { it.login != null && Domains.matches(it, rpId, null) && it.username.equals(userName, true) }
+                    ?: data.live().firstOrNull { it.login != null && Domains.matches(it, rpId, null) && it.login!!.passkeys.isEmpty() && it.username.isEmpty() }
+                    ?: Item(name = rp.optString("name").ifEmpty { rpId }, login = Login(userName, "", "", mutableListOf(LoginUri("https://$rpId")))).also { data.items.add(it) }
+                item.login!!.passkeys.add(made.passkey.json)
+                item.updated = System.currentTimeMillis()
+                Session.save(this)
+                val credId = made.passkey.credentialId
+                val auth = WebAuthn.authData(rpId, WebAuthn.FLAGS_CREATE, 0, WebAuthn.attestedData(credId, made.publicKey))
+                val clientData = if (call.clientDataHash != null) "{}".toByteArray()
+                    else WebAuthn.clientDataJson("webauthn.create", json.optString("challenge"), origin, if (callerIsBrowser) null else pkg)
+                val r = Intent()
+                androidx.credentials.provider.PendingIntentHandler.setCreateCredentialResponse(r,
+                    androidx.credentials.CreatePublicKeyCredentialResponse(WebAuthn.registrationJson(credId, clientData, auth, made.publicKey)))
+                Toast.makeText(this, "Passkey saved in Vault", Toast.LENGTH_SHORT).show()
+                done = true
+                setResult(RESULT_OK, r)
+                finish()
+            }
+        }.apply { minHeight = (52 * d).toInt() }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        card.addView(row, Ui.lp(top = (8 * d).toInt()))
+    }
+
+    /** Signing in with a passkey: your fingerprint, then the signed answer for the site. */
+    private fun passkeyGet() {
+        val data = Session.data ?: return showLock()
+        val req = androidx.credentials.provider.PendingIntentHandler.retrieveProviderGetCredentialRequest(intent) ?: return passkeyFail("Nothing to sign in to")
+        val opt = req.credentialOptions.filterIsInstance<androidx.credentials.GetPublicKeyCredentialOption>().firstOrNull() ?: return passkeyFail("Not a passkey request")
+        val origin = callerOrigin ?: return passkeyFail("Vault couldn't tell which app is asking")
+        val json = try { org.json.JSONObject(opt.requestJson) } catch (e: Exception) { return passkeyFail("That request didn't make sense") }
+        val rpId = json.optString("rpId").ifEmpty { web ?: "" }
+        if (callerIsBrowser && !WebAuthn.originFits(origin, rpId)) return passkeyFail("$web can't use a passkey for $rpId")
+        val item = itemId?.let { data.byId(it) } ?: return passkeyFail("That passkey isn't in Vault any more")
+        val credText = intent.getStringExtra(X_CRED)
+        val pkJson = item.login?.passkeys?.firstOrNull { it.optString("credentialId") == credText } ?: return passkeyFail("That passkey isn't in Vault any more")
+        val pk = WebAuthn.Passkey(pkJson)
+        if (!pk.rpId.equals(rpId, true)) return passkeyFail("That passkey is for ${pk.rpId}, not $rpId")
+        verify("Sign in to $rpId") {
+            try {
+                val auth = WebAuthn.authData(rpId, WebAuthn.FLAGS_GET, 0)
+                val clientData = WebAuthn.clientDataJson("webauthn.get", json.optString("challenge"), origin, if (callerIsBrowser) null else pkg)
+                val hash = opt.clientDataHash ?: WebAuthn.sha256(clientData)
+                val sig = WebAuthn.sign(pk.privateKey(), auth, hash)
+                Session.used(this, item)
+                val r = Intent()
+                androidx.credentials.provider.PendingIntentHandler.setGetCredentialResponse(r,
+                    androidx.credentials.GetCredentialResponse(androidx.credentials.PublicKeyCredential(
+                        WebAuthn.assertionJson(pk.credentialId, if (opt.clientDataHash != null) "{}".toByteArray() else clientData, auth, sig, pk.userHandle))))
+                done = true
+                setResult(RESULT_OK, r)
+                finish()
+            } catch (e: Exception) {
+                passkeyFail("Couldn't use that passkey")
+            }
+        }
+    }
+
+    /** "Unlock Vault" from the passkey list (when sites are hidden): once open, the passkeys that fit. */
+    private fun passkeyList() {
+        val req = androidx.credentials.provider.PendingIntentHandler.retrieveBeginGetCredentialRequest(intent) ?: return cancel()
+        val r = Intent()
+        androidx.credentials.provider.PendingIntentHandler.setBeginGetCredentialResponse(r, PasskeyService.offers(this, req))
+        done = true
+        setResult(RESULT_OK, r)
+        finish()
     }
 }

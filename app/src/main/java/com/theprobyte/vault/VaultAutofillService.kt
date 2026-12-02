@@ -295,6 +295,22 @@ object Browsers {
         "com.sec.android.app.sbrowser", "com.duckduckgo.mobile.android", "app.vanadium.browser",
     )
 
+    /**
+     * The trusted browsers, written the way Android's passkey helper wants them, so it hands over the
+     * website a browser says it's showing only when the browser is one of these.
+     */
+    fun allowlistJson(ctx: Context): String {
+        val apps = org.json.JSONArray()
+        for (pkg in KNOWN) {
+            if (!trusted(ctx, pkg)) continue
+            val sigs = org.json.JSONArray()
+            for (c in AppCerts.of(ctx, pkg)) sigs.put(org.json.JSONObject().put("build", "release")
+                .put("cert_fingerprint_sha256", c.chunked(2).joinToString(":").uppercase()))
+            apps.put(org.json.JSONObject().put("type", "android").put("info", org.json.JSONObject().put("package_name", pkg).put("signatures", sigs)))
+        }
+        return org.json.JSONObject().put("apps", apps).toString()
+    }
+
     fun trusted(ctx: Context, pkg: String): Boolean {
         if (pkg !in KNOWN) return false
         if (!AppCerts.fromTrustedSource(ctx, pkg)) return false
