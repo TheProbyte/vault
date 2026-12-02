@@ -89,6 +89,7 @@ class MainActivity : Activity() {
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
         Session.listen(onSession)
         showStart()
+        DebugHooks.handle(this, intent)
     }
 
     private var imeMoving = false
@@ -100,6 +101,11 @@ class MainActivity : Activity() {
         if (stage.paddingBottom != bottom || stage.paddingTop != bars.top || stage.paddingLeft != bars.left || stage.paddingRight != bars.right)
             stage.setPadding(bars.left, bars.top, bars.right, bottom)
         undo.bottomInset = bottom
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        DebugHooks.handle(this, intent)
     }
 
     override fun onDestroy() {
@@ -123,7 +129,7 @@ class MainActivity : Activity() {
     }
 
     fun applySecure() {
-        if (VaultApp.prefs(this).allowScreenshots || VaultApp.debuggable(this)) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (VaultApp.prefs(this).allowScreenshots || Session.demo || VaultApp.debuggable(this)) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
@@ -149,7 +155,11 @@ class MainActivity : Activity() {
             // The dial's little flourish first, then the list sharpens into view.
             if (!opening) {
                 opening = true
-                top.opened { opening = false; if (Session.unlocked) replaceAll(ListScreen(this, reveal = true)) }
+                top.opened {
+                    opening = false
+                    // Only if the dial is still what's on screen (something else may have opened meanwhile).
+                    if (Session.unlocked && stack.lastOrNull() === top) replaceAll(ListScreen(this, reveal = true))
+                }
             }
             return
         }

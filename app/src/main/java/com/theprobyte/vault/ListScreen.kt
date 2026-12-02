@@ -185,7 +185,8 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         }
         rows.set(entries)
         rail.set(if (q.isEmpty() && list.size > 25) letters else emptyList())
-        count.text = when (live.size) {
+        count.setTextColor(if (Session.demo) Retro.MUSTARD else Retro.DIM)
+        if (Session.demo) { count.text = "Demo vault · nothing here is real · lock to leave"; } else count.text = when (live.size) {
             0 -> "Empty"
             1 -> "1 item"
             else -> "${live.size} items"
@@ -218,6 +219,14 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
 
     private fun ringClosed(r: ThumbRing) {
         if (ring === r) { ring = null; Motion.blurBehind(page, false) }
+    }
+
+    /** Opens the hold ring on a row in the lower part of the list, as a hold would (for screenshots). */
+    fun demoRing() {
+        val item = Session.data?.live()?.firstOrNull { it.login?.totp?.isNotEmpty() == true } ?: return
+        val loc = IntArray(2)
+        getLocationOnScreen(loc)
+        openItemRing(item, loc[0] + width * 0.3f, loc[1] + height * 0.62f)
     }
 
     private fun openItemRing(item: Item, x: Float, y: Float) {

@@ -110,6 +110,9 @@ class UnlockScreen(host: MainActivity) : Screen(host), DoorScreen {
 
     // ---- The password panel ----
 
+    /** Opens the password field (the "Use password" link). */
+    fun showPassword() = openPanel()
+
     private fun openPanel() {
         if (panelOpen) { host.showKeyboard(pw); return }
         panelOpen = true

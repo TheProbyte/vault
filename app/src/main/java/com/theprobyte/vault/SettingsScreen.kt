@@ -40,6 +40,7 @@ object SettingsIndex {
         Entry(SettingsPage.FEEL, "buzz", "Vibration", "haptics vibration buzz ripple"),
         Entry(SettingsPage.BACKUP, "save", "Save a copy", "backup save export drive file"),
         Entry(SettingsPage.BACKUP, "import", "Import from Bitwarden or Google", "import bitwarden google csv json"),
+        Entry(SettingsPage.HELP, "demo", "Demo vault", "demo try screenshot fake sample"),
         Entry(SettingsPage.HELP, "shots", "Allow screenshots until Vault locks", "screenshot bug report"),
         Entry(SettingsPage.HELP, "crash", "Crash log", "crash log error bug claude"),
     )
@@ -247,7 +248,9 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                         Toggle(context, Session.hasBio(context)) { want ->
                             if (want) host.offerFingerprint(quiet = false) else { Session.disableBio(context); host.note("Fingerprint unlock is off") }
                         })),
-                    keep("master", SettingsUi.link(context, "Change master password", "Makes a new key for everything") { host.push(ChangePasswordScreen(host)) }),
+                    keep("master", SettingsUi.link(context, "Change master password", "Makes a new key for everything") {
+                        if (Session.demo) host.note("That's the demo vault. Lock it first.") else host.push(ChangePasswordScreen(host))
+                    }),
                 )
                 gap()
                 list.addView(keep("now", HoldPill(context, "Hold to lock now", Retro.MUSTARD, 450L, { host.note(it) }) { Session.lock(context) }), Ui.lp())
@@ -271,6 +274,11 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                 list.addView(note("Save a new copy after big changes, and after changing your master password."), Ui.lp())
             }
             SettingsPage.HELP -> {
+                group(keep("demo", SettingsUi.link(context, if (Session.demo) "You're in the demo vault" else "Show the demo vault",
+                    if (Session.demo) "Lock to leave it. Nothing in it is real." else "Made-up logins to try things on, and to take screenshots of. Your vault locks while it's open.") {
+                    if (!Session.demo) Session.openDemo(context)
+                }))
+                gap()
                 group(keep("shots", Ui.row(context, "Allow screenshots until Vault locks",
                     "For showing a layout bug. Everything on screen will be in the picture.",
                     Toggle(context, prefs.allowScreenshots) { v -> prefs.allowScreenshots = v; host.applySecure() })))
@@ -290,6 +298,7 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
     }
 
     private fun backup() {
+        if (Session.demo) { host.note("That's the demo vault. Lock it to back up your real one."); return }
         val name = "vault-backup-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) + ".vault"
         host.createFile(name) { uri ->
             if (uri == null) return@createFile
@@ -429,6 +438,7 @@ class ChangePasswordScreen(host: MainActivity) : Screen(host) {
 /** Import: pick the export file, see what's in it, then add it. Exact duplicates are skipped. */
 object ImportFlow {
     fun start(host: MainActivity) {
+        if (Session.demo) { host.note("That's the demo vault. Lock it to import into your real one."); return }
         host.openFile { uri ->
             if (uri == null) return@openFile
             try {

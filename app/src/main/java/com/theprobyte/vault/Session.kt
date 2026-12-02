@@ -31,6 +31,20 @@ object Session {
 
     val unlocked get() = key != null && data != null
 
+    /** The demo vault is open: made-up items in memory only. Nothing is read from or written to disk. */
+    var demo = false
+        private set
+
+    /** Opens the demo vault (locking the real one first). Screenshots are allowed while it's open. */
+    fun openDemo(ctx: Context) {
+        lock(ctx)
+        appContext = ctx.applicationContext
+        demo = true
+        key = Crypto.random(Crypto.KEY_BYTES)
+        data = DemoData.make()
+        changed()
+    }
+
     fun vaultFile(ctx: Context) = File(ctx.noBackupFilesDir, "vault.bin")
     fun exists(ctx: Context) = vaultFile(ctx).exists()
 
@@ -135,6 +149,7 @@ object Session {
     // ---- Changing ----
 
     fun save(ctx: Context) {
+        if (demo) { changed(); return }
         val f = file ?: return
         val k = key ?: return
         val d = data ?: return
@@ -210,6 +225,7 @@ object Session {
         key = null
         data = null
         file = null
+        demo = false
         leftAt = 0
         VaultApp.prefs(ctx).allowScreenshots = false
         Clip.wipe(ctx)
@@ -261,6 +277,7 @@ object Session {
 
     /** Rewrites the small sealed list autofill reads while locked: names, usernames and sites. No passwords. */
     fun writeIndex(ctx: Context) {
+        if (demo) return
         val d = data ?: return
         val f = indexFile(ctx)
         if (VaultApp.prefs(ctx).hideSitesWhenLocked) {
@@ -291,6 +308,8 @@ object Session {
 
     /** What autofill can see while locked. Empty when there's no index (or sites are hidden). */
     fun readIndex(ctx: Context): List<IndexEntry> {
+        // The demo's made-up logins are never offered to other apps.
+        if (demo) return emptyList()
         if (unlocked) {
             return data!!.live().filter { it.login?.uris?.isNotEmpty() == true }.map {
                 IndexEntry(it.id, it.name, it.username, it.login!!.uris, it.login!!.totp.isNotEmpty())

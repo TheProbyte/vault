@@ -103,6 +103,8 @@ class FillActivity : Activity() {
         Secure.window(this, root)
         // The lock timer may have run out while Vault was paused: check before filling anything.
         Session.checkExpiry(this)
+        // Autofill never works from the demo vault: it's locked, and the real one is asked for.
+        if (Session.demo) Session.lock(this)
         if (Session.unlocked) proceed() else showLock()
     }
 

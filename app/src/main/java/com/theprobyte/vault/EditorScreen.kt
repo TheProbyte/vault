@@ -242,6 +242,9 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         strength.setTextColor(Retro.strengthColor(Generator.strength(bits)))
     }
 
+    /** Opens the generator sheet over the editor. */
+    fun showGenerator() = openGenerator()
+
     private fun openGenerator() {
         host.hideKeyboard()
         if (sheet != null) return

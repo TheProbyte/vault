@@ -1,0 +1,38 @@
+package com.theprobyte.vault
+
+import android.content.Intent
+
+/**
+ * Debug builds only (never in what's installed from Releases): CI opens each screen over the demo
+ * vault with `am start ... --es shot <name>` and takes a screenshot, so every build can be looked at
+ * before it reaches the phone.
+ */
+object DebugHooks {
+    fun handle(a: MainActivity, i: Intent?) {
+        val shot = i?.getStringExtra("shot") ?: return
+        a.hideKeyboard()
+        a.undo.dismiss()
+        fun demo() { if (!Session.demo) Session.openDemo(a) }
+        fun list(): ListScreen { demo(); val l = ListScreen(a); a.replaceAll(l); return l }
+        fun loginWithCode() = Session.data!!.live().first { it.login?.totp?.isNotEmpty() == true && it.favorite } 
+        when (shot) {
+            "create" -> { Session.lock(a); a.replaceAll(LockScreen(a, LockScreen.Mode.CREATE)) }
+            "unlock" -> { Session.lock(a); a.replaceAll(UnlockScreen(a)) }
+            "unlock_password" -> { Session.lock(a); val u = UnlockScreen(a); a.replaceAll(u); u.postDelayed({ u.showPassword() }, 600) }
+            "list" -> list()
+            "list_ring" -> { val l = list(); l.postDelayed({ l.demoRing() }, 900) }
+            "detail" -> { list(); a.push(DetailScreen(a, loginWithCode().id)) }
+            "editor" -> { list(); a.push(EditorScreen(a, loginWithCode().id, Kind.LOGIN)) }
+            "generator" -> { list(); val e = EditorScreen(a, loginWithCode().id, Kind.LOGIN); a.push(e); e.postDelayed({ e.showGenerator() }, 600) }
+            "settings" -> { list(); a.push(SettingsScreen(a)) }
+            "settings_security" -> { list(); a.push(SettingsPageScreen(a, SettingsPage.SECURITY)) }
+            "trash" -> { list(); a.push(TrashScreen(a)) }
+            else -> extraShot(a, shot)
+        }
+    }
+
+    /** Screens added later register here. */
+    private fun extraShot(a: MainActivity, shot: String) {
+        ExtraShots.open(a, shot)
+    }
+}
