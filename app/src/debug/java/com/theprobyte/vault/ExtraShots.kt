@@ -11,6 +11,7 @@ object ExtraShots {
             "search" -> { val l = list(); l.postDelayed({ l.demoSearch("bnk") }, 500) }
             "select" -> { val l = list(); l.postDelayed({ Session.data?.live()?.take(3)?.forEach { l.demoSelect(it) } }, 500) }
             "backup" -> { list(); a.push(SettingsPageScreen(a, SettingsPage.BACKUP)) }
+            "updates" -> { list(); a.push(UpdatesScreen(a)) }
             else -> a.note("No screen called $shot")
         }
     }

@@ -44,7 +44,7 @@ object SettingsIndex {
         Entry(SettingsPage.BACKUP, "auto", "Automatic backups", "backup automatic folder daily copies"),
         Entry(SettingsPage.BACKUP, "save", "Save a copy", "backup save export drive file"),
         Entry(SettingsPage.BACKUP, "import", "Import from Bitwarden or Google", "import bitwarden google csv json"),
-        Entry(SettingsPage.HELP, "update", "Check for updates", "update new version release download install"),
+        Entry(SettingsPage.HELP, "update", "Updates", "update check new version release download install latest"),
         Entry(SettingsPage.HELP, "demo", "Demo vault", "demo try screenshot fake sample"),
         Entry(SettingsPage.HELP, "shots", "Allow screenshots until Vault locks", "screenshot bug report"),
         Entry(SettingsPage.HELP, "crash", "Crash log", "crash log error bug claude"),
@@ -157,6 +157,7 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
         groups.add(SettingsUi.group(context, listOf(
             SettingsUi.link(context, "Password health", if (health.problems == 0) "${health.score} of 100 · everything looks good"
                 else "${health.score} of 100 · ${health.problems} to look at") { host.push(HealthScreen(host)) },
+            SettingsUi.link(context, "Updates", "You have ${BuildInfo.version(context)} · get the latest") { host.push(UpdatesScreen(host)) },
         )))
         groups.add(SettingsUi.group(context, listOf(
             SettingsUi.link(context, "Autofill", if (autofillOn) "On ✓ · fills apps and Chrome" else "Off · tap to set up") { host.push(SettingsPageScreen(host, SettingsPage.AUTOFILL)) },
@@ -301,9 +302,7 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                 list.addView(note("Save a new copy after big changes, and after changing your master password."), Ui.lp())
             }
             SettingsPage.HELP -> {
-                group(keep("update", SettingsUi.link(context, "Check for updates", "You have ${BuildInfo.version(context)}. Opens the newest release in your browser; tap the .apk there to install it over this one.") {
-                    host.launchOutside(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/TheProbyte/vault/releases/latest")))
-                }))
+                group(keep("update", SettingsUi.link(context, "Updates", "You have ${BuildInfo.version(context)} · get the latest") { host.push(UpdatesScreen(host)) }))
                 gap()
                 group(keep("demo", SettingsUi.link(context, if (Session.demo) "You're in the demo vault" else "Show the demo vault",
                     if (Session.demo) "Lock to leave it. Nothing in it is real." else "Made-up logins to try things on, and to take screenshots of. Your vault locks while it's open.") {

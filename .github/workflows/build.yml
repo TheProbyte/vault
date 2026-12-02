@@ -124,6 +124,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Only for the release notes (what changed since the last build); nothing from here is built.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          path: src
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: unsigned
@@ -157,7 +164,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # What's new: the changes since the last published build, in their own words (minus behind-the-scenes ones).
+          PREV=$(git -C src tag --list 'build-*' --sort=-v:refname | head -1)
+          if [ -n "$PREV" ]; then RANGE="$PREV..HEAD"; else RANGE="-10"; fi
+          NEW=$(git -C src log --no-merges --format='- %s' $RANGE | grep -vE '^- (CI|House rules)' || true)
+          {
+            echo "## What's new"
+            echo
+            if [ -n "$NEW" ]; then echo "$NEW"; else echo "- Small fixes"; fi
+            echo
+            echo "Tap **Vault-0.1.${{ github.run_number }}.apk** below, then Install. It goes over the version you have and keeps your vault."
+          } > notes.md
           gh release create "build-${{ github.run_number }}" Vault-0.1.${{ github.run_number }}.apk \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "Vault 0.1.${{ github.run_number }}" \
-            --notes "Tap the .apk below to download and install. It installs over the previous version and keeps your vault."
+            --notes-file notes.md
