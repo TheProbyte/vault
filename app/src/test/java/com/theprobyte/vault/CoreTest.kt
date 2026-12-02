@@ -492,6 +492,21 @@ class CoreTest {
         assertNull(AppMatch.best(apps, "Shop", listOf("app.com")))
     }
 
+    @Test fun theListLeavesOutASiteTheNameAlreadySays() {
+        fun at(name: String, uri: String) = Item(name = name, login = Login(uris = mutableListOf(LoginUri(uri)))).quietSite
+        assertEquals("", at("Facebook", "https://www.facebook.com/login"))
+        assertEquals("", at("Epic Games", "https://store.epicgames.com"))
+        assertEquals("", at("Amazon UK", "https://www.amazon.co.uk"))
+        assertEquals("", at("Steam", "https://store.steampowered.com"))
+        assertEquals("", at("Instagram", "androidapp://com.instagram.android"))
+        // A name that doesn't say where it is keeps its site.
+        assertEquals("accounts.google.com", at("Gmail", "https://accounts.google.com"))
+        assertEquals("sony.com", at("PlayStation", "https://sony.com"))
+        assertEquals("com.chase.sig.android", at("Bank", "androidapp://com.chase.sig.android"))
+        assertEquals("x.com", at("X", "https://x.com"))
+        assertEquals("", at("Nothing", ""))
+    }
+
     /** Records what a path does, and how far its points reach. */
     private class Rec : PathSink {
         val ops = ArrayList<String>()

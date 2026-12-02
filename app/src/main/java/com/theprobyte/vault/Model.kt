@@ -84,6 +84,26 @@ class Item(
             return Domains.displayHost(u)
         }
 
+    /**
+     * The site as the list shows it under the name: left out when the name already says it (Facebook
+     * at facebook.com, Instagram's app), so the line under the name is mostly the username.
+     */
+    val quietSite: String
+        get() {
+            val s = site
+            if (s.isEmpty()) return ""
+            val n = name.lowercase().filter { it.isLetterOrDigit() }
+            if (n.length < 3) return s
+            val u = login?.uris?.firstOrNull()?.value.orEmpty()
+            val words = if (Domains.appPackage(u) != null)
+                s.lowercase().split('.').filter { it !in PACKAGE_FILLER }
+            else listOf((Domains.registrable(s) ?: s).lowercase().substringBefore('.'))
+            val said = words.map { w -> w.filter { it.isLetterOrDigit() } }.any { w ->
+                (w.length >= 3 && n.contains(w)) || (n.length >= 4 && w.contains(n))
+            }
+            return if (said) "" else s
+        }
+
     /** A new password is set: the old one goes to history (the last 5). */
     fun setPassword(new: String, now: Long = System.currentTimeMillis()) {
         val l = login ?: return
@@ -147,6 +167,8 @@ class Item(
 
     companion object {
         const val NO_LOGO = "none"
+        /** Parts of an app's package name that say nothing about which app it is. */
+        private val PACKAGE_FILLER = setOf("com", "org", "net", "io", "co", "app", "apps", "android", "mobile", "client", "www")
 
         fun fromJson(o: JSONObject): Item {
             val it = Item(

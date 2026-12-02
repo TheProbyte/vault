@@ -852,7 +852,7 @@ class RowsView(ctx: Context) : View(ctx) {
     }
 
     private fun subline(it: Item): String = when (it.kind) {
-        Kind.LOGIN -> listOf(it.username, it.site).filter { s -> s.isNotEmpty() }.distinct().joinToString(" · ")
+        Kind.LOGIN -> listOf(it.username, it.quietSite).filter { s -> s.isNotEmpty() }.distinct().joinToString(" · ")
         Kind.CARD -> it.card?.let { cd -> listOf(cd.brand, cd.number.takeLast(4).let { n -> if (n.isEmpty()) "" else "•••• $n" }).filter { s -> s.isNotEmpty() }.joinToString(" ") }.orEmpty()
         Kind.NOTE -> "Note"
         Kind.IDENTITY -> "Identity"
