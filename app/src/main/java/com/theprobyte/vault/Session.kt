@@ -253,6 +253,7 @@ object Session {
         leftAt = 0
         VaultApp.prefs(ctx).allowScreenshots = false
         Clip.wipe(ctx)
+        AppIcons.forget()
         changed()
     }
 

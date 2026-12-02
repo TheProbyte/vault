@@ -151,6 +151,8 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     }
 
     override fun onShown() {
+        // Website logins pick up the icons of matching apps once the phone's apps have been read.
+        AppIcons.warm(context) { rows.invalidate() }
         if (reveal && !revealed) {
             revealed = true
             Motion.develop(page, 520L)

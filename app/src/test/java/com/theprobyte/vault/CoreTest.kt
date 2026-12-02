@@ -469,4 +469,26 @@ class CoreTest {
         assertFalse(WebAuthn.originFits("https://notexample.com", "example.com"))
         assertArrayEquals(WebAuthn.unb64("AQID"), byteArrayOf(1, 2, 3))
     }
+
+    @Test fun websiteLoginsFindTheirApp() {
+        val apps = listOf(
+            "com.instagram.android" to "Instagram",
+            "com.starbucks.mobilecard" to "Starbucks",
+            "com.amazon.kindle" to "Kindle",
+            "com.amazon.mShop.android.shopping" to "Amazon Shopping",
+            "com.netflix.mediaclient" to "Netflix",
+            "com.chase.sig.android" to "Chase",
+            "com.example.bank" to "Bank",
+        )
+        assertEquals("com.instagram.android", AppMatch.best(apps, "Insta", listOf("instagram.com")))
+        assertEquals("com.starbucks.mobilecard", AppMatch.best(apps, "Coffee", listOf("starbucks.com")))
+        assertEquals("com.amazon.mShop.android.shopping", AppMatch.best(apps, "Amazon", listOf("amazon.com")))
+        assertEquals("com.chase.sig.android", AppMatch.best(apps, "Chase", listOf("chase.com")))
+        // A note or card with exactly an app's name.
+        assertEquals("com.netflix.mediaclient", AppMatch.best(apps, "Netflix", emptyList()))
+        // Nothing that only looks alike: a different site, a too-short name, a generic word.
+        assertNull(AppMatch.best(apps, "Bank", listOf("mybank.com")))
+        assertNull(AppMatch.best(apps, "Go", emptyList()))
+        assertNull(AppMatch.best(apps, "Shop", listOf("app.com")))
+    }
 }
