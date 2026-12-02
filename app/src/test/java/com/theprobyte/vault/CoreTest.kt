@@ -340,6 +340,7 @@ class CoreTest {
             named("Amazon", "shopper", "https://amazon.com", "Money"), named("Bank of Example", "acct", "https://bank.example", "Money"))
         assertEquals("GitHub", Search.matches(items, "git").first().name)
         assertEquals("GitHub", Search.matches(items, "gthb").first().name)      // letters in order
+        assertEquals("Bank of Example", Search.matches(items, "bnk").first().name) // letters in order, inside a name
         assertEquals("Amazon", Search.matches(items, "amazom").first().name)    // one typo
         assertEquals("Gmail", Search.matches(items, "google").first().name)    // by site
         assertEquals(setOf("Amazon", "Bank of Example"), Search.matches(items, "money").map { it.name }.toSet()) // by folder

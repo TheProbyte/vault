@@ -89,6 +89,12 @@ class UnlockScreen(host: MainActivity) : Screen(host), DoorScreen {
         if (!bio) usePassword.visibility = View.GONE
 
         addView(low, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM))
+        // The title steps aside only when the dial and password would run into it (a small screen, keyboard up).
+        low.addOnLayoutChangeListener { _, _, t, _, _, _, _, _, _ ->
+            val crowded = t < title.bottom + 12 * d
+            val want = if (crowded) 0f else 1f
+            if (title.alpha != want && title.animation == null) title.animate().alpha(want).setDuration(160).setStartDelay(0).start()
+        }
 
         pw.imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         pw.setOnEditorActionListener { _, _, _ -> submit(); true }
@@ -124,7 +130,6 @@ class UnlockScreen(host: MainActivity) : Screen(host), DoorScreen {
         panel.translationY = 24 * d
         panel.animate().alpha(1f).translationY(0f).setDuration(260).setStartDelay(0).setInterpolator(DecelerateInterpolator(2f)).start()
         resizeDial(132)
-        title.animate().alpha(0f).setDuration(180).setStartDelay(0).start()
         host.showKeyboard(pw)
     }
 

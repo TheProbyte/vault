@@ -370,7 +370,10 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
 @SuppressLint("ViewConstructor")
 class GeneratorSheet(ctx: Context, private val prefs: Prefs, private val onUse: ((String) -> Unit)?, private val copy: (String) -> Unit,
                      onClosed: () -> Unit) : Sheet(ctx, onClosed) {
-    private val preview = Ui.text(ctx, "", 20f, Fonts.mono)
+    private val preview = Ui.text(ctx, "", 20f, Fonts.mono).apply {
+        hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+        breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+    }
     private val dial = Dial(ctx)
     private val strengthText = Ui.text(ctx, "", 13f, Fonts.bodyMedium, Retro.DIM)
     private val controls = Ui.vbox(ctx)
@@ -448,7 +451,8 @@ class GeneratorSheet(ctx: Context, private val prefs: Prefs, private val onUse: 
         // The old one drifts up and fades; the new one settles in.
         preview.animate().cancel()
         preview.animate().alpha(0f).translationY(-7 * d).setDuration(90).setStartDelay(0).withEndAction {
-            preview.text = current
+            // Lines break only between words (after a separator), never inside one.
+            preview.text = current.replace("-", "-\u200B").replace(".", ".\u200B").replace("_", "_\u200B")
             preview.translationY = 7 * d
             preview.animate().alpha(1f).translationY(0f).setDuration(160).setStartDelay(0).start()
         }.start()

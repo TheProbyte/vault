@@ -45,7 +45,8 @@ object Search {
             text.startsWith(w) -> weight
             tokens.any { it.startsWith(w) } -> weight * 9 / 10
             text.contains(w) -> weight * 7 / 10
-            w.length >= 3 && inOrder(text.replace(" ", ""), w) -> weight * 4 / 10
+            // Letters in order within one word ("bnk" → Bank), or across the whole name from its start.
+            w.length >= 3 && (tokens.any { inOrder(it, w) } || inOrder(text.replace(" ", ""), w)) -> weight * 4 / 10
             w.length >= 4 && tokens.any { oneTypo(it.take(w.length + 1), w) || oneTypo(it.take(w.length), w) } -> weight * 35 / 100
             else -> 0
         }

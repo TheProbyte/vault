@@ -409,11 +409,16 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         ring = r
         addView(r)
         Motion.blurBehind(page, true)
+        rail.animate().alpha(0f).setDuration(120).setStartDelay(0).start()
         r.openAt(x, y)
     }
 
     private fun ringClosed(r: ThumbRing) {
-        if (ring === r) { ring = null; Motion.blurBehind(page, false) }
+        if (ring === r) {
+            ring = null
+            Motion.blurBehind(page, false)
+            rail.animate().alpha(1f).setDuration(200).setStartDelay(0).start()
+        }
     }
 
     /** Types into search, as you would (for screenshots). */

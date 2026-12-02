@@ -31,9 +31,10 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
 
     private val d = resources.displayMetrics.density
     private val n = actions.size
-    private val radius = 112 * d
+    // More bubbles sit further out and closer together, so the arc stays within about half a circle.
+    private val radius = (if (n >= 5) 128 else 112) * d
     private val bubble = 27 * d
-    private val spacing = Math.toRadians(40.0).toFloat()
+    private val spacing = Math.toRadians(if (n >= 5) 33.0 else 40.0).toFloat()
     private val angles = FloatArray(n)
     private val bloom = Array(n) { Motion.bloom() }
     private val hover = Array(n) { Motion.hover() }

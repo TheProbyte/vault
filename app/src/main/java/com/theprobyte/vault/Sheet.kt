@@ -37,6 +37,9 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
         holder.gravity = if (bottomAlign) Gravity.BOTTOM else Gravity.TOP
         holder.addView(content, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         scroll.isVerticalScrollBarEnabled = false
+        // What scrolls out at the top fades away softly instead of being cut off.
+        scroll.isVerticalFadingEdgeEnabled = true
+        scroll.setFadingEdgeLength((48 * d).toInt())
         scroll.isFillViewport = true
         scroll.clipToPadding = false
         scroll.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
