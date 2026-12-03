@@ -39,7 +39,7 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
     }
 
     private val d = resources.displayMetrics.density
-    val scroll: ScrollView = object : ScrollView(ctx) {
+    val scroll: SpringScroll = object : SpringScroll(ctx) {
         // Only the top edge fades here. At the bottom the dock fades what scrolls under it; a second
         // fade here stopped at the dock's top edge and the rows came back under it, as a seam.
         override fun getBottomFadingEdgeStrength(): Float = 0f
@@ -71,7 +71,6 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
         scroll.setFadingEdgeLength((48 * d).toInt())
         scroll.isFillViewport = true
         scroll.clipToPadding = false
-        scroll.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         scroll.addView(holder, LayoutParams(Ui.MATCH, Ui.WRAP))
         addView(scroll, LayoutParams(Ui.MATCH, Ui.MATCH))
         content.setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
@@ -153,6 +152,138 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
 
         for (i in 0 until childCount) getChildAt(i).let { v -> if (v !== scroll && v !== dock) drawChild(c, v, drawingTime) }
         drawChild(c, dock, drawingTime)
+    }
+}
+
+/**
+ * A scrolling column whose ends give like rubber: pulled past the top or bottom, what's in it follows
+ * the thumb (less and less the further it goes) and springs back when let go, and a fling that hits
+ * an end bounces a little. [onPull] hears how far past the top it's pulled, and when it's let go.
+ */
+open class SpringScroll(ctx: Context) : ScrollView(ctx) {
+    private val d = resources.displayMetrics.density
+    private val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var lastY = 0f
+    private var pulling = false
+    private var touching = false
+    /** How far the thumb has gone past the end (+ past the top, - past the bottom), before the give. */
+    private var raw = 0f
+    /** How far what's in it sits from where it belongs. */
+    var over = 0f
+        private set
+    private var back: Motion.Runner? = null
+    private var flingV = 0f
+    private var lastT = 0L
+    private var lastScroll = 0
+    /** Past the top: how far ([over], in pixels) and whether it was just let go. */
+    var onPull: ((Float, Boolean) -> Unit)? = null
+
+    init { overScrollMode = OVER_SCROLL_NEVER }
+
+    private fun put(v: Float) {
+        over = v
+        getChildAt(0)?.translationY = v
+        if (v >= 0f) onPull?.invoke(v, false)
+    }
+
+    /** The give: half the thumb's distance at first, less the further it goes. */
+    private fun give(r: Float): Float {
+        val h = height.coerceAtLeast(1).toFloat()
+        val a = abs(r)
+        return Math.signum(r) * a * 0.5f / (1f + a / h)
+    }
+
+    /** The thumb distance that gives [o] (to carry on from a page still springing back). */
+    private fun ungive(o: Float): Float {
+        val h = height.coerceAtLeast(1).toFloat()
+        val a = abs(o).coerceAtMost(h * 0.49f)
+        return Math.signum(o) * a / (0.5f - a / h)
+    }
+
+    private fun canMove() = canScrollVertically(-1) || canScrollVertically(1)
+
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) { downX = e.x; downY = e.y; lastY = e.y; touching = true }
+        // Something that can't scroll still gives when it's dragged.
+        if (!canMove() && e.actionMasked == MotionEvent.ACTION_MOVE) {
+            val dy = e.y - downY
+            if (abs(dy) > slop && abs(dy) > abs(e.x - downX)) { lastY = e.y; return true }
+        }
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) touching = false
+        return super.onInterceptTouchEvent(e)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                touching = true
+                lastY = e.y
+                back?.cancel()
+                back = null
+                if (over != 0f) { pulling = true; raw = ungive(over) }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dy = e.y - lastY
+                lastY = e.y
+                if (pulling) {
+                    val was = raw
+                    raw += dy
+                    if (was != 0f && Math.signum(raw) != Math.signum(was) || raw == 0f) {
+                        // Back past where it belongs: it scrolls normally again from here.
+                        pulling = false
+                        put(0f)
+                        val down = MotionEvent.obtain(e)
+                        down.action = MotionEvent.ACTION_DOWN
+                        super.onTouchEvent(down)
+                        down.recycle()
+                    } else put(give(raw))
+                    return true
+                }
+                if ((dy > 0f && !canScrollVertically(-1)) || (dy < 0f && !canScrollVertically(1))) {
+                    pulling = true
+                    raw = dy
+                    put(give(raw))
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                touching = false
+                pulling = false
+                if (over != 0f) {
+                    if (over > 0f) onPull?.invoke(over, true)
+                    springBack(0f)
+                }
+            }
+        }
+        return super.onTouchEvent(e)
+    }
+
+    private fun springBack(speed: Float) {
+        back?.cancel()
+        val s = if (speed == 0f) Motion.sheet(over) else Motion.arrive(over)
+        if (speed != 0f) s.snap(over, speed)
+        s.to(0f)
+        back = Motion.run(this, s, { v -> put(v) }, { back = null })
+    }
+
+    // A fling that reaches an end bounces off it a little, as fast as it was going.
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        val now = System.nanoTime()
+        val dt = (now - lastT) / 1e9f
+        if (dt in 0.001f..0.1f) flingV = (t - lastScroll) / dt
+        lastT = now
+        lastScroll = t
+        if (touching || back != null) return
+        val atTop = t <= 0 && flingV < -1500 * d
+        val atBottom = !canScrollVertically(1) && flingV > 1500 * d
+        if (atTop || atBottom) {
+            springBack(-flingV * 0.1f)
+            flingV = 0f
+        }
     }
 }
 
