@@ -34,6 +34,9 @@ object DebugHooks {
             "not_web" -> { val l = list(); l.postDelayed({ l.demoView("Not a website") }, 600) }
             "show" -> { val l = list(); l.postDelayed({ l.demoShow() }, 900) }
             "detail" -> { list(); a.push(DetailScreen(a, loginWithCode().id)) }
+            // A thumb resting on Copy password: light gathered under it, the sheen pressed flat.
+            "pressed" -> { list(); val dt = DetailScreen(a, loginWithCode().id); a.push(dt)
+                dt.postDelayed({ firstButton(dt)?.let { b -> Motion.squeeze(b, 0.93f); Press.light(b, b.width * 0.3f, b.height * 0.55f, true) } }, 900) }
             // Hold to see: the password part-way through decoding itself, and landed.
             "reveal_mid" -> { list(); val dt = DetailScreen(a, loginWithCode().id); a.push(dt); dt.postDelayed({ dt.demoReveal(0.16f) }, 900) }
             "revealed" -> { list(); val dt = DetailScreen(a, loginWithCode().id); a.push(dt); dt.postDelayed({ dt.demoReveal(2f) }, 900) }
@@ -139,6 +142,12 @@ object DebugHooks {
      * Logins for apps the test phone has (its clock, contacts, settings, files, camera), named to sit at
      * the top of the list, so the icon styles show real app icons next to the logos and letters.
      */
+    private fun firstButton(v: android.view.View): LensButton? {
+        if (v is LensButton) return v
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) firstButton(v.getChildAt(i))?.let { return it }
+        return null
+    }
+
     private fun withApps() {
         val d = Session.data ?: return
         if (d.items.any { it.name == "Alarms" }) return
