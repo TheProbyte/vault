@@ -229,7 +229,8 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
             bar.addView(main, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt(); rightMargin = (10 * d).toInt() })
         } else bar.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
         val kindNow = it.kind
-        bar.addView(RoundButton(context, Glyphs.G.EDIT) { host.push(EditorScreen(host, id, kindNow)) }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = (10 * d).toInt() })
+        // Edit grows the frosted dock up into the editor, over this page.
+        bar.addView(RoundButton(context, Glyphs.G.EDIT) { host.push(EditorScreen(host, id, kindNow, grow = dockRect())) }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = (10 * d).toInt() })
         val more = RoundButton(context, Glyphs.G.MORE) { v -> openMore(v) }
         Hold.attach(more) { x, y -> moreRing(x, y) }
         bar.addView(more)
@@ -384,6 +385,19 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
             drag = drag0 * v
             frame()
         })
+    }
+
+    /** For the screenshots: Edit, as if the pencil were tapped. */
+    fun demoEdit() = host.push(EditorScreen(host, id, Session.data?.byId(id)?.kind ?: Kind.LOGIN, grow = dockRect()))
+
+    /** For the screenshots: held part-way open over the list ([p] 0 to 1). */
+    fun demoAt(p: Float) { presenceRun?.cancel(); presence.snap(p); frame() }
+
+    /** Where the dock is on screen (the editor grows out of it). */
+    fun dockRect(): android.graphics.RectF {
+        val a = IntArray(2)
+        page.dock.getLocationOnScreen(a)
+        return android.graphics.RectF(a[0].toFloat(), a[1].toFloat(), (a[0] + page.dock.width).toFloat(), (a[1] + page.dock.height).toFloat())
     }
 
     /** A tap here, above the name, is on nothing: it puts the page back. */

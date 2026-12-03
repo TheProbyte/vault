@@ -75,7 +75,7 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
 | `Session.kt` | The open vault in memory, saving, locking, the sealed autofill index |
 | `Keys.kt` | Android Keystore keys (fingerprint key, index key), app certificate hashes |
 | `Totp.kt`, `Domains.kt`, `Generator.kt`, `Importer.kt` | 2FA codes, site matching, passwords, Bitwarden/Google import |
-| `MainActivity.kt` | The one activity: a stack of `Screen`s (a `glass` screen floats over a frosted one: `DetailScreen` opened from a row), back gestures, file pickers, fingerprint prompt |
+| `MainActivity.kt` | The one activity: a stack of `Screen`s (a `glass` screen floats over a frosted one: `DetailScreen` opened from a row, `EditorScreen` grown from the item page's dock), back gestures, file pickers, fingerprint prompt |
 | `LockScreen`, `ListScreen`, `DetailScreen`, `EditorScreen`, `SettingsScreen` | The screens |
 | `VaultAutofillService.kt`, `FillActivity.kt` | Autofill: finding fields, offering matches, unlocking per fill, saving new logins |
 | `Theme.kt`, `Ui.kt`, `Spring.kt`, `UndoPill.kt` | Bloom's palette, fonts, dark panels (`Glass` at three depths: `WELL` sunk in, `PANEL`, `FLOAT` on top; light, not outlines), controls, spring, undo pill |

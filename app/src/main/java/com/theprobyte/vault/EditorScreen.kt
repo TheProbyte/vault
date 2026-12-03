@@ -18,11 +18,28 @@ import android.widget.TextView
  * above the keyboard, so you never reach up to finish. For a new item the kind (login, card, note)
  * is picked in the dock too. The password field opens the generator as a sheet. Leaving without
  * saving can be undone.
+ *
+ * Opened from an item page ([grow], that page's dock on screen), it's that frosted dock growing up
+ * into the editor, the page behind blurring as it does, and it shrinks back down into it to leave.
  */
 @SuppressLint("ViewConstructor")
-class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind, private val restored: Item? = null) : Screen(host) {
+class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind, private val restored: Item? = null,
+                   private val grow: android.graphics.RectF? = null) : Screen(host) {
 
     private val d = resources.displayMetrics.density
+
+    // ---- Glass: grown out of the item page's dock (declared before init, which uses them) ----
+    override val glass: Boolean get() = grow != null
+    private var opening = Motion.sheet(0f)
+    private var openRun: Motion.Runner? = null
+    private var pullRun: Motion.Runner? = null
+    private var pull = 0f
+    private var lean = 0f
+    private var leaving = false
+    private val shape = android.graphics.RectF()
+    private var round = 0f
+    private val here = IntArray(2)
+    private val face = android.graphics.Paint().apply { color = Retro.withAlpha(Retro.BG, 0.86f) }
     private val original: Item? = id?.let { Session.data?.byId(it) }
     private val draft: Item = restored ?: original?.copy() ?: Item(kind = startKind, login = if (startKind == Kind.LOGIN) Login() else null)
     private val originalJson = (original ?: Item(id = draft.id, kind = startKind, created = draft.created, login = if (startKind == Kind.LOGIN) Login() else null)).toJson().toString()
@@ -84,6 +101,30 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
 
         if (draft.kind == Kind.CARD && draft.card == null) draft.card = Card()
         buildForm()
+        if (glass) {
+            // Frosted glass rather than the solid screen: the item page shows behind it, blurred.
+            background = null
+            setWillNotDraw(false)
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, o: android.graphics.Outline) =
+                    o.setRoundRect(shape.left.toInt(), shape.top.toInt(), shape.right.toInt(), shape.bottom.toInt(), round)
+            }
+            clipToOutline = true
+            // The keyboard coming and going changes the height: the glass keeps filling the screen.
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> if (!leaving) frame() }
+            page.alpha = 0f
+            // Just before the first frame (once sizes are known), it starts as the dock and grows.
+            viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    viewTreeObserver.removeOnPreDrawListener(this)
+                    opening.snap(0f)
+                    frame()
+                    opening.to(1f)
+                    openRun = Motion.run(this@EditorScreen, opening, { frame() })
+                    return true
+                }
+            })
+        }
         pass.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -93,6 +134,84 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
 
     override fun onShown() {
         if (original == null && restored == null && name.text.isEmpty()) host.showKeyboard(name)
+    }
+
+    /** Puts everything where it is for how far it has grown, and how far a back gesture pulls it. */
+    private fun frame() {
+        val g = grow ?: return
+        val p = opening.value
+        val q = p.coerceIn(0f, 1f)
+        // Where this screen sits, untouched by its own lean and shrink.
+        (parent as? View)?.getLocationOnScreen(here)
+        here[0] += left
+        here[1] += top
+        // From the dock (just below its soft top edge) to the whole screen.
+        val l = g.left - here[0]
+        val t = g.top + 14 * d - here[1]
+        val r = g.right - here[0]
+        val b = g.bottom - here[1]
+        shape.set(l * (1f - p), t * (1f - p), r + (width - r) * p, b + (height - b) * p)
+        round = 28 * d * (1f - q) + 30 * d * pull
+        invalidateOutline()
+        face.alpha = (255 * 0.86f * (q * 3f).coerceAtMost(1f)).toInt()
+        invalidate()
+        under?.let { Motion.frost(it, q * (1f - 0.5f * pull)) }
+        // The editor rises into the glass as it grows (and sinks back as it shrinks).
+        val a = ((q - 0.22f) / 0.6f).coerceIn(0f, 1f)
+        page.alpha = a
+        page.translationY = 28 * d * (1f - a)
+        // A back gesture: it shrinks a little toward the dock and leans with your thumb.
+        val s = 1f - 0.06f * pull
+        pivotX = width / 2f
+        pivotY = height.toFloat()
+        scaleX = s
+        scaleY = s
+        translationX = lean
+    }
+
+    /** For the screenshots: held part-way grown ([p] 0 to 1). */
+    fun demoAt(p: Float) { openRun?.cancel(); opening.snap(p); frame() }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        if (glass) c.drawRect(shape, face)
+        super.onDraw(c)
+    }
+
+    override fun leave(done: () -> Unit) {
+        leaving = true
+        sheet?.close()
+        pullRun?.cancel()
+        openRun?.cancel()
+        // Back down into the dock, without a bounce; any pull lets go on the way.
+        val p0 = opening.value.coerceAtLeast(0.001f)
+        val pull0 = pull
+        val lean0 = lean
+        opening = Motion.settle(opening.value)
+        opening.to(0f)
+        openRun = Motion.run(this, opening, { v ->
+            val k = (v / p0).coerceIn(0f, 1f)
+            pull = pull0 * k
+            lean = lean0 * k
+            frame()
+        }, done)
+    }
+
+    override fun backPull(p: Float, fromLeft: Boolean) {
+        if (leaving) return
+        pullRun?.cancel()
+        pull = p
+        lean = (if (fromLeft) 1f else -1f) * p * width * 0.04f
+        frame()
+    }
+
+    override fun backSettle() {
+        if (leaving) return
+        val pull0 = pull
+        val lean0 = lean
+        val s = Motion.sheet(1f)
+        s.to(0f)
+        pullRun?.cancel()
+        pullRun = Motion.run(this, s, { v -> pull = pull0 * v; lean = lean0 * v; frame() })
     }
 
     override fun onBack(): Boolean {
@@ -434,7 +553,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         readInto(draft)
         if (draft.toJson().toString() != originalJson) {
             val keep = draft
-            host.undo.show("Changes dropped") { host.push(EditorScreen(host, id, keep.kind, keep)) }
+            host.undo.show("Changes dropped") { host.push(EditorScreen(host, id, keep.kind, keep, (host.top() as? DetailScreen)?.dockRect())) }
         }
     }
 }
