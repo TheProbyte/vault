@@ -94,6 +94,11 @@ class Prefs(ctx: Context) {
         get() = bool("pureBlack", false)
         set(v) = put("pureBlack", v)
 
+    /** The titles' font: one of Bloom's five ([Fonts.NAMES]), Soft serif by default. */
+    var appFont: Int
+        get() = int("appFont", 0)
+        set(v) = put("appFont", v)
+
     /** Colours from the wallpaper instead of the default ones (see [WallPalette]). */
     var wallColors: Boolean
         get() = bool("wallColors", false)

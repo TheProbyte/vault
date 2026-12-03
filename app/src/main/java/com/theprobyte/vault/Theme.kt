@@ -229,7 +229,10 @@ object WallPalette {
     }
 }
 
-/** Fraunces for titles, Outfit for text, Space Mono for passwords (every character easy to tell apart). */
+/**
+ * Fraunces for titles, Outfit for text, Space Mono for passwords (every character easy to tell apart).
+ * Titles can take any of Bloom's app fonts instead (Settings › Look › Font), the same five as Bloom.
+ */
 object Fonts {
     lateinit var display: Typeface
         private set
@@ -242,16 +245,36 @@ object Fonts {
     lateinit var mono: Typeface
         private set
     private var ready = false
+    private var current = -1
 
-    fun init(ctx: Context) {
-        if (ready) return
+    /** Bloom's app fonts, in Bloom's order. */
+    val NAMES = listOf("Soft serif", "Retro", "Grotesk", "Mono", "Thin")
+    private val faces = arrayOfNulls<Typeface>(5)
+    /** One of [NAMES], as it's written in titles. */
+    fun face(i: Int): Typeface = faces[i.coerceIn(0, faces.size - 1)] ?: display
+
+    fun init(ctx: Context, appFont: Int = VaultApp.prefs(ctx).appFont) {
+        val font = appFont.coerceIn(0, NAMES.size - 1)
+        if (ready && font == current) return
+        current = font
         val serif = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
         val sans = Typeface.create("sans-serif", Typeface.NORMAL)
-        display = load(ctx, "fonts/Fraunces.ttf", "'SOFT' 100, 'WONK' 1, 'wght' 500, 'opsz' 48") ?: serif
-        displayBig = load(ctx, "fonts/Fraunces.ttf", "'SOFT' 100, 'WONK' 1, 'wght' 400, 'opsz' 144") ?: serif
+        val fraunces = load(ctx, "fonts/Fraunces.ttf", "'SOFT' 100, 'WONK' 1, 'wght' 500, 'opsz' 48") ?: serif
         body = load(ctx, "fonts/Outfit.ttf", "'wght' 400") ?: sans
         bodyMedium = load(ctx, "fonts/Outfit.ttf", "'wght' 500") ?: Typeface.create("sans-serif-medium", Typeface.NORMAL)
         mono = load(ctx, "fonts/SpaceMono.ttf", "") ?: Typeface.MONOSPACE
+        faces[0] = fraunces
+        faces[1] = load(ctx, "fonts/Righteous.ttf", "") ?: Typeface.create("sans-serif-black", Typeface.NORMAL)
+        faces[2] = load(ctx, "fonts/SpaceGrotesk.ttf", "'wght' 500") ?: Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        faces[3] = mono
+        faces[4] = load(ctx, "fonts/Outfit.ttf", "'wght' 300") ?: Typeface.create("sans-serif-light", Typeface.NORMAL)
+        display = faces[font]!!
+        // The big "Vault" on the lock screen: Fraunces at its largest size, or the chosen font, lighter for Thin.
+        displayBig = when (font) {
+            0 -> load(ctx, "fonts/Fraunces.ttf", "'SOFT' 100, 'WONK' 1, 'wght' 400, 'opsz' 144") ?: serif
+            4 -> load(ctx, "fonts/Outfit.ttf", "'wght' 200") ?: display
+            else -> display
+        }
         ready = true
     }
 

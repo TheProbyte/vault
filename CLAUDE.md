@@ -15,8 +15,8 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
 - Every dependency is checked against `gradle/verification-metadata.xml`. After changing dependencies,
   regenerate it: `./gradlew --write-verification-metadata sha256 testReleaseUnitTest assembleRelease assembleDebug`.
   The wrapper is pinned by `distributionSha256Sum`.
-- Fonts (Fraunces, Outfit, Space Mono, OFL) live in `app/src/main/assets/fonts/`, taken from google/fonts at a
-  fixed commit (see `OFL-LICENSES.txt`).
+- Fonts (Fraunces, Outfit, Space Mono, and Righteous and Space Grotesk for Bloom's app fonts; all OFL) live in
+  `app/src/main/assets/fonts/`, taken from google/fonts at a fixed commit (see `OFL-LICENSES.txt`).
 - Built-in logos live in `app/src/main/assets/logos/` (`index.tsv`, `paths.tsv`), made by `tools/logos.py` from a
   fixed Simple Icons release (CC0; see `LOGOS.txt`). Icons with a license of their own are left out.
 - CI also boots an emulator and screenshots every screen over the demo vault (job `screens`, artifact

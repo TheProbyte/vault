@@ -213,7 +213,7 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
         val tiles = listOf(
             SettingsUi.tile(context, Glyphs.G.KEY, Retro.MUSTARD, "Autofill", if (autofillOn) "On · apps and Chrome" else "Off · tap to set up") { host.push(SettingsPageScreen(host, SettingsPage.AUTOFILL)) },
             SettingsUi.tile(context, Glyphs.G.LOCK, Retro.TEAL, "Locking", lockWords()) { host.push(SettingsPageScreen(host, SettingsPage.SECURITY)) },
-            SettingsUi.tile(context, Glyphs.G.EYE, Retro.ORANGE, "Look", if (prefs.wallColors) "Colours from your wallpaper" else "Colours, icons, glass") { host.push(SettingsPageScreen(host, SettingsPage.LOOK)) },
+            SettingsUi.tile(context, Glyphs.G.EYE, Retro.ORANGE, "Look", if (prefs.wallColors) "Colours from your wallpaper" else "Colours, font, icons") { host.push(SettingsPageScreen(host, SettingsPage.LOOK)) },
             SettingsUi.tile(context, Glyphs.G.COPY, Retro.AVOCADO, "Copying and feel", "Clipboard, vibration, search") { host.push(SettingsPageScreen(host, SettingsPage.FEEL)) },
             SettingsUi.tile(context, Glyphs.G.RESTORE, Retro.TEAL, "Backup and import",
                 if (last == 0L) "No backup yet" else "Saved " + android.text.format.DateUtils.getRelativeTimeSpanString(last).toString().lowercase()) { host.push(SettingsPageScreen(host, SettingsPage.BACKUP)) },
@@ -358,6 +358,12 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                     *(if (prefs.wallColors) arrayOf(keep("photo", SettingsUi.link(context, "Wallpaper photo",
                         "Pick it again after changing your wallpaper") { pickWall() })) else emptyArray()))
                 list.addView(note("Wallpaper asks for the photo on your home screen, then takes its colours the way Bloom does, background included. Only the colours are kept, never the photo. Red still means danger."), Ui.lp())
+                group(keep("font", Ui.pillsRow(context, "Font", Fonts.NAMES, prefs.appFont.coerceIn(0, Fonts.NAMES.size - 1), faces = { Fonts.face(it) }) { v ->
+                    prefs.appFont = v
+                    Fonts.init(context, v)
+                    host.postDelayedRecreate(SettingsPage.LOOK)
+                }.apply { setPadding(0, (14 * d).toInt(), 0, (14 * d).toInt()) }))
+                list.addView(note("For names and titles, as in Bloom. Passwords stay in Space Mono, where every character is easy to tell apart."), Ui.lp())
                 group(keep("black", Ui.row(context, "Pure black", "The darkest look. Vault redraws itself to switch",
                     Toggle(context, prefs.pureBlack) { v -> prefs.pureBlack = v; Retro.pureBlack(v); host.postDelayedRecreate(SettingsPage.LOOK) })))
                 gap()

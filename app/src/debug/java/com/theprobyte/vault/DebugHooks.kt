@@ -15,6 +15,7 @@ object DebugHooks {
         IconStyle.now = VaultApp.prefs(a).iconStyle
         Retro.applyRing(if (VaultApp.prefs(a).wallColors) WallPalette.read(a) else null)
         Retro.pureBlack(VaultApp.prefs(a).pureBlack)
+        Fonts.init(a)
         fun demo() { if (!Session.demo) Session.openDemo(a) }
         fun list(): ListScreen { demo(); val l = ListScreen(a); a.replaceAll(l); return l }
         fun loginWithCode() = Session.data!!.live().first { it.login?.totp?.isNotEmpty() == true && it.favorite } 
@@ -89,6 +90,9 @@ object DebugHooks {
             "wall_list" -> { Retro.applyRing(seaside()); list() }
             "wall_detail" -> { Retro.applyRing(seaside()); list(); a.push(DetailScreen(a, loginWithCode().id)) }
             "wall_settings" -> { Retro.applyRing(seaside()); list(); a.push(SettingsScreen(a)) }
+            // Settings › Look › Font: the item page in Retro, the list in Thin (just for the picture).
+            "font_retro" -> { Fonts.init(a, 1); list(); a.push(DetailScreen(a, loginWithCode().id)) }
+            "font_thin" -> { Fonts.init(a, 4); list() }
             // The list in each of Settings › Icon colours' styles (just for the picture; nothing is saved).
             "icons_theme" -> { IconStyle.now = IconStyle.THEME; list() }
             "icons_soft" -> { IconStyle.now = IconStyle.SOFT; list() }

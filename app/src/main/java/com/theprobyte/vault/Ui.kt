@@ -193,14 +193,22 @@ object Ui {
     fun detach(v: View) { (v.parent as? ViewGroup)?.removeView(v) }
 
     /** A row of pills, one chosen; scrolls sideways when it doesn't fit. */
-    fun pills(ctx: Context, options: List<String>, current: Int, onPick: (Int) -> Unit): HorizontalScrollView {
+    fun pills(ctx: Context, options: List<String>, current: Int, faces: ((Int) -> android.graphics.Typeface)? = null,
+              onPick: (Int) -> Unit): HorizontalScrollView {
         val hs = HorizontalScrollView(ctx)
         hs.isHorizontalScrollBarEnabled = false
         hs.overScrollMode = View.OVER_SCROLL_NEVER
         val row = LinearLayout(ctx)
         row.orientation = LinearLayout.HORIZONTAL
         var cur = current
-        fun paint() { for (i in 0 until row.childCount) paintPill(row.getChildAt(i) as TextView, i == cur) }
+        // With [faces], each choice is written in its own typeface (Settings › Look › Font).
+        fun paint() {
+            for (i in 0 until row.childCount) {
+                val t = row.getChildAt(i) as TextView
+                paintPill(t, i == cur)
+                if (faces != null) t.typeface = faces(i)
+            }
+        }
         options.forEachIndexed { i, o ->
             val t = TextView(ctx)
             t.text = o
@@ -222,11 +230,12 @@ object Ui {
     }
 
     /** Captioned pills. */
-    fun pillsRow(ctx: Context, name: String, options: List<String>, current: Int, onPick: (Int) -> Unit): View {
+    fun pillsRow(ctx: Context, name: String, options: List<String>, current: Int, faces: ((Int) -> android.graphics.Typeface)? = null,
+                 onPick: (Int) -> Unit): View {
         val box = vbox(ctx)
         box.setPadding(0, dp(ctx, 12f), 0, dp(ctx, 4f))
         box.addView(label(ctx, name))
-        box.addView(pills(ctx, options, current, onPick), lp(top = dp(ctx, 8f)))
+        box.addView(pills(ctx, options, current, faces, onPick), lp(top = dp(ctx, 8f)))
         return box
     }
 
