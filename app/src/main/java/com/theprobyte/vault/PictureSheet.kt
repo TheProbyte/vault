@@ -106,7 +106,7 @@ class PictureSheet(private val host: MainActivity, private val item: Item, priva
         for (rowStart in found.indices step 4) {
             val row = Ui.hbox(host)
             for (i in rowStart until rowStart + 4) {
-                val cell = if (i < found.size) LogoCell(host, found[i]) { choose(found[i].slug) } else View(host)
+                val cell = if (i < found.size) LogoCell(host, found[i], item) { choose(found[i].slug) } else View(host)
                 row.addView(cell, LinearLayout.LayoutParams(0, (92 * d).toInt(), 1f))
             }
             grid.addView(row, Ui.lp())
@@ -160,14 +160,13 @@ class PictureSheet(private val host: MainActivity, private val item: Item, priva
 
 /** One logo in the picker: its tile, and its name under it. */
 @SuppressLint("ViewConstructor")
-class LogoCell(ctx: Context, private val logo: Logos.Logo, private val onPick: () -> Unit) : View(ctx) {
+class LogoCell(ctx: Context, private val logo: Logos.Logo, private val item: Item, private val onPick: () -> Unit) : View(ctx) {
     private val d = resources.displayMetrics.density
     private val r = RectF()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val name = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Fonts.body; textSize = 11.5f * d; color = Retro.DIM; textAlign = Paint.Align.CENTER
     }
-    private val clip = android.graphics.Path()
 
     init {
         isClickable = true
@@ -179,17 +178,13 @@ class LogoCell(ctx: Context, private val logo: Logos.Logo, private val onPick: (
     override fun onDraw(c: Canvas) {
         val s = 54 * d
         r.set(width / 2f - s / 2f, 8 * d, width / 2f + s / 2f, 8 * d + s)
-        val radius = IconShape.radius(s)
         val dr = Logos.drawable(context, logo.slug, this)
         if (dr != null) {
-            c.save()
-            clip.reset()
-            clip.addRoundRect(r, radius, radius, android.graphics.Path.Direction.CW)
-            c.clipPath(clip)
-            dr.setBounds(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
-            dr.draw(c)
-            c.restore()
+            // As the tile will show it, in the icon look chosen in Settings (Letters would hide it, so as it comes).
+            val style = if (IconStyle.now == IconStyle.LETTERS) IconStyle.ORIGINAL else IconStyle.now
+            TileArt.draw(c, r, item, dr, d, style)
         } else {
+            val radius = IconShape.radius(s)
             fill.color = Retro.CHIP
             c.drawRoundRect(r, radius, radius, fill)
         }
