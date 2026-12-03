@@ -492,6 +492,33 @@ class CoreTest {
         assertNull(AppMatch.best(apps, "Shop", listOf("app.com")))
     }
 
+    @Test fun addressesThatCantBeWebsitesAreFlagged() {
+        // Fine: real endings, subdomains, ports and paths, other countries, home addresses, apps, nothing.
+        for (ok in listOf("https://www.facebook.com/login", "accounts.google.com", "http://bbc.co.uk:8080/x", "shop.example.com",
+                "https://münchen.de", "сайт.рф", "https://192.168.1.1", "http://router.lan", "nas.local", "localhost:3000",
+                "router", "androidapp://com.instagram.android", "", "  "))
+            assertNull(ok, Domains.addressProblem(ok))
+        assertEquals("“.con” isn't a real website ending. Did you mean .com?", Domains.addressProblem("facebook.con"))
+        assertEquals("“.cmo” isn't a real website ending. Did you mean .com?", Domains.addressProblem("https://chase.cmo/login"))
+        assertEquals("“.example” isn't a real website ending", Domains.addressProblem("https://bank.example"))
+        assertEquals("Missing an ending like .com", Domains.addressProblem("facebook"))
+        assertEquals("Has spaces, which a website address can't have", Domains.addressProblem("my bank login"))
+        assertEquals("Has symbols a website address can't have", Domains.addressProblem("facebook.com,"))
+        assertEquals("Isn't written like a website address", Domains.addressProblem("face..book.com"))
+        assertEquals("Starts with “ftp:”, so it isn't a website", Domains.addressProblem("ftp://files.example.com"))
+        assertEquals("Starts with “android:”, so it isn't a website", Domains.addressProblem("android://abc@com.example.app/"))
+        assertEquals("Has no site name after https://", Domains.addressProblem("https://"))
+        assertEquals("“co.uk” is only an ending, with no site name", Domains.addressProblem("co.uk"))
+
+        // Password health lists them (once per login), without counting them against the passwords.
+        val bad = Item(name = "Forum", login = Login("me", "correct-horse-battery-staple-42", uris = mutableListOf(LoginUri("forum.con"))))
+        val good = Item(name = "Mail", login = Login("me", "another-long-and-quiet-passphrase", uris = mutableListOf(LoginUri("mail.example.com"))))
+        val r = Health.check(listOf(bad, good))
+        assertEquals(listOf(bad.id), r.addresses.map { it.first.id })
+        assertEquals(1, r.toLookAt)
+        assertEquals(0, r.problems)
+    }
+
     @Test fun madeIconsKeepTheirWordsAndLook() {
         assertEquals("F", Badge.letter("facebook"))
         assertEquals("EG", Badge.initials("Epic Games"))

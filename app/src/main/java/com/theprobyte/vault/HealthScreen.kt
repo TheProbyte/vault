@@ -7,8 +7,9 @@ import android.widget.LinearLayout
 
 /**
  * Password health: the dial shows the score, and below it what needs fixing: passwords used for more
- * than one login, weak ones, and ones that haven't changed in two years. Tap one to change it (the
- * editor opens with the generator ready). All worked out on the phone.
+ * than one login, weak ones, and ones that haven't changed in two years; then website addresses that
+ * can't be real sites. Tap one to change it (the editor opens with the generator ready, or on the
+ * address). All worked out on the phone.
  */
 @SuppressLint("ViewConstructor")
 class HealthScreen(host: MainActivity) : Screen(host) {
@@ -46,17 +47,18 @@ class HealthScreen(host: MainActivity) : Screen(host) {
         head.addView(dial, LinearLayout.LayoutParams((168 * d).toInt(), (168 * d).toInt()))
         head.addView(Ui.text(context, when {
             r.total == 0 -> "No passwords to check yet"
+            r.problems == 0 && r.addresses.isNotEmpty() -> "Passwords look good"
             r.problems == 0 -> "Everything looks good"
             r.problems == 1 -> "1 login could be safer"
             else -> "${r.problems} logins could be safer"
         }, 22f, Fonts.display).apply { gravity = Gravity.CENTER }, Ui.lp(Ui.WRAP, top = (14 * d).toInt()))
         col.addView(head, Ui.lp()); parts.add(head)
 
-        fun section(title: String, why: String, items: List<Item>, sub: (Item) -> String) {
+        fun section(title: String, why: String, items: List<Item>, onTap: (Item) -> Unit = { fix(it) }, sub: (Item) -> String) {
             if (items.isEmpty()) return
             col.addView(Ui.label(context, "$title · ${items.size}"), Ui.lp(top = (12 * d).toInt(), bottom = (2 * d).toInt()))
             col.addView(Ui.text(context, why, 13f, Fonts.body, Retro.DIM), Ui.lp(bottom = (8 * d).toInt()))
-            val rows = items.map { item -> SettingsUi.link(context, item.name.ifEmpty { "Untitled" }, sub(item)) { fix(item) } }
+            val rows = items.map { item -> SettingsUi.link(context, item.name.ifEmpty { "Untitled" }, sub(item)) { onTap(item) } }
             val g = SettingsUi.group(context, rows)
             col.addView(g, Ui.lp()); parts.add(g)
         }
@@ -67,7 +69,16 @@ class HealthScreen(host: MainActivity) : Screen(host) {
         section("Not changed in 2 years", "Worth a fresh one, especially for email and money.", r.old) {
             "Since " + java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(Health.changedAt(it)))
         }
+        val why = r.addresses.toMap()
+        section("Address isn't a website", "Autofill can't find a site for these. Fix the address, or remove it if there's none.",
+            r.addresses.map { it.first }, onTap = { fixAddress(it) }) { why[it].orEmpty() }
         if (animate) Motion.enter(parts, step = 40L)
+    }
+
+    private fun fixAddress(it: Item) {
+        val e = EditorScreen(host, it.id, it.kind)
+        host.push(e)
+        e.postDelayed({ e.focusBadAddress() }, 350)
     }
 
     private fun fix(it: Item) {

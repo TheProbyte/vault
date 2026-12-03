@@ -93,6 +93,59 @@ object Domains {
         return host.lowercase().trimEnd('.').ifEmpty { null }
     }
 
+    /** Endings only found at home (a router, a NAS): fine, even though they're not on the internet. */
+    private val HOME_ENDINGS = setOf("local", "lan", "home", "internal", "localdomain", "localhost", "router", "box")
+    /** The endings most addresses use, for "did you mean .com?". */
+    private val COMMON_ENDINGS = listOf("com", "org", "net", "io", "co", "uk", "de", "ca", "au", "edu", "gov", "app", "dev", "me", "us", "info")
+
+    /**
+     * Why a saved website address can't be a real website, in a few words, or null when it looks fine.
+     * Worked out on the phone from the address alone: a made-up or misspelt ending (".con"), no ending
+     * at all, spaces or symbols, or a non-web start like ftp:. Addresses at home (192.168.1.1, router.lan)
+     * and apps are fine. It can't tell whether a real-looking site still exists: that needs the internet.
+     */
+    fun addressProblem(uri: String): String? {
+        val u = uri.trim()
+        if (u.isEmpty() || u.startsWith(APP_SCHEME) || !loaded) return null
+        val host = hostOf(u)
+        if (host == null) {
+            val scheme = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*):").find(u)?.groupValues?.get(1)?.lowercase()
+            return when (scheme) {
+                null -> "Isn't written like a website address"
+                "http", "https" -> "Has no site name after $scheme://"
+                else -> "Starts with “$scheme:”, so it isn't a website"
+            }
+        }
+        if (host == "localhost" || isIp(host)) return null
+        if (host.any { it.isWhitespace() }) return "Has spaces, which a website address can't have"
+        val a = ascii(host)
+        if (!a.all { (it.code < 128 && it.isLetterOrDigit()) || it == '-' || it == '.' || it == '_' })
+            return "Has symbols a website address can't have"
+        val labels = a.split('.')
+        if (labels.any { it.isEmpty() || it.length > 63 || it.startsWith('-') || it.endsWith('-') })
+            return "Isn't written like a website address"
+        if (labels.size == 1) return if (a in HOME_ENDINGS) null else "Missing an ending like .com"
+        val end = labels.last()
+        if (end in HOME_ENDINGS) return null
+        if (!rules.contains(end) && !wildcards.contains(end)) {
+            val near = COMMON_ENDINGS.firstOrNull { oneOff(it, end) }
+            return "“.${host.substringAfterLast('.')}” isn't a real website ending" + (near?.let { ". Did you mean .$it?" } ?: "")
+        }
+        if (registrable(a) == null) return "“$host” is only an ending, with no site name"
+        return null
+    }
+
+    /** One letter added, missing, changed or swapped with its neighbour ("con", "cmo", "comm" for "com"). */
+    private fun oneOff(a: String, b: String): Boolean {
+        if (a == b || kotlin.math.abs(a.length - b.length) > 1) return false
+        if (a.length == b.length) {
+            val diff = a.indices.filter { a[it] != b[it] }
+            return diff.size == 1 || (diff.size == 2 && diff[1] == diff[0] + 1 && a[diff[0]] == b[diff[1]] && a[diff[1]] == b[diff[0]])
+        }
+        val (long, short) = if (a.length > b.length) a to b else b to a
+        return long.indices.any { long.removeRange(it, it + 1) == short }
+    }
+
     fun appPackage(uri: String): String? =
         if (uri.trim().startsWith(APP_SCHEME)) uri.trim().removePrefix(APP_SCHEME).trimEnd('/').ifEmpty { null } else null
 

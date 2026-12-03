@@ -236,9 +236,38 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
             u?.match == Match.EXACT || u?.match == Match.STARTS -> "Website · exact address"
             else -> null
         }
-        row = Ui.pill(context, caption, e, remove)
+        // Under the pill, a quiet orange note when the address can't be a real website (".con", no ending).
+        val note = Ui.text(context, "", 13f, Fonts.body, Retro.ORANGE)
+        note.setPadding((18 * d).toInt(), (6 * d).toInt(), (18 * d).toInt(), 0)
+        val check = Runnable {
+            val why = Domains.addressProblem(e.text.toString())
+            note.text = why.orEmpty()
+            note.visibility = if (why == null) View.GONE else View.VISIBLE
+        }
+        check.run()
+        e.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                // Wait for a pause, so it doesn't complain halfway through typing ".com".
+                note.removeCallbacks(check)
+                note.postDelayed(check, 900)
+            }
+        })
+        val box = Ui.vbox(context)
+        box.addView(Ui.pill(context, caption, e, remove), Ui.lp())
+        box.addView(note, Ui.lp())
+        row = box
         uriRows.add(pair)
         uriBox.addView(row, Ui.lp(bottom = (8 * d).toInt()))
+    }
+
+    /** From Password health: straight to the first address that isn't a website, ready to fix. */
+    fun focusBadAddress() {
+        val e = uriRows.firstOrNull { Domains.addressProblem(it.first.text.toString()) != null }?.first ?: return
+        e.requestFocus()
+        e.setSelection(e.text.length)
+        host.showKeyboard(e)
     }
 
     private fun addFieldRow(f: CustomField) {

@@ -89,9 +89,23 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
             }
             for (u in l.uris) {
                 val app = Domains.appPackage(u.value)
-                if (app != null) add(field("App", app, sensitive = false))
-                else if (Domains.isWeb(u.value)) add(field("Website", u.value, sensitive = false, extra = Ui.link(context, "Open", Retro.MUSTARD) { QuickActions.openSite(host, u.value) }))
-                else add(field("Address", u.value, sensitive = false))
+                // An address that can't be a real site says so, in orange, right under it.
+                val problem = Domains.addressProblem(u.value)
+                val f = when {
+                    app != null -> field("App", app, sensitive = false)
+                    problem == null && Domains.isWeb(u.value) ->
+                        field("Website", u.value, sensitive = false, extra = Ui.link(context, "Open", Retro.MUSTARD) { QuickActions.openSite(host, u.value) })
+                    else -> field(if (problem != null) "Address · not a website" else "Address", u.value, sensitive = false)
+                }
+                if (problem == null) add(f)
+                else {
+                    val box = Ui.vbox(context)
+                    box.addView(f, Ui.lp())
+                    box.addView(Ui.text(context, problem, 13f, Fonts.body, Retro.ORANGE).apply {
+                        setPadding((18 * d).toInt(), (6 * d).toInt(), (18 * d).toInt(), 0)
+                    }, Ui.lp())
+                    add(box)
+                }
             }
         }
         it.card?.let { c ->

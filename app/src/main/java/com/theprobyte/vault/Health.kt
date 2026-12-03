@@ -3,6 +3,8 @@ package com.theprobyte.vault
 /**
  * How healthy the passwords are, worked out entirely on the phone: which are used for more than one
  * login, which are weak, and which haven't changed in two years. A score out of 100 for the dial.
+ * Also which logins have a website address that can't be a real site (see [Domains.addressProblem]);
+ * those don't lower the score, since the password itself is fine, but autofill can't find their site.
  */
 object Health {
     class Report(
@@ -11,11 +13,15 @@ object Health {
         val weak: List<Item>,
         val old: List<Item>,
         val total: Int,
+        /** Logins with an address that can't be a website, and why (the first such address). */
+        val addresses: List<Pair<Item, String>> = emptyList(),
     ) {
         val reusedCount get() = reused.sumOf { it.size }
         val problems get() = (reused.flatten() + weak + old).map { it.id }.toSet().size
         /** 100 when nothing needs fixing. */
         val score: Int get() = if (total == 0) 100 else (100 - (problems * 100 / total)).coerceIn(0, 100)
+        /** Everything to look at: password problems and addresses, each login once. */
+        val toLookAt get() = ((reused.flatten() + weak + old).map { it.id } + addresses.map { it.first.id }).toSet().size
         fun isFine(it: Item) = it.id !in (reused.flatten() + weak + old).map { x -> x.id }.toSet()
     }
 
@@ -31,6 +37,10 @@ object Health {
             .map { g -> g.sortedBy { it.name.lowercase() } }.sortedByDescending { it.size }
         val weak = logins.filter { Generator.estimateBits(it.login!!.password) < WEAK_BITS }.sortedBy { it.name.lowercase() }
         val old = logins.filter { now - changedAt(it) > OLD_MS }.sortedBy { changedAt(it) }
-        return Report(reused, weak, old, logins.size)
+        val addresses = items.filter { it.deleted == null }.mapNotNull { i ->
+            i.login?.uris?.firstNotNullOfOrNull { u -> Domains.addressProblem(u.value)?.let { why -> "${u.value.trim()} · $why" } }
+                ?.let { i to it }
+        }.sortedBy { it.first.name.lowercase() }
+        return Report(reused, weak, old, logins.size, addresses)
     }
 }

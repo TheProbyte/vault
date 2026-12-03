@@ -155,8 +155,8 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
         val groups = ArrayList<View>()
         val health = Health.check(Session.data?.items.orEmpty())
         groups.add(SettingsUi.group(context, listOf(
-            SettingsUi.link(context, "Password health", if (health.problems == 0) "${health.score} of 100 · everything looks good"
-                else "${health.score} of 100 · ${health.problems} to look at") { host.push(HealthScreen(host)) },
+            SettingsUi.link(context, "Password health", if (health.toLookAt == 0) "${health.score} of 100 · everything looks good"
+                else "${health.score} of 100 · ${health.toLookAt} to look at") { host.push(HealthScreen(host)) },
             SettingsUi.link(context, "Updates", Bloom.summary(context)) { host.push(UpdatesScreen(host)) },
         )))
         groups.add(SettingsUi.group(context, listOf(
