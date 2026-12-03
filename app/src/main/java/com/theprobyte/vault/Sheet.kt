@@ -48,7 +48,19 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
     /** Drawn behind the content, the whole height of the page (the item page's glow). */
     var backdrop: android.graphics.drawable.Drawable?
         get() = holder.background
-        set(v) { holder.background = v }
+        set(v) { holder.background = v; (v as? Glow)?.drift = drift }
+    /**
+     * How far the content is drawn below where it lies (up if less than 0), its glow with it. The page,
+     * the backdrop's edges and the fade at the top stay where they are, so no edge moves across the screen.
+     */
+    var drift = 0f
+        set(v) {
+            if (v == field) return
+            field = v
+            content.translationY = v
+            (backdrop as? Glow)?.drift = v
+            if (frosted) invalidate()
+        }
     val content = Ui.vbox(ctx)
     val dock = Ui.vbox(ctx)
 
@@ -58,13 +70,15 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
         val b = IntArray(2)
         v.getLocationInWindow(a)
         holder.getLocationInWindow(b)
-        return (a[0] - b[0] + v.width / 2f) to (a[1] - b[1] + v.height / 2f)
+        return (a[0] - b[0] + v.width / 2f) to (a[1] - b[1] - drift + v.height / 2f)
     }
 
     init {
         holder.orientation = LinearLayout.VERTICAL
         holder.gravity = if (bottomAlign) Gravity.BOTTOM else Gravity.TOP
         holder.addView(content, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        // Content drawn away from where it lies ([drift]) isn't cut off at the holder's edges.
+        holder.clipChildren = false
         scroll.isVerticalScrollBarEnabled = false
         // What scrolls out at the top fades away softly instead of being cut off (the dock does the bottom).
         scroll.isVerticalFadingEdgeEnabled = true
@@ -163,7 +177,7 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
     /** Is any of what scrolls under the dock right now (rows past its top edge)? */
     private fun anythingUnder(top: Int): Boolean {
         val h = scroll.getChildAt(0) ?: return false
-        val bottom = scroll.top + scroll.translationY + h.bottom + h.translationY - scroll.scrollY
+        val bottom = scroll.top + scroll.translationY + h.bottom + h.translationY + maxOf(0f, drift) - scroll.scrollY
         return bottom > top + 1
     }
 

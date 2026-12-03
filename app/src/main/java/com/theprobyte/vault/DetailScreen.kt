@@ -67,7 +67,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     private var raisingNow = false
     /** How far the page's words have lifted toward where the editor has them (as it turns into the editor). */
     var rise = 0f
-        set(v) { if (v != field) { field = v; page.scroll.translationY = -v } }
+        set(v) { if (v != field) { field = v; page.drift = -v } }
     /** The editor, made ahead while nothing else is happening, so swiping up or Edit never waits for it. */
     private var ready: EditorScreen? = null
     private var readyFor = Long.MIN_VALUE
@@ -102,6 +102,19 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     /** The line under the name ("Login · ★ Favorite"). */
     private var subText: TextView? = null
 
+    /** The panes of glass, and what the page says that the editor says its own way (the line under the name, the dock). */
+    private val panes = ArrayList<LinearLayout>()
+    private val wording = ArrayList<View>()
+
+    /**
+     * How much of what this page says shows (0 to 1); its panes, tile and name stay. Swiping up, it
+     * gives way before the editor's words come in, so the two never sit one over the other.
+     */
+    fun words(a: Float) {
+        for (v in wording) v.alpha = a
+        for (g in panes) for (i in 0 until g.childCount) g.getChildAt(i).alpha = a
+    }
+
     /** Just starred: the star under the name pops, with a spark. */
     private fun starPop() {
         val t = subText ?: return
@@ -126,6 +139,8 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     private fun build(animate: Boolean) {
         col.removeAllViews()
         page.dock.removeAllViews()
+        panes.clear()
+        wording.clear()
         val it = item() ?: run { post { host.pop() }; return }
         val parts = ArrayList<View>()
 
@@ -140,6 +155,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         val sub = listOf(kindWord, it.folder, if (it.favorite) "★ Favorite" else "").filter { s -> s.isNotEmpty() }.joinToString(" · ")
         val subText = Ui.text(context, sub, 14f, Fonts.body, Retro.DIM)
         this.subText = subText
+        wording.add(subText)
         val words = MorphWords(context, title, subText)
         head.addView(words, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
         col.addView(head, Ui.lp())
@@ -282,6 +298,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         Hold.attach(more) { x, y -> moreRing(x, y) }
         bar.addView(more)
         page.dock.addView(bar, Ui.lp())
+        wording.add(bar)
 
         fading.clear()
         if (glass) {
@@ -801,6 +818,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         g.outlineProvider = object : android.view.ViewOutlineProvider() {
             override fun getOutline(v: View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, 22 * d)
         }
+        panes.add(g)
         return g
     }
 

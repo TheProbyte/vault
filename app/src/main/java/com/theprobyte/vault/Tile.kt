@@ -522,6 +522,10 @@ class Glow(private val density: Float) : android.graphics.drawable.Drawable() {
     /** How bright it is now (0 = off): the glass item page brings it up as it opens. */
     var level = 1f
         set(v) { if (field != v) { field = v; invalidateSelf() } }
+    /** How far the light has moved down with the page's words (they move; the page and its edges stay put). */
+    var drift = 0f
+        set(v) { if (field != v) { field = v; invalidateSelf() } }
+    private val moved = android.graphics.Matrix()
 
     fun centre(x: Float, y: Float) {
         if (x == at.first && y == at.second) return
@@ -547,6 +551,8 @@ class Glow(private val density: Float) : android.graphics.drawable.Drawable() {
                 intArrayOf(Retro.withAlpha(color, 0.36f), Retro.withAlpha(color, 0.13f), android.graphics.Color.TRANSPARENT),
                 floatArrayOf(0f, 0.45f, 1f), android.graphics.Shader.TileMode.CLAMP)
         }
+        moved.setTranslate(0f, drift)
+        p.shader?.setLocalMatrix(moved)
         p.alpha = (255 * level).toInt()
         c.drawRect(bounds, p)
     }

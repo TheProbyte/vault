@@ -200,13 +200,15 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         val p = opening.value
         val q = p.coerceIn(0f, 1f)
         // The item page gives way as this one, in the same places, comes up in its stead: both rise
-        // together, so for the moment both show, they're one thing turning into the other.
-        val k = smooth((q - 0.02f) / 0.36f)
+        // together, their panes one thing turning into the other. The item page's words go first,
+        // so the two pages' words never sit one over the other.
+        val k = smooth((q - 0.04f) / 0.3f)
         page.alpha = k
-        page.scroll.translationY = shift * (1f - p)
+        page.drift = shift * (1f - p)
         val detail = under as? DetailScreen
         if (detail != null) {
             detail.alpha = 1f - k
+            detail.words(1f - smooth(q / 0.16f))
             detail.rise = shift * q
         } else {
             // Over the list (or Health): it frosts as this comes up, and clears as it goes.
@@ -343,7 +345,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
 
     /** The item page it turned out of, shown again where it was. */
     private fun unhide() {
-        (under as? DetailScreen)?.let { it.alpha = 1f; it.rise = 0f }
+        (under as? DetailScreen)?.let { it.alpha = 1f; it.words(1f); it.rise = 0f }
     }
 
     override fun onDetachedFromWindow() {
