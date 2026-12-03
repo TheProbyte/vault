@@ -796,7 +796,7 @@ object Hold {
         var lastY = 0f
         val fire = Runnable {
             v.parent?.requestDisallowInterceptTouchEvent(true)
-            v.animate().scaleX(1f).scaleY(1f).setDuration(160).setStartDelay(0).start()
+            Motion.squeeze(v, 1f)
             ring = open(lastX, lastY)
         }
         v.setOnTouchListener { _, e ->
@@ -804,7 +804,7 @@ object Hold {
                 MotionEvent.ACTION_DOWN -> {
                     ring = null
                     downX = e.rawX; downY = e.rawY; lastX = e.rawX; lastY = e.rawY
-                    v.animate().scaleX(0.9f).scaleY(0.9f).setDuration(90).setStartDelay(0).start()
+                    Motion.squeeze(v, 0.9f)
                     v.postDelayed(fire, Motion.HOLD_MS)
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -818,15 +818,14 @@ object Hold {
                     val r = ring
                     if (r != null) r.track(e.rawX, e.rawY, true)
                     else {
-                        v.animate().scaleX(1f).scaleY(1f).setDuration(260).setStartDelay(0)
-                            .setInterpolator(android.view.animation.OvershootInterpolator(3f)).start()
+                        Motion.squeeze(v, 1f)
                         if (kotlin.math.hypot(e.rawX - downX, e.rawY - downY) <= slop) v.performClick()
                     }
                     ring = null
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     v.removeCallbacks(fire)
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(200).setStartDelay(0).start()
+                    Motion.squeeze(v, 1f)
                     ring = null
                 }
             }

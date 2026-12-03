@@ -7,7 +7,6 @@ import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.TextView
 
@@ -67,10 +66,9 @@ class UndoPill(ctx: Context) : TextView(ctx) {
             translationY = 18f * d
             visibility = VISIBLE
         }
-        // A quick flash when it's already showing, so a second copy still feels like it happened.
-        scaleX = 0.94f; scaleY = 0.94f
-        animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(220).setStartDelay(0)
-            .setInterpolator(DecelerateInterpolator()).start()
+        // Up into place on a spring; a quick flash when it's already showing, so a second copy still feels like it happened.
+        Motion.squeeze(this, 1f, from = 0.94f)
+        slide(1f)
         postDelayed(hideLater, forMs)
     }
 
@@ -83,12 +81,26 @@ class UndoPill(ctx: Context) : TextView(ctx) {
 
     val showing get() = visibility == VISIBLE && onUndo != null
 
+    /** 1 is in place, 0 is gone (a little lower, faded). */
+    private val shown = Motion.arrive(0f)
+    private var slider: Motion.Runner? = null
+
+    private fun slide(to: Float, done: () -> Unit = {}) {
+        shown.snap(if (to > 0f) (1f - translationY / (18f * d)).coerceIn(0f, 1f) * alpha else alpha)
+        shown.to(to)
+        slider?.cancel()
+        val s = if (to > 0f) shown else Motion.leave(shown.value).also { it.to(0f) }
+        slider = Motion.run(this, s, { k ->
+            alpha = k.coerceIn(0f, 1f)
+            translationY = (1f - k) * (if (to > 0f) 18f else 14f) * d
+        }, done)
+    }
+
     fun dismiss() {
         removeCallbacks(hideLater)
         onUndo = null
         if (visibility != VISIBLE) return
-        animate().cancel()
-        animate().alpha(0f).translationY(14f * d).setDuration(180).setStartDelay(0).withEndAction { visibility = GONE }.start()
+        slide(0f) { visibility = GONE }
     }
 
     companion object {

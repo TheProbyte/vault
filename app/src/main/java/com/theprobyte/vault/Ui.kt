@@ -12,7 +12,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -64,9 +63,8 @@ object Ui {
     fun pressable(v: View, scale: Float = 0.93f) {
         v.setOnTouchListener { view, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> view.animate().scaleX(scale).scaleY(scale).setDuration(90).setStartDelay(0).start()
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(260).setStartDelay(0).setInterpolator(OvershootInterpolator(3f)).start()
+                MotionEvent.ACTION_DOWN -> Motion.squeeze(view, scale)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> Motion.squeeze(view, 1f)
             }
             false
         }

@@ -106,8 +106,9 @@ class FillActivity : Activity() {
             insets
         }
         setContentView(root)
+        // Up from the bottom on the sheet spring, like every sheet in Vault.
         card.translationY = 300 * d
-        card.animate().translationY(0f).setDuration(280).setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).start()
+        Motion.run(card, Motion.sheet(0f).also { it.to(1f) }, { k -> card.translationY = 300 * d * (1f - k) })
 
         Secure.window(this, root)
         if (mode.startsWith("pk_")) passkeyCaller()

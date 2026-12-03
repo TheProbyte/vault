@@ -231,8 +231,20 @@ open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLay
         riser?.cancel()
         onClosed()
         blurBehind(false)
-        panel.animate().translationY(panel.height.toFloat() + 40 * d).setDuration(240).setStartDelay(0).start()
-        animate().alpha(0f).setDuration(240).setStartDelay(0).withEndAction { (parent as? ViewGroup)?.removeView(this) }.start()
+        // Down and away on the leave spring, from wherever it is (mid-pull, say); taken out once it's gone.
+        animate().cancel()
+        val from = alpha
+        val travelOut = panel.height.toFloat() + 40 * d
+        val startY = panel.translationY
+        val out = Motion.leave(0f)
+        out.to(1f)
+        var gone = false
+        val remove = { if (!gone) { gone = true; (parent as? ViewGroup)?.removeView(this) } }
+        Motion.run(this, out, { k ->
+            panel.translationY = startY + (travelOut - startY) * k
+            alpha = from * (1f - k)
+        }, remove)
+        postDelayed(remove, 600)
     }
 
     /** The screen under the sheet goes soft as it rises, and sharp again as it leaves. */
@@ -419,11 +431,11 @@ class HoldPill(ctx: Context, text: String, private val accent: Int, private val 
                 drain?.cancel()
                 holding = true; start = System.currentTimeMillis() - (k * ms).toLong() - 160L
                 Buzz.buzz(this, Buzz.Kind.SOFT)
-                animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).setStartDelay(0).start()
+                Motion.squeeze(this, 0.96f)
                 postOnAnimation(tick)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                animate().scaleX(1f).scaleY(1f).setDuration(220).setStartDelay(0).start()
+                Motion.squeeze(this, 1f)
                 if (holding && !done) {
                     holding = false
                     if (e.actionMasked == MotionEvent.ACTION_UP && k < 0.15f) note("Hold to ${text.toString().lowercase().removePrefix("hold to ")}")

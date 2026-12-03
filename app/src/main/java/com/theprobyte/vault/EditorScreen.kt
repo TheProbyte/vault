@@ -860,13 +860,13 @@ class Stepper(ctx: Context, name: String, private val min: Int, private val max:
         b.setOnTouchListener { view, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    view.animate().scaleX(0.88f).scaleY(0.88f).setDuration(80).setStartDelay(0).start()
+                    Motion.squeeze(view, 0.88f)
                     delay = 110L; count = 0
                     repeat.run()
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     view.removeCallbacks(repeat)
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(240).setStartDelay(0).setInterpolator(android.view.animation.OvershootInterpolator(3f)).start()
+                    Motion.squeeze(view, 1f)
                 }
             }
             true

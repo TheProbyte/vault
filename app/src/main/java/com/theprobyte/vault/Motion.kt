@@ -74,15 +74,36 @@ object Motion {
         val nowMs get() = System.nanoTime() / 1_000_000
     }
 
-    /** New content eases in: each view rises 18dp and fades in, 34ms after the one before. */
+    /** New content rises into place: each view comes up 18dp and fades in on the sheet spring, 34ms after the one before. */
     fun enter(views: List<View>, step: Long = 34L, startDelay: Long = 0L) {
+        val now = System.nanoTime() / 1_000_000
         for ((i, v) in views.withIndex()) {
             val d = v.resources.displayMetrics.density
             v.alpha = 0f
             v.translationY = 18 * d
-            v.animate().alpha(1f).translationY(0f).setStartDelay(startDelay + i * step).setDuration(320)
-                .setInterpolator(DecelerateInterpolator(2f)).start()
+            val s = sheet(0f)
+            s.to(1f, startDelay + i * step, now)
+            run(v, s, { k ->
+                v.alpha = (k * 1.4f).coerceIn(0f, 1f)
+                v.translationY = 18 * d * (1f - k)
+            })
         }
+    }
+
+    private class Squeeze(val s: Spring) { var run: Runner? = null }
+    private val squeezes = java.util.WeakHashMap<View, Squeeze>()
+
+    /**
+     * A press: [v] squeezes toward [to] (1 = let go) on the press spring, carrying on from wherever it
+     * is, so quick taps never restart it, and it bounces back a touch when let go. [from] starts it
+     * there first (a flash for something that's already showing).
+     */
+    fun squeeze(v: View, to: Float, from: Float = Float.NaN) {
+        val q = squeezes.getOrPut(v) { Squeeze(press(v.scaleX)) }
+        if (!from.isNaN()) q.s.snap(from)
+        q.s.to(to)
+        q.run?.cancel()
+        q.run = run(v, q.s, { k -> v.scaleX = k; v.scaleY = k })
     }
 
     /** Bloom's Develop, made quick: the view starts blurred and sharpens, as if the vault just opened. */
