@@ -67,6 +67,13 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     private var revealed = false
     private val selected = LinkedHashSet<String>()
     private lateinit var plus: View
+    /** While you scroll, the section you're in ("B", "Past 7 days") floats at the top; it fades once you stop. */
+    private val section = Ui.text(context, "", 12f, Fonts.bodyMedium)
+    private var sectionShown = false
+    private val hideSection = Runnable {
+        sectionShown = false
+        section.animate().alpha(0f).translationY(-6 * d).setStartDelay(0).setDuration(280).start()
+    }
 
     init {
         // The top is only for looking: the name and how much is in here.
@@ -142,6 +149,18 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         page.dock.addView(selectDock, Ui.lp())
         addView(page, LayoutParams(Ui.MATCH, Ui.MATCH))
 
+        section.gravity = Gravity.CENTER
+        section.letterSpacing = 0.14f
+        section.minWidth = (40 * d).toInt()
+        section.setPadding((14 * d).toInt(), (8 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
+        section.background = Glass(40f * d, d, null, Glass.Depth.FLOAT)
+        section.alpha = 0f
+        section.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        addView(section, LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.TOP or Gravity.START).apply {
+            leftMargin = (18 * d).toInt(); topMargin = (10 * d).toInt()
+        })
+        page.scroll.setOnScrollChangeListener { _, _, y, _, _ -> scrolled(y) }
+
         // The letter rail along the right edge, in the lower part of the screen where a thumb reaches.
         addView(rail, LayoutParams((30 * d).toInt(), Ui.WRAP, Gravity.END or Gravity.BOTTOM))
         page.dock.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ -> placeRail(bottom - top) }
@@ -164,6 +183,22 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         rows.onHold = { item, x, y -> if (selected.isEmpty()) openItemRing(item, x, y) else toggle(item) }
         rows.onHoldMove = { x, y, up -> ring?.track(x, y, up) }
         rows.onSwipe = { item, right -> swiped(item, right) }
+    }
+
+    /** Shows which section is under the top of the screen, while the list moves. */
+    private fun scrolled(y: Int) {
+        // Just under the soft fade at the top, in the rows' own coordinates.
+        val at = y + (44 * d).toInt() - page.content.top - rows.top
+        val s = if (at > 0 && search.text.isEmpty() && selected.isEmpty()) rows.sectionAt(at) else null
+        if (s == null) { if (sectionShown) { removeCallbacks(hideSection); hideSection.run() }; return }
+        val label = s.uppercase()
+        if (section.text.toString() != label) section.text = label
+        if (!sectionShown) {
+            sectionShown = true
+            section.animate().alpha(1f).translationY(0f).setStartDelay(0).setDuration(180).start()
+        }
+        removeCallbacks(hideSection)
+        postDelayed(hideSection, 900)
     }
 
     private fun toBottom() = page.scroll.post { page.scroll.fullScroll(View.FOCUS_DOWN) }
@@ -246,15 +281,41 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         paintLens()
     }
 
-    /** The pill's look: quiet for All A–Z, filled in mustard when the list is narrowed or sorted another way. */
-    private fun paintLens() {
-        lens.text = if (sort == ListOrder.NAME) shown else "$shown · ${ListOrder.SHORT[sort]}"
+    private var lensRun: Motion.Runner? = null
+    private var lensFade: android.animation.ValueAnimator? = null
+
+    /**
+     * The pill's look: quiet glass for All A–Z, mustard when the list is narrowed or sorted another way.
+     * With [animate] it stretches or shrinks to its new words on a spring, and they fade up into it.
+     */
+    private fun paintLens(animate: Boolean = false) {
+        val before = lens.width
+        val text = if (sort == ListOrder.NAME) shown else "$shown · ${ListOrder.SHORT[sort]}"
+        val changed = text != lens.text.toString()
+        lens.text = text
         lens.contentDescription = "Show: $shown, sorted by ${ListOrder.CHOICES[sort].lowercase()}"
         val on = shown != "All" || sort != ListOrder.NAME
-        lens.setTextColor(if (on) Retro.BG else Retro.INK)
-        lens.background = android.graphics.drawable.GradientDrawable().apply {
-            cornerRadius = 40f * d
-            if (on) setColor(Retro.MUSTARD) else { setColor(Retro.CHIP); setStroke(d.toInt().coerceAtLeast(1), Retro.withAlpha(Retro.INK, 0.14f)) }
+        Ui.paintPill(lens, on, Retro.MUSTARD)
+        lens.typeface = Fonts.bodyMedium
+        if (!animate || !changed || before == 0 || !Motion.on) return
+        val ink = if (on) Retro.BG else Retro.INK
+        lens.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val after = lens.measuredWidth
+        val lp = lens.layoutParams
+        lensRun?.cancel()
+        lensFade?.cancel()
+        val s = Motion.sheet(before.toFloat())
+        s.to(after.toFloat())
+        lensRun = Motion.run(lens, s, { w -> lp.width = w.toInt(); lens.layoutParams = lp }) {
+            lp.width = Ui.WRAP; lens.layoutParams = lp
+        }
+        lensFade = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 260
+            startDelay = 70
+            interpolator = android.view.animation.DecelerateInterpolator(1.6f)
+            addUpdateListener { a -> lens.setTextColor(Retro.withAlpha(ink, a.animatedValue as Float)) }
+            lens.setTextColor(Retro.withAlpha(ink, 0f))
+            start()
         }
     }
 
@@ -266,14 +327,14 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         host.hideKeyboard()
         val s = ShowSheet(host, views, shown, sort, onPick = { v ->
             shown = v
-            paintLens()
-            refill()
+            paintLens(animate = true)
+            refill(reflow = true)
             toTop()
         }, onSort = { o ->
             sort = o
             VaultApp.prefs(context).listSort = o
-            paintLens()
-            refill()
+            paintLens(animate = true)
+            refill(reflow = true)
             toTop()
         }, onFolders = { host.push(FoldersScreen(host)) }) { show = null }
         addView(s, LayoutParams(Ui.MATCH, Ui.MATCH))
@@ -288,9 +349,10 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     fun demoView(v: String) { if (views.any { it.name == v }) { shown = v; paintLens(); refill(); toTop() } }
 
     /** For the screenshots: the list sorted another way (not remembered, unlike choosing it in Show). */
-    fun demoSort(o: Int) { sort = o; paintLens(); refill(); toTop() }
+    fun demoSort(o: Int, reflow: Boolean = false) { sort = o; paintLens(reflow); refill(reflow); toTop() }
 
-    private fun refill() {
+    /** Fills the list; with [reflow] the rows glide to their new places (after a new view or sort). */
+    private fun refill(reflow: Boolean = false) {
         val data = Session.data ?: return
         val q = search.text.toString().trim()
         val f = shown
@@ -339,7 +401,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
             }
         }
         rows.flagged = flaggedIds
-        rows.set(entries)
+        rows.set(entries, reflow)
         rows.selected = selected
         if (entries.any { it.header == "Favorites" || it.header == "Recent" }) letters.add(STAR)
         rail.set(if (q.isEmpty() && sort == ListOrder.NAME && inFilter.size > 25) letters else emptyList())
@@ -870,18 +932,82 @@ class RowsView(ctx: Context) : View(ctx) {
     private var subs = arrayOfNulls<CharSequence>(0)
     private var cachedWidth = -1
 
-    fun set(list: List<Entry>) {
+    /** A new list. With [reflow], rows on screen glide to their new places, new ones fade in and gone ones fade out. */
+    fun set(list: List<Entry>, reflow: Boolean = false) {
+        val oldEntries = entries
+        var oldKeys: List<String> = emptyList()
+        var olds: HashMap<String, Float>? = null
+        if (reflow && Motion.on && oldEntries.isNotEmpty() && isAttachedToWindow && isLaidOut) {
+            getLocationInWindow(win)
+            val screenH = rootView.height
+            oldKeys = keys(oldEntries)
+            olds = HashMap()
+            for (i in oldEntries.indices) {
+                val y = win[1] + drawnTop(i, win[1])
+                if (y + heightOf(oldEntries[i]) > 0 && y < screenH) olds[oldKeys[i]] = y
+            }
+        }
         entries = list
         names = arrayOfNulls(list.size)
         subs = arrayOfNulls(list.size)
         tops.clear()
         var y = 0
         for (e in list) { tops.add(y); y += if (e.header != null) headerH else rowH }
+        if (olds != null) {
+            val newKeys = keys(list)
+            val keep = newKeys.toHashSet()
+            from = FloatArray(list.size) { i -> olds[newKeys[i]] ?: Float.NaN }
+            leaving = oldEntries.indices.mapNotNull { i ->
+                if (oldKeys[i] in keep) null else olds[oldKeys[i]]?.let { y0 -> oldEntries[i] to y0 }
+            }
+            flow.snap(0f)
+            flow.to(1f)
+            cascadeAt = 0L
+            clock.rest()
+        } else {
+            from = null
+            leaving = emptyList()
+        }
         requestLayout()
         invalidate()
     }
 
+    /** The section the row at [y] is in (its header), or null above the first one. */
+    fun sectionAt(y: Int): String? {
+        var i = indexAt(y.toFloat())
+        while (i >= 0) { entries[i].header?.let { return it }; i-- }
+        return null
+    }
+
     private var cascadeAt = 0L
+
+    // ---- Reflow: when the view or sort changes, rows glide from where they were to where they go ----
+    private val flow = Motion.sheet(1f)
+    /** Per entry, where its row was on screen before (window y), or NaN for one that's just arriving. */
+    private var from: FloatArray? = null
+    /** Rows that were on screen and aren't in the list now, with where they were: they fade out there. */
+    private var leaving: List<Pair<Entry, Float>> = emptyList()
+    private val win = IntArray(2)
+
+    /** Names each entry so the same row can be found again in the new list (Favorites repeat items). */
+    private fun keys(list: List<Entry>): List<String> {
+        val seen = HashMap<String, Int>()
+        return list.map { e ->
+            if (e.header != null) "h:" + e.header
+            else { val id = e.item!!.id; val n = (seen[id] ?: 0) + 1; seen[id] = n; "i:$id#$n" }
+        }
+    }
+
+    private fun heightOf(e: Entry) = if (e.header != null) headerH else rowH
+
+    /** Where entry [i] is drawn now (part-way from where it was, while the list reflows). */
+    private fun drawnTop(i: Int, winY: Int): Float {
+        val f = from ?: return tops[i].toFloat()
+        val y0 = f[i]
+        if (y0.isNaN()) return tops[i] + 14 * d * (1f - flow.value.coerceIn(0f, 1f))
+        val start = y0 - winY
+        return start + (tops[i] - start) * flow.value
+    }
 
     /** The rows on screen come in one after another, from the bottom up (after unlocking). */
     fun cascade() {
@@ -936,44 +1062,67 @@ class RowsView(ctx: Context) : View(ctx) {
             else if (s.value == 0f) done.add(id)
         }
         for (id in done) picks.remove(id)
+        if (from != null) {
+            if (flow.step(dt, clock.nowMs)) moving = true else { from = null; leaving = emptyList() }
+        }
+        val fr = from
+        if (fr != null) {
+            // Reflowing: rows that stay glide to their new places; gone ones fade out quickly where
+            // they were, then new ones rise in.
+            getLocationInWindow(win)
+            val f = flow.value.coerceIn(0f, 1f)
+            val out = (1f - f * 2.2f).coerceIn(0f, 1f)
+            if (out > 0f) for ((e, y0) in leaving) drawEntry(c, -1, e, y0 - win[1], out)
+            val arrive = ((f - 0.2f) / 0.8f).coerceIn(0f, 1f)
+            for (j in entries.indices) {
+                val y = drawnTop(j, win[1])
+                if (y + heightOf(entries[j]) < clip.top || y > clip.bottom) continue
+                drawEntry(c, j, entries[j], y, if (fr[j].isNaN()) arrive else 1f)
+            }
+            postInvalidateOnAnimation()
+            return
+        }
         val start = indexAt(clip.top.toFloat()).coerceAtLeast(0)
         val last = indexAt(clip.bottom.toFloat()).coerceAtLeast(start)
         val sinceCascade = clock.nowMs - cascadeAt
-        var cascading = cascadeAt > 0 && sinceCascade < 900
+        val cascading = cascadeAt > 0 && sinceCascade < 900
         var i = start
         while (i < entries.size && tops[i] < clip.bottom) {
-            val e = entries[i]
-            val top = tops[i].toFloat()
-            var layered = false
+            var top = tops[i].toFloat()
+            var a = 1f
             if (cascading) {
                 // Rows come in from the top down, the way the list reads.
                 val k = ((sinceCascade - (i - start).coerceAtMost(last - start) * 26L) / 260f).coerceIn(0f, 1f)
-                val eased = 1f - (1f - k) * (1f - k) * (1f - k)
-                if (eased < 1f) {
-                    c.saveLayerAlpha(0f, top, width.toFloat(), top + (if (e.header != null) headerH else rowH), (255 * eased).toInt())
-                    c.translate(0f, 18 * d * (1f - eased))
-                    layered = true
-                }
+                a = 1f - (1f - k) * (1f - k) * (1f - k)
+                top += 18 * d * (1f - a)
             }
-            if (e.header != null) {
-                c.drawText(e.header.uppercase(), 6 * d, top + headerH - 12 * d, headPaint)
-            } else {
-                val offset = if (i == swipeRow) spring.value else 0f
-                if (offset != 0f) drawSwipeUnder(c, top, offset)
-                c.save()
-                c.translate(offset, 0f)
-                drawRow(c, i, e.item!!, top)
-                c.restore()
-            }
-            if (layered) c.restore()
+            drawEntry(c, i, entries[i], top, a)
             i++
         }
         if (cascading) postInvalidateOnAnimation()
         else if (moving) postInvalidateOnAnimation() else { clock.rest(); if (!swiping) swipeRow = -1 }
     }
 
+    /** One header or row at [top], faded to [alpha]; [i] is -1 for a row that's leaving the list. */
+    private fun drawEntry(c: Canvas, i: Int, e: Entry, top: Float, alpha: Float) {
+        if (alpha <= 0.004f) return
+        val layered = alpha < 0.996f
+        if (layered) c.saveLayerAlpha(0f, top, width.toFloat(), top + heightOf(e), (255 * alpha).toInt())
+        if (e.header != null) {
+            c.drawText(e.header.uppercase(), 6 * d, top + headerH - 12 * d, headPaint)
+        } else {
+            val offset = if (i >= 0 && i == swipeRow) spring.value else 0f
+            if (offset != 0f) drawSwipeUnder(c, top, offset)
+            c.save()
+            c.translate(offset, 0f)
+            drawRow(c, i, e.item!!, top)
+            c.restore()
+        }
+        if (layered) c.restore()
+    }
+
     private fun drawRow(c: Canvas, i: Int, it: Item, top: Float) {
-        if (i == pressed || it.id in selected) {
+        if ((i >= 0 && i == pressed) || it.id in selected) {
             rf.set(0f, top + 2 * d, width.toFloat(), top + rowH - 2 * d)
             pressPaint.color = if (it.id in selected) Retro.withAlpha(Retro.MUSTARD, 0.14f) else Retro.withAlpha(Retro.INK, 0.06f)
             c.drawRoundRect(rf, 18 * d, 18 * d, pressPaint)
@@ -985,11 +1134,11 @@ class RowsView(ctx: Context) : View(ctx) {
         if (k <= 0.001f) TileArt.draw(c, rf, it, icon(it), d) else drawPicked(c, it, k)
         val tx = rf.right + 14 * d
         val avail = width - tx - 24 * d
-        val name = names[i] ?: TextUtils.ellipsize(it.name.ifEmpty { "Untitled" }, namePaint, avail, TextUtils.TruncateAt.END).also { n -> names[i] = n }
+        val name = names.getOrNull(i) ?: TextUtils.ellipsize(it.name.ifEmpty { "Untitled" }, namePaint, avail, TextUtils.TruncateAt.END).also { n -> if (i >= 0) names[i] = n }
         val bad = it.id in flagged
         val warnW = if (bad) warnPaint.measureText(NOT_WEB) else 0f
-        val sub = subs[i] ?: TextUtils.ellipsize(if (bad) it.username.let { u -> if (u.isEmpty()) "" else " · $u" } else subline(it),
-            subPaint, avail - warnW, TextUtils.TruncateAt.END).also { n -> subs[i] = n }
+        val sub = subs.getOrNull(i) ?: TextUtils.ellipsize(if (bad) it.username.let { u -> if (u.isEmpty()) "" else " · $u" } else subline(it),
+            subPaint, avail - warnW, TextUtils.TruncateAt.END).also { n -> if (i >= 0) subs[i] = n }
         if (sub.isEmpty() && !bad) {
             c.drawText(name, 0, name.length, tx, top + rowH / 2f + 6 * d, namePaint)
         } else {

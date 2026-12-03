@@ -22,6 +22,8 @@ object DebugHooks {
             "list" -> list()
             "list_ring" -> { val l = list(); l.postDelayed({ l.demoRing() }, 900) }
             "add_ring" -> { val l = list(); l.postDelayed({ l.demoAddRing() }, 900) }
+            // Caught part-way through the rows gliding to a new sort (the script slows animations for it).
+            "reflow" -> { val l = a.top() as? ListScreen ?: list(); l.demoSort(ListOrder.ADDED, reflow = true) }
             "sorted" -> { val l = list(); l.postDelayed({ l.demoSort(ListOrder.ADDED) }, 600) }
             "not_web" -> { val l = list(); l.postDelayed({ l.demoView("Not a website") }, 600) }
             "show" -> { val l = list(); l.postDelayed({ l.demoShow() }, 900) }

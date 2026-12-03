@@ -36,6 +36,13 @@ for s in create unlock unlock_password list list_ring add_ring show sorted not_w
 done
 for s in ${EXTRA_SHOTS:-}; do shot "$s"; done
 
+# The list's rows gliding to a new sort, caught part-way: animations slowed 10 times for this one.
+shot list 3
+"$A" shell settings put global animator_duration_scale 10
+sleep 1
+shot reflow 1
+"$A" shell settings put global animator_duration_scale 0
+
 # What the phone was doing, in case the pictures come out blank.
 {
   "$A" shell dumpsys power | grep -iE "wakefulness|mHoldingDisplay|Display Power" || true
