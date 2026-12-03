@@ -674,5 +674,7 @@ class CoreTest {
         // A login that has a website needs none; one with only an app does.
         assertFalse(SiteHints.needsSite(Item(name = "A", login = Login().apply { uris.add(LoginUri("https://a.com")) })))
         assertTrue(SiteHints.needsSite(Item(name = "B", login = Login().apply { uris.add(LoginUri("androidapp://com.b.app")) })))
+        // So does one whose only address can't be a website.
+        assertTrue(SiteHints.needsSite(Item(name = "C", login = Login().apply { uris.add(LoginUri("library card portal")) })))
     }
 }

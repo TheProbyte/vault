@@ -21,7 +21,8 @@ object SiteHints {
 
     /** A login with no website saved (an app, or nothing, or an address that isn't a site). */
     fun needsSite(it: Item): Boolean =
-        it.deleted == null && it.kind == Kind.LOGIN && it.login?.uris.orEmpty().none { u -> Domains.isWeb(u.value) }
+        it.deleted == null && it.kind == Kind.LOGIN &&
+            it.login?.uris.orEmpty().none { u -> Domains.isWeb(u.value) && Domains.addressProblem(u.value) == null }
 
     /** Every login that needs a site and has one found for it. */
     fun find(ctx: Context, items: List<Item>): List<Hint> = items.filter { needsSite(it) }.mapNotNull { forItem(ctx, it) }
