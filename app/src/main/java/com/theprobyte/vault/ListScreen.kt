@@ -174,11 +174,6 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
             if (glideRun == null) glide = Motion.settle(page.scroll.scrollY.toFloat())
         }
         rail.onSlide = { f -> glideTo(f) }
-        // Touching the list itself takes over from a glide.
-        page.scroll.setOnTouchListener { _, e ->
-            if (e.actionMasked == MotionEvent.ACTION_DOWN) { glideRun?.cancel(); glideRun = null }
-            false
-        }
 
         rows.icon = { AppIcons.forItem(context, it, rows) }
         rows.onTap = { item ->
@@ -192,6 +187,15 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         rows.onHold = { item, x, y -> if (selected.isEmpty()) openItemRing(item, x, y) else toggle(item) }
         rows.onHoldMove = { x, y, up -> ring?.track(x, y, up) }
         rows.onSwipe = { item, right -> swiped(item, right) }
+    }
+
+    // Any touch on the list (not the rail) takes over from a glide still settling, so scrolling works at once.
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN && glideRun != null && (rail.visibility != View.VISIBLE || e.x < rail.left || e.y < rail.top || e.y > rail.bottom)) {
+            glideRun?.cancel()
+            glideRun = null
+        }
+        return super.dispatchTouchEvent(e)
     }
 
     /** An item's page is open over the list ([id], or null once it's back in its row); see [RowsView.lift]. */
@@ -541,11 +545,14 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
 
     private fun swiped(item: Item, right: Boolean) {
         val l = item.login
+        // Said right in the row, where the name's second line was, then it eases back.
+        val secs = VaultApp.prefs(context).clipboardClearSec
+        val clears = if (secs > 0) " · clears in $secs s" else ""
         when {
-            right && l != null && l.password.isNotEmpty() -> { Clip.copy(context, "Password", l.password); QuickActions.copied(host, "Password") }
-            !right && l != null && l.username.isNotEmpty() -> { Clip.copy(context, "Username", l.username, sensitive = false); host.note("Username copied") }
-            right && item.card != null && item.card!!.number.isNotEmpty() -> { Clip.copy(context, "Card number", item.card!!.number); QuickActions.copied(host, "Number") }
-            else -> { host.note("Nothing to copy that way"); return }
+            right && l != null && l.password.isNotEmpty() -> { Clip.copy(context, "Password", l.password); rows.say(item.id, "Password copied$clears", Retro.MUSTARD) }
+            !right && l != null && l.username.isNotEmpty() -> { Clip.copy(context, "Username", l.username, sensitive = false); rows.say(item.id, "Username copied", Retro.TEAL) }
+            right && item.card != null && item.card!!.number.isNotEmpty() -> { Clip.copy(context, "Card number", item.card!!.number); rows.say(item.id, "Number copied$clears", Retro.MUSTARD) }
+            else -> { rows.say(item.id, "Nothing to copy that way", Retro.DIM); return }
         }
         Session.used(context, item)
     }
@@ -1164,6 +1171,16 @@ class RowsView(ctx: Context) : View(ctx) {
         if (cachedWidth != width) { cachedWidth = width; names.fill(null); subs.fill(null) }
         val dt = clock.dt()
         var moving = spring.step(dt, clock.nowMs)
+        moving = armSpring.step(dt, clock.nowMs) || moving
+        // A row's note: redrawn while it fades in and out, and once in between.
+        if (noteId != null) {
+            val t = clock.nowMs - noteAt
+            when {
+                t >= NOTE_OUT + NOTE_FADE -> noteId = null
+                t < NOTE_IN || t >= NOTE_OUT -> moving = true
+                else -> postInvalidateDelayed(NOTE_OUT - t)
+            }
+        }
         // Picked tiles turn into checks, unpicked ones turn back; each on its own spring.
         for (id in selected) picks.getOrPut(id) { Motion.arrive(0f) }
         val done = ArrayList<String>()
@@ -1252,6 +1269,37 @@ class RowsView(ctx: Context) : View(ctx) {
         if (layered) c.restore()
     }
 
+    // A few words in place of a row's second line (what a swipe just copied), fading in and back out.
+    private var noteId: String? = null
+    private var noteText = ""
+    private var noteColor = 0
+    private var noteAt = 0L
+    private companion object {
+        const val NOTE_IN = 180L
+        const val NOTE_OUT = 2000L
+        const val NOTE_FADE = 320L
+    }
+
+    fun say(id: String, text: String, color: Int) {
+        noteId = id
+        noteText = text
+        noteColor = color
+        noteAt = clock.nowMs
+        clock.rest()
+        invalidate()
+    }
+
+    /** How much of the note shows now (0 to 1). */
+    private fun noteShown(): Float {
+        val t = clock.nowMs - noteAt
+        val k = when {
+            t < NOTE_IN -> t / NOTE_IN.toFloat()
+            t < NOTE_OUT -> 1f
+            else -> 1f - (t - NOTE_OUT) / NOTE_FADE.toFloat()
+        }.coerceIn(0f, 1f)
+        return k * k * (3f - 2f * k)
+    }
+
     /**
      * The item whose page is open over the list: its tile has lifted out of the row (the page's own copy
      * is the one you see), and its words are [liftWords] faded, crossfading with the page's name.
@@ -1288,12 +1336,29 @@ class RowsView(ctx: Context) : View(ctx) {
         val warnW = if (bad) warnPaint.measureText(NOT_WEB) else 0f
         val sub = subs.getOrNull(i) ?: TextUtils.ellipsize(if (bad) it.username.let { u -> if (u.isEmpty()) "" else " · $u" } else subline(it),
             subPaint, avail - warnW, TextUtils.TruncateAt.END).also { n -> if (i >= 0) subs[i] = n }
-        if (sub.isEmpty() && !bad) {
+        val note = if (it.id == noteId) noteShown() else 0f
+        if (sub.isEmpty() && !bad && note <= 0f) {
             c.drawText(name, 0, name.length, tx, top + rowH / 2f + 6 * d, namePaint)
         } else {
             c.drawText(name, 0, name.length, tx, top + rowH / 2f - 2 * d, namePaint)
-            if (bad) c.drawText(NOT_WEB, tx, top + rowH / 2f + 17 * d, warnPaint)
-            c.drawText(sub, 0, sub.length, tx + warnW, top + rowH / 2f + 17 * d, subPaint)
+            val y = top + rowH / 2f + 17 * d
+            if (note < 1f) {
+                // The usual line slips down and out as the note comes in (and back after).
+                val was = subPaint.alpha
+                val wasWarn = warnPaint.alpha
+                subPaint.alpha = (was * (1f - note)).toInt()
+                warnPaint.alpha = (wasWarn * (1f - note)).toInt()
+                if (bad) c.drawText(NOT_WEB, tx, y + 6 * d * note, warnPaint)
+                c.drawText(sub, 0, sub.length, tx + warnW, y + 6 * d * note, subPaint)
+                subPaint.alpha = was
+                warnPaint.alpha = wasWarn
+            }
+            if (note > 0f) {
+                val was = subPaint.color
+                subPaint.color = Retro.withAlpha(noteColor, note)
+                c.drawText(noteText, tx, y - 6 * d * (1f - note), subPaint)
+                subPaint.color = was
+            }
         }
         if (it.favorite) Glyphs.draw(c, Glyphs.G.STAR_FILLED, width - 12 * d, top + rowH / 2f, 12 * d, starPaint)
         if (words) c.restore()
@@ -1341,21 +1406,24 @@ class RowsView(ctx: Context) : View(ctx) {
     private fun drawSwipeUnder(c: Canvas, top: Float, offset: Float) {
         val right = offset > 0
         val k = (abs(offset) / threshold).coerceIn(0f, 1f)
+        val a = armSpring.value.coerceIn(0f, 1f)
         val accent = if (right) Retro.MUSTARD else Retro.TEAL
         rf.set(0f, top + 3 * d, width.toFloat(), top + rowH - 3 * d)
-        swipePaint.color = if (armed) Retro.withAlpha(accent, 0.9f) else Retro.blend(Retro.CHIP, Retro.withAlpha(accent, 0.35f), k)
+        // The colour fills in as you drag, and floods smoothly once it counts.
+        swipePaint.color = Retro.blend(Retro.blend(Retro.CHIP, Retro.withAlpha(accent, 0.35f), k), Retro.withAlpha(accent, 0.9f), a)
         c.drawRoundRect(rf, 18 * d, 18 * d, swipePaint)
-        val ink = if (armed) Retro.BG else Retro.INK
+        val ink = Retro.withAlpha(Retro.blend(Retro.INK, Retro.BG, a), (k * 1.6f).coerceAtMost(1f))
         swipeInk.color = ink; swipeInk.strokeWidth = 2.1f * d
         swipeText.color = ink
         val label = if (right) "Copy password" else "Copy username"
         val cy = top + rowH / 2f
+        val g = 18 * d * (0.85f + 0.15f * a)
         if (right) {
-            Glyphs.draw(c, Glyphs.G.KEY, 28 * d, cy, 20 * d, swipeInk)
+            Glyphs.draw(c, Glyphs.G.KEY, 28 * d, cy, g, swipeInk)
             swipeText.textAlign = Paint.Align.LEFT
             c.drawText(label, 48 * d, cy + 5 * d, swipeText)
         } else {
-            Glyphs.draw(c, Glyphs.G.USER, width - 28 * d, cy, 20 * d, swipeInk)
+            Glyphs.draw(c, Glyphs.G.USER, width - 28 * d, cy, g, swipeInk)
             swipeText.textAlign = Paint.Align.RIGHT
             c.drawText(label, width - 48 * d, cy + 5 * d, swipeText)
         }
@@ -1366,6 +1434,8 @@ class RowsView(ctx: Context) : View(ctx) {
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
     private val threshold = 96 * d
     private val spring = Motion.follow()
+    /** 1 once a swipe has gone far enough to count (the colour floods in, smoothly). */
+    private val armSpring = Motion.press()
     private val clock = Motion.Clock()
     private var swipeRow = -1
     private var swiping = false
@@ -1451,7 +1521,7 @@ class RowsView(ctx: Context) : View(ctx) {
                     val off = if (over > 0) (threshold + over * 0.35f) * (if (raw > 0) 1 else -1) else raw
                     spring.snap(off)
                     val nowArmed = abs(raw) >= threshold
-                    if (nowArmed != armed) { armed = nowArmed; Buzz.buzz(this, if (armed) Buzz.Kind.TICK else Buzz.Kind.SOFT) }
+                    if (nowArmed != armed) { armed = nowArmed; armSpring.to(if (armed) 1f else 0f); Buzz.buzz(this, if (armed) Buzz.Kind.TICK else Buzz.Kind.SOFT) }
                     clock.rest()
                     invalidate()
                     return true
@@ -1466,6 +1536,7 @@ class RowsView(ctx: Context) : View(ctx) {
                 }
                 swiping = false
                 armed = false
+                armSpring.to(0f)
                 spring.to(0f)
                 clock.rest()
                 invalidate()
