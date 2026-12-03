@@ -73,6 +73,8 @@ class UnlockScreen(host: MainActivity, private val gather: Boolean = false) : Sc
 
         dial.padlock = true
         dial.bolts = true
+        // Turn it, flick it: it spins on, ticking. A tap still unlocks.
+        dial.spinnable = true
         dial.tickCount = 60
         dial.isClickable = true
         Ui.pressable(dial, 0.95f)
@@ -271,7 +273,7 @@ class UnlockScreen(host: MainActivity, private val gather: Boolean = false) : Sc
                     dial.mode = Dial.Mode.IDLE
                     error.text = fail ?: "That's not it"
                     Ui.shake(pwPill)
-                    Ui.shake(dial)
+                    dial.refuse()
                     pw.selectAll()
                     host.showKeyboard(pw)
                 } else {

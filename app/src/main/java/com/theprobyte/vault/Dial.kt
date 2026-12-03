@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.view.MotionEvent
 import android.view.View
 import kotlin.math.cos
 import kotlin.math.sin
@@ -15,7 +16,9 @@ import kotlin.math.sin
  *  - while the master password is being checked it turns, lighting each tick as it passes the notch;
  *  - on unlock it gives a quick turn and the ticks flash outward, with a little run of buzzes ([open]);
  *  - for a 2FA code the track drains, and the dial clicks round one tick each second ([totp]);
- *  - for a password the track fills with its strength ([level]).
+ *  - for a password the track fills with its strength ([level]);
+ *  - on the lock screen you can turn it with a finger and flick it to spin, ticking as it goes
+ *    ([spinnable]), and a wrong password makes it rattle like a lock that won't give ([refuse]).
  */
 class Dial(ctx: Context) : View(ctx) {
     enum class Mode { IDLE, BUSY, LEVEL, TOTP }
@@ -53,7 +56,7 @@ class Dial(ctx: Context) : View(ctx) {
                 busyGlow.to(0f)
                 clock.rest()
             }
-            if (v == Mode.BUSY && field != Mode.BUSY) { spinStart = System.nanoTime(); busyGlow.to(1f); clock.rest() }
+            if (v == Mode.BUSY && field != Mode.BUSY) { freeV = 0f; spinStart = System.nanoTime(); busyGlow.to(1f); clock.rest() }
             field = v
             invalidate()
         }
@@ -78,6 +81,25 @@ class Dial(ctx: Context) : View(ctx) {
     private val lockGlow = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bolt = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
 
+    /** It can be turned by hand and flicked to spin (a tap still taps). */
+    var spinnable = false
+    /** Degrees a second, while it spins on after a flick. */
+    private var freeV = 0f
+    /** Lights the ticks near the notch while a hand turns it, fading after. */
+    private val handGlow = Motion.settle()
+    private var turning = false
+    private var lastA = 0f
+    private var downX = 0f
+    private var downY = 0f
+    private var lastT = 0L
+    private var handV = 0f
+    private var tickAt = Int.MIN_VALUE
+    private var buzzedAt = 0L
+    /** A wrong password: the dial rattles, the shackle jerks up against the body, and the ticks flush red. */
+    private val rattle = Spring(0f, 900f, 0.16f)
+    private val tug = Spring(0f, 700f, 0.3f)
+    private var refusedAt = 0L
+
     private var levelTarget = 0f
     fun level(f: Float) { mode = Mode.LEVEL; levelTarget = f.coerceIn(0f, 1f); levelSpring.to(levelTarget); clock.rest(); invalidate() }
 
@@ -87,6 +109,7 @@ class Dial(ctx: Context) : View(ctx) {
      * carries straight on into the list.
      */
     fun open(after: () -> Unit) {
+        freeV = 0f
         // Straight from spinning (the fingerprint or password just passed), the turn carries the spin on.
         val spinning = mode == Mode.BUSY
         mode = Mode.IDLE
@@ -102,10 +125,98 @@ class Dial(ctx: Context) : View(ctx) {
         invalidate()
     }
 
+    /** Wrong password: it rattles like a lock that won't give, the shackle jerks up and drops back, and the ticks flush red. */
+    fun refuse() {
+        freeV = 0f
+        rattle.snap(rattle.value, 520f)
+        tug.snap(0f, 5.5f)
+        refusedAt = System.nanoTime()
+        clock.rest()
+        invalidate()
+    }
+
+    private fun fingerAngle(x: Float, y: Float) = Math.toDegrees(kotlin.math.atan2((y - height / 2f).toDouble(), (x - width / 2f).toDouble())).toFloat()
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!spinnable || mode == Mode.BUSY) return super.onTouchEvent(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                turning = false
+                downX = e.x; downY = e.y
+                lastA = fingerAngle(e.x, e.y)
+                lastT = e.eventTime
+                handV = 0f
+                if (freeV != 0f) { freeV = 0f; turn.snap(turn.value) } // a thumb stops it spinning
+                return super.onTouchEvent(e) || true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+                // Near the middle the angle swings wildly: only the ring turns it.
+                val far = kotlin.math.hypot(e.x - width / 2f, e.y - height / 2f) > width * 0.16f
+                if (!turning && far && kotlin.math.hypot(e.x - downX, e.y - downY) > slop) {
+                    turning = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    val cancel = MotionEvent.obtain(e)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    super.onTouchEvent(cancel)
+                    cancel.recycle()
+                    lastA = fingerAngle(e.x, e.y)
+                    handGlow.to(1f)
+                }
+                if (turning) {
+                    val a = fingerAngle(e.x, e.y)
+                    var delta = a - lastA
+                    if (delta > 180f) delta -= 360f
+                    if (delta < -180f) delta += 360f
+                    lastA = a
+                    val dtS = ((e.eventTime - lastT) / 1000f).coerceAtLeast(0.004f)
+                    lastT = e.eventTime
+                    handV = handV * 0.4f + (delta / dtS) * 0.6f
+                    turn.snap(turn.value + delta)
+                    clock.rest()
+                    invalidate()
+                    return true
+                }
+                return super.onTouchEvent(e)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (turning) {
+                    turning = false
+                    // Let go moving: it spins on and slows, ticking past the notch; else it settles on a tick.
+                    if (e.actionMasked == MotionEvent.ACTION_UP && kotlin.math.abs(handV) > 120f && e.eventTime - lastT < 80) freeV = handV.coerceIn(-1800f, 1800f)
+                    else settleOnTick(0f)
+                    handGlow.to(0f)
+                    clock.rest()
+                    invalidate()
+                    return true
+                }
+                return super.onTouchEvent(e)
+            }
+        }
+        return super.onTouchEvent(e)
+    }
+
+    /** Comes to rest with a tick under the notch, carrying on at [speed]. */
+    private fun settleOnTick(speed: Float) {
+        val stepDeg = 360f / tickCount
+        turn.snap(turn.value, speed)
+        turn.to(Math.round(turn.value / stepDeg) * stepDeg)
+    }
+
     override fun onDraw(c: Canvas) {
         val dt = clock.dt()
         val now = System.nanoTime()
-        var moving = turn.step(dt, now / 1_000_000)
+        if (freeV != 0f) {
+            turn.snap(turn.value + freeV * dt)
+            freeV *= kotlin.math.exp(-2.2f * dt)
+            if (kotlin.math.abs(freeV) < 40f) { settleOnTick(freeV); freeV = 0f; handGlow.to(0f) }
+        }
+        var moving = freeV != 0f
+        moving = turn.step(dt, now / 1_000_000) || moving
+        moving = rattle.step(dt, now / 1_000_000) || moving
+        moving = tug.step(dt, now / 1_000_000) || moving
+        moving = handGlow.step(dt, now / 1_000_000) || moving
         moving = levelSpring.step(dt, now / 1_000_000) || moving
         moving = boltOut.step(dt, now / 1_000_000) || moving
         moving = unlock.step(dt, now / 1_000_000) || moving
@@ -120,7 +231,18 @@ class Dial(ctx: Context) : View(ctx) {
         val tickShort = outer * 0.07f
         val trackR = outer - tickLong - outer * 0.08f
 
-        var angle = turn.value
+        var angle = turn.value + rattle.value
+        // Turned by hand or spinning on: a soft tick each time one passes the notch (not too many to feel).
+        if (spinnable && (turning || freeV != 0f)) {
+            val ti = Math.floor((angle / (360f / tickCount)).toDouble()).toInt()
+            if (ti != tickAt) {
+                if (tickAt != Int.MIN_VALUE && now / 1_000_000 - buzzedAt > 32) { buzzedAt = now / 1_000_000; Buzz.buzz(this, Buzz.Kind.SOFT) }
+                tickAt = ti
+            }
+        }
+        val handK = handGlow.value.coerceIn(0f, 1f)
+        val red = if (refusedAt == 0L) 0f else (1f - ((now - refusedAt) / 1e9f) / 0.6f).coerceIn(0f, 1f)
+        if (red > 0f) moving = true
         if (mode == Mode.BUSY) {
             angle += ((now - spinStart) / 1e9f) * SPIN
             moving = true
@@ -151,7 +273,9 @@ class Dial(ctx: Context) : View(ctx) {
             if (deg > 180f) deg -= 360f
             val near = (1f - kotlin.math.abs(deg) / 40f).coerceIn(0f, 1f)
             var col = Retro.withAlpha(Retro.INK, if (long) 0.42f else 0.2f)
-            if (glowK > 0.005f && (mode == Mode.BUSY || mode == Mode.IDLE)) col = Retro.blend(col, accent, near * glowK)
+            val lit = maxOf(glowK, handK)
+            if (lit > 0.005f && (mode == Mode.BUSY || mode == Mode.IDLE)) col = Retro.blend(col, accent, near * lit)
+            if (red > 0f) col = Retro.blend(col, Retro.BRICK, red * (0.35f + 0.65f * near))
             if (flash >= 0f) {
                 // A wave of light running out from the notch round both sides.
                 val wave = kotlin.math.abs(deg) / 180f
@@ -255,7 +379,7 @@ class Dial(ctx: Context) : View(ctx) {
             lockGlow.color = Retro.withAlpha(accent, 0.16f * warm)
             c.drawCircle(cx, cy, trackR * 0.62f, lockGlow)
         }
-        lock.draw(c, cx, cy, trackR, u, Retro.blend(Retro.withAlpha(Retro.INK, 0.88f), accent, warm), Retro.BG)
+        lock.draw(c, cx, cy, trackR, (u + tug.value).coerceAtLeast(0f), Retro.blend(Retro.withAlpha(Retro.INK, 0.88f), accent, warm), Retro.BG)
     }
 }
 
