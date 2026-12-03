@@ -325,17 +325,19 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     private fun openShow() {
         if (show != null) return
         host.hideKeyboard()
+        // The list goes back to its start right away (not on the next frame), so the rows' glide
+        // is worked out from where they'll really be.
         val s = ShowSheet(host, views, shown, sort, onPick = { v ->
             shown = v
             paintLens(animate = true)
             refill(reflow = true)
-            toTop()
+            page.scroll.scrollTo(0, 0)
         }, onSort = { o ->
             sort = o
             VaultApp.prefs(context).listSort = o
             paintLens(animate = true)
             refill(reflow = true)
-            toTop()
+            page.scroll.scrollTo(0, 0)
         }, onFolders = { host.push(FoldersScreen(host)) }) { show = null }
         addView(s, LayoutParams(Ui.MATCH, Ui.MATCH))
         s.open()
@@ -349,7 +351,12 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     fun demoView(v: String) { if (views.any { it.name == v }) { shown = v; paintLens(); refill(); toTop() } }
 
     /** For the screenshots: the list sorted another way (not remembered, unlike choosing it in Show). */
-    fun demoSort(o: Int, reflow: Boolean = false) { sort = o; paintLens(reflow); refill(reflow); toTop() }
+    fun demoSort(o: Int, reflow: Boolean = false) {
+        sort = o
+        paintLens(reflow)
+        refill(reflow)
+        if (reflow) page.scroll.scrollTo(0, 0) else toTop()
+    }
 
     /** Fills the list; with [reflow] the rows glide to their new places (after a new view or sort). */
     private fun refill(reflow: Boolean = false) {
@@ -962,6 +969,7 @@ class RowsView(ctx: Context) : View(ctx) {
             }
             flow.snap(0f)
             flow.to(1f)
+            flowFresh = true
             cascadeAt = 0L
             clock.rest()
         } else {
@@ -988,6 +996,8 @@ class RowsView(ctx: Context) : View(ctx) {
     /** Rows that were on screen and aren't in the list now, with where they were: they fade out there. */
     private var leaving: List<Pair<Entry, Float>> = emptyList()
     private val win = IntArray(2)
+    /** The first frame of a reflow still has to sort out which rows are moving somewhere off screen. */
+    private var flowFresh = false
 
     /** Names each entry so the same row can be found again in the new list (Favorites repeat items). */
     private fun keys(list: List<Entry>): List<String> {
@@ -1070,6 +1080,18 @@ class RowsView(ctx: Context) : View(ctx) {
             // Reflowing: rows that stay glide to their new places; gone ones fade out quickly where
             // they were, then new ones rise in.
             getLocationInWindow(win)
+            if (flowFresh) {
+                // A row whose new place is off screen doesn't fly there: it fades where it was.
+                flowFresh = false
+                val screenH = rootView.height
+                val extra = ArrayList<Pair<Entry, Float>>()
+                for (j in entries.indices) {
+                    if (fr[j].isNaN()) continue
+                    val to = win[1] + tops[j]
+                    if (to + heightOf(entries[j]) <= 0 || to >= screenH) { extra.add(entries[j] to fr[j]); fr[j] = Float.NaN }
+                }
+                if (extra.isNotEmpty()) leaving = leaving + extra
+            }
             val f = flow.value.coerceIn(0f, 1f)
             val out = (1f - f * 2.2f).coerceIn(0f, 1f)
             if (out > 0f) for ((e, y0) in leaving) drawEntry(c, -1, e, y0 - win[1], out)
