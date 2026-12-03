@@ -84,7 +84,8 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     }
 
     override fun onShown() {
-        if (seen == Session.version) return
+        // Back from the editor with nothing changed: the next one is made ahead again.
+        if (seen == Session.version) { if (ready == null) readyLater(); return }
         val first = seen == -1
         seen = Session.version
         build(first)
@@ -296,41 +297,67 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         if (!glass || !animate) readyLater()
     }
 
-    /** Makes the editor ahead, the next time the phone has nothing else to do. */
+    /** Makes the editor ahead, a step at a time, when nothing is moving and the phone has nothing else to do. */
     private fun readyLater() {
         if (readying) return
         readying = true
-        postDelayed({
-            android.os.Looper.myQueue().addIdleHandler {
-                readying = false
-                makeReady()
-                false
-            }
-        }, 250)
+        postDelayed({ whenQuiet { makeReady() } }, 250)
+    }
+
+    /** Runs [step] the next time the phone is idle with nothing moving (waiting a little while something is, 2 seconds at most). */
+    private fun whenQuiet(tries: Int = 0, step: () -> Unit) {
+        android.os.Looper.myQueue().addIdleHandler {
+            if (!Motion.quiet && isAttachedToWindow && tries < 16) postDelayed({ whenQuiet(tries + 1, step) }, 120) else step()
+            false
+        }
     }
 
     private fun makeReady() {
-        val item = item() ?: return
-        if (leaving || !isAttachedToWindow || host.top() !== this || width == 0) return
-        if (ready != null && readyFor == item.updated) return
+        val item = item()
+        if (item == null || leaving || !isAttachedToWindow || host.top() !== this || width == 0) { readying = false; return }
+        if (ready != null && readyFor == item.updated) { readying = false; return }
         val ed = Perf.time("editor made ahead") { EditorScreen(host, id, item.kind, grow = dockRect()) }
-        // Measured and laid out now too, at this screen's size, so its first frame has less to do.
-        // Off screen nothing lays out again what a layout changed (the space kept under the content
-        // for the dock), so it goes round until nothing is waiting; once on screen the window would
-        // skip it, and the editor sat too low, the item page following it down.
+        ready = ed
+        readyFor = item.updated
+        // Measured and laid out ahead too, at this screen's size, one pass per quiet moment, so its
+        // first frame has less to do. Off screen nothing lays out again what a layout changed (the
+        // space kept under the content for the dock), so it goes round until nothing is waiting;
+        // once on screen the window would skip it, and the editor sat too low, the item page following it down.
+        layOutAhead(ed, 0)
+    }
+
+    private fun layOutAhead(ed: EditorScreen, pass: Int): Unit = whenQuiet {
+        if (ready !== ed || ed.parent != null || width == 0) {
+            // Used meanwhile, or the page changed: start again for the next time.
+            readying = false
+            if (ready == null) readyLater()
+            return@whenQuiet
+        }
         val ws = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
         val hs = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
         Perf.time("editor laid out ahead") {
-            for (pass in 0 until 4) {
-                ed.measure(ws, hs)
-                ed.layout(0, 0, width, height)
-                if (!stillWaiting(ed)) break
+            ed.measure(ws, hs)
+            ed.layout(0, 0, width, height)
+        }
+        when {
+            !stillWaiting(ed) -> readying = false
+            pass < 3 -> layOutAhead(ed, pass + 1)
+            else -> {
+                // Anything still waiting is laid out once it's on screen.
+                Perf.report?.let { r -> r("editor still waiting: " + waiting(ed).take(6).joinToString(), 0f) }
+                forceTree(ed)
+                readying = false
             }
         }
-        // Anything still waiting is laid out once it's on screen.
-        if (stillWaiting(ed)) forceTree(ed)
-        ready = ed
-        readyFor = item.updated
+    }
+
+    /** Debug builds: the kinds of view that keep asking to be laid out again (for the slow-work log). */
+    private fun waiting(v: View, out: ArrayList<String> = ArrayList()): List<String> {
+        var below = false
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) if (v.getChildAt(i).isLayoutRequested) below = true
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) waiting(v.getChildAt(i), out)
+        if (v.isLayoutRequested && !below) out.add(v.javaClass.simpleName.ifEmpty { v.javaClass.name.substringAfterLast('.') })
+        return out
     }
 
     /** Whether anything in [v] asked to be laid out again; each one's parents are told too, so the next pass reaches it. */

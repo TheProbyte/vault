@@ -41,6 +41,12 @@ object Motion {
     /** A spring being run frame by frame on a view; [cancel] stops it where it is. */
     class Runner { var cancelled = false; fun cancel() { cancelled = true } }
 
+    /** When [run] last moved a spring (ms, [Clock.nowMs]'s clock). */
+    private var lastTick = 0L
+
+    /** Nothing has been moved by [run] for a few frames: a good moment for work done ahead (making the editor, say). */
+    val quiet: Boolean get() = System.nanoTime() / 1_000_000 - lastTick > 48
+
     /** Moves [s] toward its target every frame, handing each value to [frame], then [done] once it settles. */
     fun run(v: View, s: Spring, frame: (Float) -> Unit, done: () -> Unit = {}): Runner {
         val r = Runner()
@@ -48,6 +54,7 @@ object Motion {
         val tick = object : Runnable {
             override fun run() {
                 if (r.cancelled) return
+                lastTick = clock.nowMs
                 val moving = s.step(clock.dt(), clock.nowMs)
                 frame(s.value)
                 if (moving) v.postOnAnimation(this) else done()
