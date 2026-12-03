@@ -734,6 +734,8 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
 
     /** Opens the generator sheet over the editor. */
     fun showGenerator() = openGenerator()
+    /** For the screenshots: the generator open, a new password part-way through rolling in. */
+    fun demoRoll(at: Float) { openGenerator(); (sheet as? GeneratorSheet)?.demoRoll(at) }
 
     private fun openGenerator() {
         host.hideKeyboard()
@@ -834,16 +836,14 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
 
 /**
  * The generator, as a sheet you can pull down to close: Words (default), Characters or PIN; a big
- * preview in Space Mono that crossfades as it changes, the strength dial filling beside it, steppers
- * you can hold to repeat, and "Use this" (or Copy, when it's opened on its own).
+ * preview in Space Mono that rolls in like a slot machine as it changes ([SlotText]), the strength
+ * dial filling beside it, steppers you can hold to repeat, and "Use this" (or Copy, when it's opened
+ * on its own).
  */
 @SuppressLint("ViewConstructor")
 class GeneratorSheet(ctx: Context, private val prefs: Prefs, private val onUse: ((String) -> Unit)?, private val copy: (String) -> Unit,
                      onClosed: () -> Unit) : Sheet(ctx, onClosed) {
-    private val preview = Ui.text(ctx, "", 20f, Fonts.mono).apply {
-        hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
-        breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
-    }
+    private val preview = SlotText(ctx)
     private val dial = Dial(ctx)
     private val strengthText = Ui.text(ctx, "", 13f, Fonts.bodyMedium, Retro.DIM)
     private val controls = Ui.vbox(ctx)
@@ -915,17 +915,13 @@ class GeneratorSheet(ctx: Context, private val prefs: Prefs, private val onUse: 
         }
     }
 
+    /** For the screenshots: a new password part-way through rolling in. */
+    fun demoRoll(at: Float) { regenerate(); preview.demo(at) }
+
     private fun regenerate() {
         val o = prefs.genOptions()
         current = Generator.generate(o)
-        // The old one drifts up and fades; the new one settles in.
-        preview.animate().cancel()
-        preview.animate().alpha(0f).translationY(-7 * d).setDuration(90).setStartDelay(0).withEndAction {
-            // Lines break only between words (after a separator), never inside one.
-            preview.text = current.replace("-", "-\u200B").replace(".", ".\u200B").replace("_", "_\u200B")
-            preview.translationY = 7 * d
-            preview.animate().alpha(1f).translationY(0f).setDuration(160).setStartDelay(0).start()
-        }.start()
+        preview.roll(current)
         val bits = Generator.bits(o)
         val f = Generator.strength(bits)
         dial.accent = Retro.strengthColor(f)
@@ -1067,5 +1063,163 @@ class EditRow(ctx: Context, val caption: TextView, val field: EditText) : Growin
         val w = (field.width.toFloat()).coerceAtLeast(0f)
         line.color = if (lit) Retro.withAlpha(Retro.MUSTARD, 0.8f) else Retro.withAlpha(Retro.INK, 0.13f)
         c.drawRect(x, y - (if (lit) 1.5f else 1f) * d, x + w * k, y, line)
+    }
+}
+
+/**
+ * A new password rolling in like a slot machine: each character is a little reel that spins through
+ * a few others of its kind (letters, digits or symbols) and lands, left to right, with a small
+ * overshoot. Digits are tinted teal and symbols orange, as on the item page. Lines break only after
+ * a separator, never inside a word (unless one word is longer than a line).
+ */
+class SlotText(ctx: Context) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val paint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Fonts.mono
+        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 20f, resources.displayMetrics)
+    }
+    private val clock = Motion.Clock()
+    private val one = CharArray(1)
+    private var text = ""
+    /** What each cell showed before this roll. */
+    private var was = CharArray(0)
+    private var seeds = IntArray(0)
+    private var spins = IntArray(0)
+    private var line = IntArray(0)
+    private var col = IntArray(0)
+    private var lines = 1
+    private var laidFor = -1
+    /** Seconds since the roll started. */
+    private var t = 9f
+    private val step get() = minOf(0.022f, 0.4f / text.length.coerceAtLeast(1))
+    private val spin = 0.34f
+    private val lh get() = paint.fontSpacing * 1.04f
+    private val cw get() = paint.measureText("M")
+
+    private companion object {
+        const val LETTERS = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ"
+        const val DIGITS = "0123456789"
+        const val SYMBOLS = "#$%&*+=?@!-_."
+    }
+
+    /** Rolls [s] in, from whatever is showing now. */
+    fun roll(s: String) {
+        val n = maxOf(s.length, text.length)
+        val now = CharArray(n) { i -> showing(i) }
+        text = s
+        was = CharArray(s.length) { i -> if (i < now.size) now[i] else ' ' }
+        val r = java.util.Random()
+        seeds = IntArray(s.length) { r.nextInt(997) }
+        spins = IntArray(s.length) { i -> 3 + (i % 3) + r.nextInt(2) }
+        t = 0f
+        contentDescription = s
+        laidFor = -1
+        requestLayout()
+        clock.rest()
+        postInvalidateOnAnimation()
+    }
+
+    /** The character cell [i] shows at the moment (to start the next roll from). */
+    private fun showing(i: Int): Char {
+        if (i >= text.length) return ' '
+        val k = Math.round(at(i)).coerceAtLeast(0)
+        return glyph(i, k)
+    }
+
+    private fun ease(x: Float): Float {
+        // Out, with a small overshoot: a reel that thunks into place.
+        val k = x.coerceIn(0f, 1f) - 1f
+        val s = 1.4f
+        return 1f + k * k * ((s + 1f) * k + s)
+    }
+
+    /** How far cell [i]'s reel has turned, in characters (lands on its spin count). */
+    private fun at(i: Int): Float = ease((t - i * step) / spin) * spins[i]
+
+    private fun glyph(i: Int, k: Int): Char {
+        val n = spins[i]
+        return when {
+            k <= 0 -> was[i]
+            k >= n -> if (k == n) text[i] else ' '
+            else -> {
+                val c = text[i]
+                val pool = when { c.isDigit() -> DIGITS; c.isLetter() -> LETTERS; c == ' ' -> " "; else -> SYMBOLS }
+                pool[(seeds[i] + k * 7) % pool.length]
+            }
+        }
+    }
+
+    private fun colorOf(ch: Char) = when {
+        ch.isDigit() -> Retro.blend(Retro.INK, Retro.TEAL, 0.7f)
+        ch.isLetter() || ch == ' ' -> Retro.INK
+        else -> Retro.blend(Retro.INK, Retro.ORANGE, 0.7f)
+    }
+
+    /** Places each character on a line: breaks go after a separator, or inside a word only if it can't fit a line. */
+    private fun place(width: Int) {
+        val per = (width / cw).toInt().coerceAtLeast(1)
+        if (laidFor == per && line.size == text.length) return
+        laidFor = per
+        line = IntArray(text.length)
+        col = IntArray(text.length)
+        var ln = 0
+        var cl = 0
+        var i = 0
+        while (i < text.length) {
+            var j = i
+            while (j < text.length && text[j] !in "-._ ") j++
+            if (j < text.length) j++ // the separator stays with its word
+            val len = j - i
+            if (cl > 0 && cl + len > per) { ln++; cl = 0 }
+            for (k in i until j) {
+                if (cl >= per) { ln++; cl = 0 }
+                line[k] = ln; col[k] = cl; cl++
+            }
+            i = j
+        }
+        lines = ln + 1
+    }
+
+    override fun onMeasure(w: Int, h: Int) {
+        val width = MeasureSpec.getSize(w)
+        place(width)
+        setMeasuredDimension(width, (lines * lh + 2 * d).toInt())
+    }
+
+    private var frozen = false
+
+    /** For the screenshots: the roll held still [at] seconds in. */
+    fun demo(at: Float) { t = at; frozen = true; invalidate() }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        if (t < 3f && !frozen) t += clock.dt()
+        place(width)
+        val h = lh
+        val w = cw
+        val base = -paint.ascent() + (h - paint.fontSpacing) / 2f
+        val last = if (text.isEmpty()) 0f else (text.length - 1) * step + spin
+        for (ln in 0 until lines) {
+            c.save()
+            c.clipRect(0f, ln * h, width.toFloat(), (ln + 1) * h)
+            for (i in text.indices) {
+                if (line[i] != ln) continue
+                val p = at(i)
+                val k = Math.floor(p.toDouble()).toInt()
+                val frac = p - k
+                val x = col[i] * w
+                val y = ln * h + base - frac * h
+                for (m in 0..1) {
+                    val ch = glyph(i, k + m)
+                    if (ch == ' ') continue
+                    one[0] = ch
+                    // Mid-spin the passing characters are faint; the one it lands on is full strength.
+                    val landed = k + m == spins[i] || k + m == 0
+                    paint.color = if (landed) colorOf(ch) else Retro.withAlpha(Retro.INK, 0.42f)
+                    c.drawText(one, 0, 1, x, y + m * h, paint)
+                }
+            }
+            c.restore()
+        }
+        if (t < last && !frozen) postInvalidateOnAnimation() else clock.rest()
     }
 }

@@ -121,6 +121,8 @@ object DebugHooks {
                 a.push(e)
                 e.postDelayed({ e.showBadge() }, 600)
             }
+            // A new password part-way through rolling in, like a slot machine.
+            "generator_roll" -> { list(); val e = EditorScreen(a, loginWithCode().id, Kind.LOGIN); a.push(e); e.postDelayed({ e.demoRoll(0.2f) }, 600) }
             "generator" -> { list(); val e = EditorScreen(a, loginWithCode().id, Kind.LOGIN); a.push(e); e.postDelayed({ e.showGenerator() }, 600) }
             "settings" -> { list(); a.push(SettingsScreen(a)) }
             "settings_feel" -> { list(); a.push(SettingsPageScreen(a, SettingsPage.FEEL)) }
