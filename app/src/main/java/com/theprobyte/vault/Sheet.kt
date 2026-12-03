@@ -326,7 +326,7 @@ open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLay
 class HoldPill(ctx: Context, text: String, private val accent: Int, private val ms: Long, private val note: (String) -> Unit,
                private val onArmed: () -> Unit) : TextView(ctx) {
     private val d = resources.displayMetrics.density
-    private val lens = Lens(d, accent).apply { tint = 0.4f }
+    private val lens = Lens(d, accent).apply { tint = 0.32f }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -378,7 +378,7 @@ class HoldPill(ctx: Context, text: String, private val accent: Int, private val 
     private fun show(v: Float) {
         k = v
         lens.lit = v
-        lens.tint = 0.4f + 0.6f * v
+        lens.tint = 0.32f + 0.68f * v
         invalidate()
     }
 
@@ -434,5 +434,181 @@ class HoldPill(ctx: Context, text: String, private val accent: Int, private val 
             }
         }
         return true
+    }
+}
+
+/**
+ * A small frosted menu that grows out of the button that opened it (the item page's More), with
+ * rows you tap. A row with a hold time is held instead (it fills as you hold), for Trash. A tap
+ * outside, Back, or picking a row closes it.
+ */
+class MenuPop(ctx: Context, private val anchor: View, rows: List<Row>, private val note: (String) -> Unit,
+              private val onClosed: () -> Unit = {}) : FrameLayout(ctx) {
+    class Row(val label: String, val glyph: Glyphs.G, val color: Int = Retro.INK, val holdMs: Long = 0L, val run: () -> Unit)
+
+    private val d = resources.displayMetrics.density
+    private val card = Ui.vbox(ctx)
+    private val lines = ArrayList<View>()
+    private val grow = Motion.pop(0f)
+    private var runner: Motion.Runner? = null
+    var closing = false
+        private set
+
+    init {
+        isClickable = true
+        setOnClickListener { close() }
+        card.isClickable = true
+        card.background = Glass(24 * d, d, Retro.withAlpha(Retro.SHEET, 0.94f), Glass.Depth.FLOAT)
+        card.setPadding((6 * d).toInt(), (6 * d).toInt(), (6 * d).toInt(), (6 * d).toInt())
+        for (r in rows) {
+            if (r.holdMs > 0 && card.childCount > 0) {
+                val rule = View(ctx).apply { setBackgroundColor(Retro.withAlpha(Retro.INK, 0.08f)) }
+                card.addView(rule, LinearLayout.LayoutParams(Ui.MATCH, d.toInt().coerceAtLeast(1)).apply {
+                    topMargin = (4 * d).toInt(); bottomMargin = (4 * d).toInt(); leftMargin = (14 * d).toInt(); rightMargin = (14 * d).toInt()
+                })
+            }
+            val v = MenuRow(ctx, r, note) { close(); r.run() }
+            card.addView(v, LinearLayout.LayoutParams(Ui.MATCH, (50 * d).toInt()))
+            lines.add(v)
+        }
+        card.alpha = 0f
+        addView(card, LayoutParams((232 * d).toInt(), Ui.WRAP))
+    }
+
+    /** Opens over [parent] (a full-screen layer), springing out of the anchor. */
+    fun open(parent: ViewGroup) {
+        parent.addView(this, ViewGroup.LayoutParams(Ui.MATCH, Ui.MATCH))
+        Buzz.buzz(anchor, Buzz.Kind.TICK)
+        post {
+            place()
+            runner = Motion.run(card, grow.also { it.to(1f) }, { v -> frame(v) })
+        }
+    }
+
+    private fun place() {
+        val me = IntArray(2)
+        val at = IntArray(2)
+        getLocationInWindow(me)
+        anchor.getLocationInWindow(at)
+        val right = (at[0] - me[0] + anchor.width).toFloat()
+        val top = (at[1] - me[1]).toFloat()
+        card.x = (right - card.width).coerceIn(12 * d, width - card.width - 12 * d)
+        card.y = (top - 10 * d - card.height).coerceAtLeast(12 * d)
+        // It grows from the button's middle.
+        card.pivotX = right - anchor.width / 2f - card.x
+        card.pivotY = top + anchor.height / 2f - card.y
+    }
+
+    private fun frame(v: Float) {
+        val k = v.coerceAtLeast(0f)
+        card.scaleX = 0.35f + 0.65f * v
+        card.scaleY = 0.35f + 0.65f * v
+        card.alpha = (k * 2.5f).coerceAtMost(1f)
+        // The rows come in from the bottom up, nearest the thumb first.
+        for ((i, row) in lines.asReversed().withIndex()) {
+            val r = ((k - 0.12f - i * 0.07f) / 0.5f).coerceIn(0f, 1f)
+            row.alpha = r
+            row.translationY = 8 * d * (1f - r)
+        }
+    }
+
+    /** For the screenshots: the held row as if held [v] of the way. */
+    fun demoHold(v: Float) { lines.filterIsInstance<MenuRow>().lastOrNull { it.held }?.demo(v) }
+
+    fun close() {
+        if (closing) return
+        closing = true
+        runner?.cancel()
+        onClosed()
+        card.animate().scaleX(0.9f).scaleY(0.9f).alpha(0f).setDuration(140).setStartDelay(0)
+            .withEndAction { (parent as? ViewGroup)?.removeView(this) }.start()
+    }
+
+    /** One row: a coloured line drawing and words; held rows fill with their colour as you hold. */
+    private class MenuRow(ctx: Context, private val row: Row, private val note: (String) -> Unit, private val picked: () -> Unit) : View(ctx) {
+        private val d = resources.displayMetrics.density
+        private val text = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Fonts.body; textSize = 15.5f * d; color = Retro.INK
+        }
+        private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = row.color; strokeWidth = 1.9f * d }
+        private val wash = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rf = RectF()
+        private var press = 0f
+        private var k = 0f
+        private var start = 0L
+        private var holding = false
+        private var done = false
+        private var drain: Motion.Runner? = null
+        val held get() = row.holdMs > 0
+        fun demo(v: Float) { k = v; invalidate() }
+        private val tick = object : Runnable {
+            override fun run() {
+                if (!holding) return
+                k = ((System.currentTimeMillis() - start - 120L).toFloat() / row.holdMs).coerceIn(0f, 1f)
+                invalidate()
+                if (k >= 1f) {
+                    holding = false; done = true
+                    Buzz.buzz(this@MenuRow, Buzz.Kind.LONG)
+                    picked()
+                } else postOnAnimation(this)
+            }
+        }
+
+        override fun onDraw(c: Canvas) {
+            rf.set(0f, 0f, width.toFloat(), height.toFloat())
+            val r = 18 * d
+            if (press > 0f) {
+                wash.color = Retro.withAlpha(Retro.INK, 0.07f * press)
+                c.drawRoundRect(rf, r, r, wash)
+            }
+            if (k > 0.002f) {
+                c.save()
+                c.clipRect(0f, 0f, width * k, height.toFloat())
+                wash.color = Retro.withAlpha(row.color, 0.34f)
+                c.drawRoundRect(rf, r, r, wash)
+                c.restore()
+            }
+            val cy = height / 2f
+            Glyphs.draw(c, row.glyph, 26 * d, cy, 18 * d, ink)
+            text.color = if (row.holdMs > 0) Retro.blend(Retro.INK, row.color, 0.35f) else Retro.INK
+            val words = if (row.holdMs > 0 && k > 0.02f && !done) "Keep holding" else row.label
+            c.drawText(words, 50 * d, cy + 5.5f * d, text)
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (done) return true
+                    press = 1f; invalidate()
+                    if (row.holdMs > 0) {
+                        drain?.cancel()
+                        holding = true
+                        start = System.currentTimeMillis() - (k * row.holdMs).toLong() - 120L
+                        Buzz.buzz(this, Buzz.Kind.SOFT)
+                        postOnAnimation(tick)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    press = 0f
+                    val inside = e.x in 0f..width.toFloat() && e.y in 0f..height.toFloat()
+                    if (row.holdMs > 0) {
+                        if (holding && !done) {
+                            holding = false
+                            if (e.actionMasked == MotionEvent.ACTION_UP && k < 0.15f) note("Hold to ${row.label.lowercase()}")
+                            val s = Motion.settle(k)
+                            s.to(0f)
+                            drain = Motion.run(this, s, { v -> k = v.coerceAtLeast(0f); invalidate() })
+                        }
+                    } else if (e.actionMasked == MotionEvent.ACTION_UP && inside && !done) {
+                        done = true
+                        Buzz.buzz(this, Buzz.Kind.TICK)
+                        picked()
+                    }
+                    invalidate()
+                }
+            }
+            return true
+        }
     }
 }

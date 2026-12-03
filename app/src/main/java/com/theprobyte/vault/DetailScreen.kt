@@ -33,6 +33,10 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     /** Keeps the header glow centred on the tile as the page's content moves (it sits low, so it shifts when it grows). */
     private var glowFollow: View.OnLayoutChangeListener? = null
     private var ring: ThumbRing? = null
+    /** Puts the dock's button back from "Copied". */
+    private var copiedBack: Runnable? = null
+    /** More's menu, while it's open. */
+    private var menu: MenuPop? = null
 
     // ---- Glass (opened from a row) ----
     override val glass: Boolean get() = from != null
@@ -80,6 +84,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
 
     override fun onBack(): Boolean {
         ring?.let { it.close(); return true }
+        menu?.let { it.close(); return true }
         return false
     }
 
@@ -215,15 +220,21 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         val changed = Ui.text(context, "Changed $updated", 12f, Fonts.body, Retro.FAINT)
         changed.setPadding((6 * d).toInt(), (10 * d).toInt(), 0, (14 * d).toInt())
         col.addView(changed, Ui.lp()); parts.add(changed)
-        val trash = HoldPill(context, "Hold to move to Trash", Retro.BRICK, 700L, { host.note(it) }) { trash() }.apply { glyph = Glyphs.G.TRASH }
-        col.addView(trash, Ui.lp(bottom = (6 * d).toInt())); parts.add(trash)
 
         // ---- The dock ----
         val bar = Ui.hbox(context)
         bar.addView(RoundButton(context, Glyphs.G.BACK) { host.pop() })
         val (label, action) = primary(it)
         if (label != null) {
-            val main = Ui.button(context, label, filled = true) { action() }
+            val main = Ui.button(context, label, filled = true, glyph = Glyphs.G.COPY) { v ->
+                action()
+                // It says so in place for a moment, with a check, then goes back.
+                val b = v as LensButton
+                b.text = "Copied"; b.glyph = Glyphs.G.CHECK; b.glyphColor = Retro.TEAL
+                b.removeCallbacks(copiedBack)
+                copiedBack = Runnable { b.text = label; b.glyph = Glyphs.G.COPY; b.glyphColor = Lens.on(Retro.MUSTARD) }
+                b.postDelayed(copiedBack, 1600)
+            }
             main.minHeight = (52 * d).toInt()
             bar.addView(main, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt(); rightMargin = (10 * d).toInt() })
         } else bar.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
@@ -349,6 +360,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     override fun leave(done: () -> Unit) {
         leaving = true
         ring?.close()
+        menu?.close()
         pullRun?.cancel()
         unclip(heroTile)
         unclip(heroTitle)
@@ -431,7 +443,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     }
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
-        if (!glass || leaving || ring != null) return false
+        if (!glass || leaving || ring != null || menu != null) return false
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; downAt = e.eventTime; dragging = false
@@ -524,12 +536,41 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         return r
     }
 
-    /** A tap on More opens the ring around the button, ready for a tap. */
+    /**
+     * A tap on More opens a small menu out of the button, to tap (Move to Trash is held there); holding
+     * More opens the ring instead, to slide to.
+     */
     private fun openMore(v: View) {
-        val loc = IntArray(2)
-        v.getLocationOnScreen(loc)
-        moreRing(loc[0] + v.width / 2f, loc[1] + v.height / 2f)
+        if (menu != null) return
+        val it = item() ?: return
+        val rows = moreActions(it).map { a ->
+            MenuPop.Row(a.label, a.glyph, if (a.glyph == Glyphs.G.STAR || a.glyph == Glyphs.G.STAR_FILLED) Retro.MUSTARD else a.accent,
+                a.armMs) { a.run() }
+        }
+        lateinit var m: MenuPop
+        m = MenuPop(context, v, rows, { s -> host.note(s) }) {
+            if (menu === m) { menu = null; Motion.blurBehind(page, false) }
+        }
+        menu = m
+        Motion.blurBehind(page, true)
+        m.open(this)
     }
+
+    /** For the screenshots: More's menu, open. */
+    fun demoMore() {
+        fun find(g: android.view.ViewGroup): View? {
+            for (i in 0 until g.childCount) {
+                val c = g.getChildAt(i)
+                if (c is RoundButton && c.glyph == Glyphs.G.MORE) return c
+                if (c is android.view.ViewGroup) find(c)?.let { return it }
+            }
+            return null
+        }
+        find(page.dock)?.let { openMore(it) }
+    }
+
+    /** For the screenshots: More's menu with Move to Trash part-way through a hold. */
+    fun demoMoreHold(v: Float) { menu?.demoHold(v) }
 
     private fun trash() {
         val it = item() ?: return

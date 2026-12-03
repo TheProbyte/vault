@@ -72,13 +72,23 @@ object Ui {
         }
     }
 
-    /** A pill button. [filled] uses the accent (mustard for main actions); otherwise a hairline outline. */
-    fun button(ctx: Context, s: String, filled: Boolean = false, accent: Int = Retro.MUSTARD, onClick: (View) -> Unit): TextView {
-        val t = text(ctx, s, 15f, Fonts.bodyMedium, if (filled) Lens.on(accent) else Retro.INK)
+    /**
+     * A pill button of the search bar's glass. [filled] is a main action: its edge and words take the
+     * accent (mustard, or the wallpaper's strongest colour), with only a breath of it in the glass.
+     * With a [glyph], the line drawing takes the accent and the words stay plain.
+     */
+    fun button(ctx: Context, s: String, filled: Boolean = false, accent: Int = Retro.MUSTARD, glyph: Glyphs.G? = null,
+               onClick: (View) -> Unit): LensButton {
+        val t = LensButton(ctx)
+        t.text = s
+        t.typeface = Fonts.bodyMedium
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        t.setTextColor(if (filled && glyph == null) Lens.on(accent) else Retro.INK)
         t.gravity = Gravity.CENTER
         t.isSingleLine = true
-        t.setPadding(dp(ctx, 20f), dp(ctx, 12f), dp(ctx, 20f), dp(ctx, 12f))
-        t.background = Lens(ctx.resources.displayMetrics.density, if (filled) accent else null)
+        t.glyphColor = if (filled) Lens.on(accent) else Retro.INK
+        t.glyph = glyph
+        t.background = Lens(ctx.resources.displayMetrics.density, if (filled) accent else null).apply { tint = 0.32f }
         pressable(t)
         t.setOnClickListener {
             Buzz.buzz(it, Buzz.Kind.TICK)
@@ -440,5 +450,33 @@ class RingView(ctx: Context) : View(ctx) {
         } else {
             c.drawArc(r, -90f, 360f * progress.coerceIn(0f, 1f), false, p)
         }
+    }
+}
+
+/** A glass button, with a line drawing before its words when it has a [glyph] (Copy password's two sheets). */
+class LensButton(ctx: Context) : TextView(ctx) {
+    private val d = resources.displayMetrics.density
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
+    var glyph: Glyphs.G? = null
+        set(v) { field = v; pad(); invalidate() }
+    var glyphColor = Retro.INK
+        set(v) { field = v; invalidate() }
+
+    init { pad() }
+
+    private fun pad() {
+        val g = if (glyph != null) 26 * d else 0f
+        setPadding((20 * d + g).toInt(), (12 * d).toInt(), (20 * d).toInt(), (12 * d).toInt())
+    }
+
+    override fun onDraw(c: Canvas) {
+        glyph?.let { g ->
+            val tw = paint.measureText(text, 0, text.length)
+            val left = paddingLeft + (width - paddingLeft - paddingRight - tw) / 2f
+            ink.color = glyphColor
+            ink.strokeWidth = 1.9f * d
+            Glyphs.draw(c, g, left - 15 * d, height / 2f, 18 * d, ink)
+        }
+        super.onDraw(c)
     }
 }

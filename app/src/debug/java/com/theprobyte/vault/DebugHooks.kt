@@ -31,16 +31,19 @@ object DebugHooks {
             "not_web" -> { val l = list(); l.postDelayed({ l.demoView("Not a website") }, 600) }
             "show" -> { val l = list(); l.postDelayed({ l.demoShow() }, 900) }
             "detail" -> { list(); a.push(DetailScreen(a, loginWithCode().id)) }
-            // The item page's Move to Trash, part-way through a hold.
+            // The item page's More menu, tapped open; then with Move to Trash part-way through a hold.
+            "more" -> {
+                list()
+                val dt = DetailScreen(a, loginWithCode().id)
+                a.push(dt)
+                dt.postDelayed({ dt.demoMore() }, 900)
+            }
             "hold" -> {
                 list()
                 val dt = DetailScreen(a, loginWithCode().id)
                 a.push(dt)
-                dt.postDelayed({
-                    fun find(v: android.view.View): HoldPill? = v as? HoldPill
-                        ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
-                    find(dt)?.demoHold(0.6f)
-                }, 900)
+                dt.postDelayed({ dt.demoMore() }, 900)
+                dt.postDelayed({ dt.demoMoreHold(0.6f) }, 1600)
             }
             // The item page as glass over the list, opened from its row.
             "glass" -> { val l = list(); l.postDelayed({ l.demoOpen("Bike Share") }, 900) }
