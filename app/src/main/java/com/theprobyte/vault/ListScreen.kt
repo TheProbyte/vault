@@ -163,6 +163,8 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
 
         // The letter rail along the right edge, in the lower part of the screen where a thumb reaches.
         addView(rail, LayoutParams((30 * d).toInt(), Ui.WRAP, Gravity.END or Gravity.BOTTOM))
+        // Its letters swell out past its edge under the thumb.
+        clipChildren = false
         page.dock.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ -> placeRail(bottom - top) }
         rail.onStart = {
             // Where each letter's section starts, as a place to scroll to (one not in the list keeps the last).
@@ -890,6 +892,8 @@ class AlphaRail(ctx: Context) : View(ctx) {
     /** Where the thumb is, counted in letters (0 is the first), between them too. */
     private var at = 0f
     private val touch = Motion.settle()
+    /** Where the swell is: it follows the thumb on a spring, so it rolls along the letters. */
+    private val swell = Motion.follow()
     private val clock = Motion.Clock()
     private val dim = Retro.withAlpha(Retro.INK, 0.5f)
     /** A thumb came down on the rail. */
@@ -908,14 +912,19 @@ class AlphaRail(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         if (letters.isEmpty()) return
-        val moving = touch.step(clock.dt(), clock.nowMs)
+        val dt = clock.dt()
+        var moving = touch.step(dt, clock.nowMs)
+        if (swell.step(dt, clock.nowMs)) moving = true
         val t = touch.value.coerceIn(0f, 1f)
         val step = height / letters.size.toFloat()
+        val mid = swell.value
         for ((i, l) in letters.withIndex()) {
-            val e = (1f - abs(i - at) / 1.3f).coerceIn(0f, 1f) * t
+            // Letters near the thumb swell and lean out from the edge, like under a drop of water.
+            val dist = i - mid
+            val e = kotlin.math.exp(-dist * dist / 2.4f) * t
             p.color = Retro.blend(dim, Retro.MUSTARD, e)
-            p.textSize = (11f + 3.5f * e) * d
-            c.drawText(l, width / 2f, step * i + step / 2 + p.textSize * 0.36f, p)
+            p.textSize = (11f + 8f * e) * d
+            c.drawText(l, width / 2f - 24 * d * e, step * i + step / 2 + p.textSize * 0.36f, p)
         }
         if (moving) postInvalidateOnAnimation() else clock.rest()
     }
@@ -927,7 +936,7 @@ class AlphaRail(ctx: Context) : View(ctx) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
                 at = ((e.y / height) * letters.size - 0.5f).coerceIn(0f, letters.size - 1f)
-                if (e.actionMasked == MotionEvent.ACTION_DOWN) { touch.to(1f); onStart() }
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) { swell.snap(at); touch.to(1f); onStart() } else swell.to(at)
                 onSlide(at)
                 (parent as? ListScreen)?.let { bubble(it, letters[Math.round(at).coerceIn(0, letters.size - 1)], e.rawY) }
                 invalidate()
@@ -951,7 +960,11 @@ class AlphaRail(ctx: Context) : View(ctx) {
             bubbleView = this
             parent.addView(this, FrameLayout.LayoutParams((72 * d).toInt(), (72 * d).toInt()))
         }
-        if (b.text.toString() != l) b.text = l
+        if (b.text.toString() != l) {
+            b.text = l
+            // Each new letter pops in.
+            Motion.squeeze(b, 1f, from = 0.86f)
+        }
         val loc = IntArray(2)
         parent.getLocationOnScreen(loc)
         b.x = parent.width - 120 * d
