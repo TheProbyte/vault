@@ -124,15 +124,27 @@ open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLay
     private var downY = 0f
     private var downX = 0f
     private var dragging = false
+    private var inList = false
     private var vt: VelocityTracker? = null
+    private val spot = IntArray(2)
+
+    /** Is the finger on a list inside the sheet that's scrolled down? Then pulling down scrolls it back first. */
+    private fun scrolledUnder(v: View, x: Float, y: Float): Boolean {
+        if (v.visibility != View.VISIBLE) return false
+        v.getLocationOnScreen(spot)
+        if (x < spot[0] || x > spot[0] + v.width || y < spot[1] || y > spot[1] + v.height) return false
+        if (v is ScrollView && v.canScrollVertically(-1)) return true
+        if (v is ViewGroup) for (i in 0 until v.childCount) if (scrolledUnder(v.getChildAt(i), x, y)) return true
+        return false
+    }
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; dragging = false }
+            MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; dragging = false; inList = scrolledUnder(panel, e.rawX, e.rawY) }
             MotionEvent.ACTION_MOVE -> {
                 val dy = e.rawY - downY
                 val dx = abs(e.rawX - downX)
-                if (!dragging && dy > slop + 4 * d && dy > dx * 1.4f && e.y > panel.top) {
+                if (!dragging && !inList && dy > slop + 4 * d && dy > dx * 1.4f && e.y > panel.top) {
                     dragging = true
                     vt = VelocityTracker.obtain()
                     return true

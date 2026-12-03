@@ -51,6 +51,7 @@ class BadgeSheet(private val host: MainActivity, private val item: Item, private
     private val ownPill: LinearLayout
     private val big = BadgePreview(host)
     private val small = BadgePreview(host)
+    private val tools = Ui.vbox(host)
     private val swatches: Swatches
     private val wordChoice: Choice
     private val lookChoice: Choice
@@ -107,24 +108,35 @@ class BadgeSheet(private val host: MainActivity, private val item: Item, private
         body.addView(wordChoice, Ui.lp(bottom = (8 * d).toInt()))
         body.addView(ownPill, Ui.lp(bottom = (8 * d).toInt()))
 
-        body.addView(Ui.label(host, "Colour"), Ui.lp(top = (6 * d).toInt(), bottom = (4 * d).toInt()))
+        // Colour, look and type step aside while you type your own words, so the preview stays in sight.
+        body.addView(tools, Ui.lp())
+        tools.addView(Ui.label(host, "Colour"), Ui.lp(top = (6 * d).toInt(), bottom = (4 * d).toInt()))
         swatches = Swatches(host, Badge.COLORS, color) { c -> color = c; redraw() }
-        body.addView(swatches, Ui.lp(h = (96 * d).toInt()))
+        tools.addView(swatches, Ui.lp(h = (96 * d).toInt()))
 
-        body.addView(Ui.label(host, "Look"), Ui.lp(top = (8 * d).toInt(), bottom = (6 * d).toInt()))
+        tools.addView(Ui.label(host, "Look"), Ui.lp(top = (8 * d).toInt(), bottom = (6 * d).toInt()))
         lookChoice = Choice(host, listOf("Filled", "Soft", "Outline"), LOOKS.indexOf(look).coerceAtLeast(0)) { i ->
             look = LOOKS[i]; redraw()
         }
-        body.addView(lookChoice, Ui.lp())
-        body.addView(Ui.label(host, "Type"), Ui.lp(top = (12 * d).toInt(), bottom = (6 * d).toInt()))
+        tools.addView(lookChoice, Ui.lp())
+        tools.addView(Ui.label(host, "Type"), Ui.lp(top = (12 * d).toInt(), bottom = (6 * d).toInt()))
         fontChoice = Choice(host, listOf("Serif", "Sans", "Mono"), FONTS.indexOf(font).coerceAtLeast(0)) { i ->
             font = FONTS[i]; redraw()
         }
-        body.addView(fontChoice, Ui.lp())
+        tools.addView(fontChoice, Ui.lp())
+        setOnApplyWindowInsetsListener { _, ins ->
+            tools.visibility = if (ins.isVisible(android.view.WindowInsets.Type.ime())) View.GONE else View.VISIBLE
+            ins
+        }
 
         body.addView(Ui.button(host, "Use this icon", filled = true) { use() }.apply { minHeight = (52 * d).toInt() },
             Ui.lp(top = (18 * d).toInt()))
         redraw()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        requestApplyInsets()
     }
 
     /** For the screenshots: the whole name, teal, soft, in serif. */
