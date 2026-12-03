@@ -17,6 +17,26 @@ object Domains {
 
     const val APP_SCHEME = "androidapp://"
 
+    /** Set while the list is being read in the background at start; whatever needs it waits for it. */
+    @Volatile private var loading: java.util.concurrent.CountDownLatch? = null
+
+    /** Reads the list off the main thread (it's long), so Vault opens without waiting for it. */
+    fun loadInBackground(open: () -> java.io.BufferedReader) {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        loading = latch
+        Thread({
+            try { open().useLines { load(it) } } catch (e: Exception) {
+                // Without the list, matching falls back to comparing whole hosts.
+            } finally { latch.countDown() }
+        }, "suffix-list").start()
+    }
+
+    /** Waits (briefly, and only the first time) for the list to finish reading. */
+    private fun ready() {
+        if (loaded) return
+        try { loading?.await(5, java.util.concurrent.TimeUnit.SECONDS) } catch (e: InterruptedException) {}
+    }
+
     /** Loads the Public Suffix List (one rule per line, comments already stripped). */
     @Synchronized
     fun load(lines: Sequence<String>) {
@@ -46,6 +66,7 @@ object Domains {
     fun registrable(hostIn: String): String? {
         val host = ascii(hostIn.trim().trimEnd('.'))
         if (host.isEmpty()) return null
+        ready()
         // Without the suffix list, only the exact same host counts (never a looser guess).
         if (!loaded) return host
         if (isIp(host) || !host.contains('.')) return host
@@ -106,7 +127,9 @@ object Domains {
      */
     fun addressProblem(uri: String): String? {
         val u = uri.trim()
-        if (u.isEmpty() || u.startsWith(APP_SCHEME) || !loaded) return null
+        if (u.isEmpty() || u.startsWith(APP_SCHEME)) return null
+        ready()
+        if (!loaded) return null
         val host = hostOf(u)
         if (host == null) {
             val scheme = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*):").find(u)?.groupValues?.get(1)?.lowercase()

@@ -40,11 +40,8 @@ class VaultApp : Application() {
         IconStyle.now = prefsInstance.iconStyle.coerceIn(0, IconStyle.NAMES.size - 1)
         IconShape.now = prefsInstance.iconShape.coerceIn(0, IconShape.NAMES.size - 1)
         CrashLog.install(this)
-        try {
-            assets.open("psl.txt").bufferedReader().useLines { Domains.load(it) }
-        } catch (e: Exception) {
-            // Without the list, matching falls back to comparing whole hosts.
-        }
+        // The website-ending list is long: it's read in the background, and site matching waits for it.
+        Domains.loadInBackground { assets.open("psl.txt").bufferedReader() }
         // Screen-off only arrives to receivers registered in code.
         registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
