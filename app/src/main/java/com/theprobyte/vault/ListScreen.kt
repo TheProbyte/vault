@@ -899,7 +899,12 @@ class RowsView(ctx: Context) : View(ctx) {
     private val rowH = (68 * d).toInt()
     private val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.body; textSize = 16.5f * d; color = Retro.INK }
     private val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.body; textSize = 13.5f * d; color = Retro.DIM }
-    private val headPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textSize = 11f * d; color = Retro.DIM; letterSpacing = 0.16f }
+    private val headPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textSize = 11f * d; color = Retro.withAlpha(Retro.INK, 0.78f); letterSpacing = 0.16f }
+    // Each section's name sits in a small frosted pill.
+    private val pillFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.withAlpha(Retro.INK, 0.075f) }
+    private val pillRim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d; color = Retro.withAlpha(Retro.INK, 0.11f) }
+    private val pillRect = RectF()
+    private val headWidths = HashMap<String, Float>()
     private val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tileRim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d }
     private val letterPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.display; textSize = 20f * d; textAlign = Paint.Align.CENTER }
@@ -1131,7 +1136,13 @@ class RowsView(ctx: Context) : View(ctx) {
         val layered = alpha < 0.996f
         if (layered) c.saveLayerAlpha(0f, top, width.toFloat(), top + heightOf(e), (255 * alpha).toInt())
         if (e.header != null) {
-            c.drawText(e.header.uppercase(), 6 * d, top + headerH - 12 * d, headPaint)
+            val label = e.header.uppercase()
+            val tw = headWidths.getOrPut(label) { headPaint.measureText(label) }
+            pillRect.set(2 * d, top + headerH - 30 * d, 2 * d + tw + 22 * d, top + headerH - 6 * d)
+            c.drawRoundRect(pillRect, 12 * d, 12 * d, pillFill)
+            pillRect.inset(d / 2f, d / 2f)
+            c.drawRoundRect(pillRect, 12 * d, 12 * d, pillRim)
+            c.drawText(label, 13 * d, top + headerH - 14 * d, headPaint)
         } else {
             val offset = if (i >= 0 && i == swipeRow) spring.value else 0f
             if (offset != 0f) drawSwipeUnder(c, top, offset)
