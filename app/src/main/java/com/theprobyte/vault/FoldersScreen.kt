@@ -51,7 +51,7 @@ class FoldersScreen(host: MainActivity) : Screen(host) {
                 val inside = live.filter { it.folder == f }.sortedBy { it.name.lowercase() }.take(3)
                 val stack = FolderStack(context, inside)
                 stacks.add(stack)
-                r.addView(stack, 0, LinearLayout.LayoutParams((62 * d).toInt(), (50 * d).toInt()).apply { rightMargin = (12 * d).toInt() })
+                r.addView(stack, 0, LinearLayout.LayoutParams((72 * d).toInt(), (52 * d).toInt()).apply { rightMargin = (10 * d).toInt() })
             }
         }
         col.addView(SettingsUi.group(context, rows), Ui.lp())
@@ -143,8 +143,8 @@ class FolderStack(ctx: android.content.Context, private val items: List<Item>) :
         for (i in items.indices.reversed()) {
             val lean = when (i) { 1 -> -1f; 2 -> 1f; else -> 0f }
             c.save()
-            c.translate(cx + lean * 11 * d * k, cy + (if (i == 0) 0f else 2 * d) * k)
-            c.rotate(lean * 13f * k)
+            c.translate(cx + lean * 15 * d * k, cy + (if (i == 0) 0f else 3 * d) * k)
+            c.rotate(lean * 16f * k)
             val sc = 1f - (if (i == 0) 0f else 0.1f)
             r.set(-s / 2f * sc, -s / 2f * sc, s / 2f * sc, s / 2f * sc)
             // A thin edge of the panel's colour round each card, so the ones behind read as behind.
