@@ -1157,6 +1157,9 @@ class RowsView(ctx: Context) : View(ctx) {
         entries = list
         names = arrayOfNulls(list.size)
         subs = arrayOfNulls(list.size)
+        for (n in blocks) n?.discardDisplayList()
+        blocks = arrayOfNulls((list.size + BLOCK - 1) / BLOCK)
+        blockOk = BooleanArray(blocks.size)
         prefill()
         tops.clear()
         var y = 0
@@ -1331,7 +1334,81 @@ class RowsView(ctx: Context) : View(ctx) {
     fun scrolled() {
         if (!seen(vis)) return
         val margin = (vis[1] - vis[0]) / 3
-        if ((vis[0] < bandTop + margin && bandTop > 0) || (vis[1] > bandBottom - margin && bandBottom < height)) invalidate()
+        if ((vis[0] < bandTop + margin && bandTop > 0) || (vis[1] > bandBottom - margin && bandBottom < height)) {
+            // Only which rows are drawn changes, not how they look: the blocks already drawn are kept.
+            keepBlocks = true
+            invalidate()
+            keepBlocks = false
+        }
+    }
+
+    // ---- Rows kept drawn, a few at a time ----
+    // Rows are drawn into blocks of 8 that are kept until something on them changes, so scrolling to
+    // rows not yet drawn only draws the blocks coming into view, and moments when the phone is idle
+    // draw the next ones ahead (the first fast scroll down the list never stops to draw a screenful).
+    private var blocks = arrayOfNulls<android.graphics.RenderNode>(0)
+    private var blockOk = BooleanArray(0)
+    private var blocksStale = true
+    private var keepBlocks = false
+    private var still = false
+
+    /** Anything that redraws the rows (a press, a swipe, a picture arriving) draws the blocks afresh. */
+    override fun invalidate() {
+        if (!keepBlocks) blocksStale = true
+        super.invalidate()
+    }
+
+    private fun blockBottom(b: Int): Int {
+        val to = (b + 1) * BLOCK
+        return if (to < entries.size) tops[to] else tops.last() + heightOf(entries.last())
+    }
+
+    /** Block [b], drawn now if it isn't already. */
+    private fun block(b: Int): android.graphics.RenderNode {
+        val node = blocks[b] ?: android.graphics.RenderNode("rows").also { it.setClipToBounds(false); blocks[b] = it }
+        if (blockOk[b] && node.hasDisplayList()) return node
+        val from = b * BLOCK
+        val to = minOf(entries.size, from + BLOCK)
+        val top = tops[from]
+        node.setPosition(0, top, width, blockBottom(b))
+        val rc = node.beginRecording()
+        try {
+            rc.translate(0f, -top.toFloat())
+            for (i in from until to) drawEntry(rc, i, entries[i], tops[i].toFloat(), 1f)
+        } finally {
+            node.endRecording()
+        }
+        blockOk[b] = true
+        return node
+    }
+
+    /** Draws the blocks just beyond what's showing, one per idle moment, nearest first. */
+    private val ahead = android.os.MessageQueue.IdleHandler {
+        if (!still || blocksStale || width == 0 || !isAttachedToWindow || !isShown || entries.isEmpty()) return@IdleHandler false
+        if (!seen(vis)) return@IdleHandler false
+        val h = vis[1] - vis[0]
+        val lo = indexAt((vis[0] - 2 * h).coerceAtLeast(0).toFloat()).coerceAtLeast(0) / BLOCK
+        val hi = indexAt((vis[1] + 2 * h).coerceAtMost(height - 1).toFloat()).coerceAtLeast(0) / BLOCK
+        val mid = indexAt(((vis[0] + vis[1]) / 2).toFloat()).coerceAtLeast(0) / BLOCK
+        // Nearest first: the block below, the one above, then further out.
+        for (k in 0..(hi - lo + 1)) {
+            for (b in intArrayOf(mid + k, mid - k)) {
+                if (b < lo || b > hi || b >= blocks.size || b < 0) continue
+                if (!blockOk[b]) { Perf.time("rows ahead") { block(b) }; return@IdleHandler true }
+            }
+        }
+        false
+    }
+    private fun drawAhead() {
+        android.os.Looper.myQueue().removeIdleHandler(ahead)
+        android.os.Looper.myQueue().addIdleHandler(ahead)
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        android.os.Looper.myQueue().removeIdleHandler(ahead)
+        for (n in blocks) n?.discardDisplayList()
+        blockOk.fill(false)
     }
 
     override fun onMeasure(w: Int, h: Int) {
@@ -1371,7 +1448,8 @@ class RowsView(ctx: Context) : View(ctx) {
             if (clip.top < bandTop) clip.top = bandTop
             if (clip.bottom > bandBottom) clip.bottom = bandBottom
         } else { bandTop = 0; bandBottom = height }
-        if (cachedWidth != width) { cachedWidth = width; names.fill(null); subs.fill(null) }
+        if (cachedWidth != width) { cachedWidth = width; names.fill(null); subs.fill(null); blocksStale = true }
+        if (blocksStale) { blockOk.fill(false); blocksStale = false }
         val dt = clock.dt()
         var moving = spring.step(dt, clock.nowMs)
         moving = armSpring.step(dt, clock.nowMs) || moving
@@ -1442,6 +1520,15 @@ class RowsView(ctx: Context) : View(ctx) {
         val last = indexAt(if (onScreen) minOf(clip.bottom, vis[1]).toFloat() else clip.bottom.toFloat()).coerceAtLeast(first)
         val sinceCascade = clock.nowMs - cascadeAt
         val cascading = cascadeAt > 0 && sinceCascade < 900
+        if (!cascading && c.isHardwareAccelerated && blocks.isNotEmpty()) {
+            // Settled: the kept blocks, drawing only the ones not drawn yet.
+            var b = start / BLOCK
+            while (b < blocks.size && tops[b * BLOCK] < clip.bottom) { c.drawRenderNode(block(b)); b++ }
+            if (moving) { still = false; postInvalidateOnAnimation() }
+            else { clock.rest(); if (!swiping) swipeRow = -1; still = true; drawAhead() }
+            return
+        }
+        still = false
         var i = start
         while (i < entries.size && tops[i] < clip.bottom) {
             var top = tops[i].toFloat()
@@ -1494,6 +1581,8 @@ class RowsView(ctx: Context) : View(ctx) {
         const val NOTE_FADE = 320L
         /** How long a trashed row takes to fold into the bin, in seconds. */
         const val FOLD_S = 0.46f
+        /** Rows to a kept block. */
+        const val BLOCK = 8
     }
 
     fun say(id: String, text: String, color: Int) {
