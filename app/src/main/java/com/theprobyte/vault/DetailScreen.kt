@@ -918,12 +918,73 @@ class SecretText(ctx: Context, private val value: String, private val dots: Int)
 class CodeText(ctx: Context, private val totp: Totp) : View(ctx) {
     private val d = resources.displayMetrics.density
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.mono; textSize = 32f * d; color = Retro.INK; letterSpacing = 0.06f }
+    /** The code on screen, and the one rolling away when it changes. */
+    private var shown = ""
+    private var from = ""
+    /** Each digit's roll (0 = the old one, 1 = the new), left to right a beat apart, like an odometer. */
+    private val rolls = Array(10) { Motion.pop(1f) }
+    private val clock = Motion.Clock()
+    private var rolling = false
+    private val tick = Runnable { invalidate() }
+
+    private fun grouped(code: String) = if (code.length == 6) code.substring(0, 3) + " " + code.substring(3) else code
+
     override fun onDraw(c: Canvas) {
-        val code = totp.code()
-        val shown = if (code.length == 6) code.substring(0, 3) + " " + code.substring(3) else code
-        p.color = if (totp.remaining() < 6) Retro.blend(Retro.INK, Retro.BRICK, 0.5f) else Retro.INK
-        c.drawText(shown, 0f, height / 2f + p.textSize * 0.36f, p)
-        if (isShown) postInvalidateDelayed(500)
+        val now = System.currentTimeMillis()
+        val code = grouped(totp.code(now))
+        if (shown.isEmpty()) shown = code
+        if (code != shown) {
+            from = shown
+            shown = code
+            val at = clock.nowMs
+            clock.rest()
+            var n = 0
+            for (i in shown.indices) {
+                if (i >= rolls.size) break
+                rolls[i].snap(if (from.getOrNull(i) == shown[i]) 1f else 0f)
+                if (shown[i] != ' ') { rolls[i].to(1f, n * 45L, at); n++ }
+            }
+            rolling = true
+        }
+        // Warms toward brick over its last 6 seconds.
+        val left = (totp.period - (now / 1000.0) % totp.period).toFloat()
+        p.color = Retro.blend(Retro.INK, Retro.BRICK, ((6f - left) / 6f).coerceIn(0f, 1f) * 0.5f)
+        val base = height / 2f + p.textSize * 0.36f
+        val h = p.textSize * 1.15f
+        var x = 0f
+        var moving = false
+        val dt = if (rolling) clock.dt() else 0f
+        for (i in shown.indices) {
+            val ch = shown[i]
+            val w = p.measureText(shown, i, i + 1)
+            val r = rolls.getOrNull(i)
+            if (r != null && rolling && r.step(dt, clock.nowMs)) moving = true
+            val k = r?.value ?: 1f
+            val old = from.getOrNull(i)
+            if (k >= 1f && kotlin.math.abs(k - 1f) < 0.001f || old == null || old == ch) {
+                c.drawText(shown, i, i + 1, x, base, p)
+            } else {
+                // The old digit rolls up and out as the new one comes up from below.
+                c.save()
+                c.clipRect(x - 2 * d, base - p.textSize, x + w, base + p.textSize * 0.3f)
+                val a = p.alpha
+                p.alpha = (a * (1f - k).coerceIn(0f, 1f)).toInt()
+                c.drawText(from, i, i + 1, x, base - h * k, p)
+                p.alpha = (a * k.coerceIn(0f, 1f)).toInt()
+                c.drawText(shown, i, i + 1, x, base + h * (1f - k), p)
+                p.alpha = a
+                c.restore()
+            }
+            x += w
+        }
+        rolling = moving
+        if (!isShown) return
+        if (rolling) postInvalidateOnAnimation()
+        else {
+            // A redraw for the next second (more often while it warms), never more than it needs.
+            removeCallbacks(tick)
+            postDelayed(tick, if (left < 6.5f) 120L else 500L)
+        }
     }
 }
 
