@@ -55,6 +55,9 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     private val head = Ui.vbox(context)
     private val count = Ui.text(context, "", 13f, Fonts.body, Retro.DIM)
     private val empty = Ui.vbox(context)
+    /** The empty search's magnifier, kept so it looks round only when the search first comes up empty. */
+    private val miss = SearchMiss(context)
+    private var missing = false
     private val setup = Ui.vbox(context)
     /** Which part of the vault the list shows ("All", a kind, Favorites or a folder), in the search pill. */
     private val lens = Ui.text(context, "All", 14f, Fonts.bodyMedium)
@@ -545,9 +548,29 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
             empty.addView(Ui.text(context, "Bring everything over from Bitwarden, or tap + to add a login.", 15f, Fonts.body, Retro.DIM)
                 .apply { gravity = Gravity.CENTER }, Ui.lp(Ui.WRAP, top = (6 * d).toInt(), bottom = (18 * d).toInt()))
             empty.addView(Ui.button(context, "Import from Bitwarden", filled = true) { ImportFlow.start(host) }, Ui.lp(Ui.WRAP, bottom = (12 * d).toInt()))
+        } else if (entries.isEmpty() && q.isNotEmpty()) {
+            // Searched and found nothing: say so kindly, and offer the next step, low where the thumb is.
+            Ui.detach(miss)
+            empty.addView(miss, LinearLayout.LayoutParams((84 * d).toInt(), (84 * d).toInt()).apply { bottomMargin = (14 * d).toInt() })
+            val said = if (q.length > 22) q.take(21).trimEnd() + "…" else q
+            empty.addView(Ui.text(context, "Nothing matches “$said”", 22f, Fonts.display).apply { gravity = Gravity.CENTER }, Ui.lp(Ui.WRAP))
+            empty.addView(Ui.text(context, "Search looks through names, usernames, websites and folders, and forgives a typo.",
+                14f, Fonts.body, Retro.DIM).apply { gravity = Gravity.CENTER }, Ui.lp(Ui.WRAP, top = (6 * d).toInt(), bottom = (16 * d).toInt()))
+            val elsewhere = if (f != "All") Search.matches(live, q).size else 0
+            if (elsewhere > 0) empty.addView(Ui.button(context, if (elsewhere == 1) "1 match outside $f" else "$elsewhere matches outside $f") {
+                shown = "All"
+                paintLens(animate = true)
+                refill(reflow = true)
+            }.apply { minHeight = (52 * d).toInt() }, Ui.lp(Ui.WRAP, bottom = (10 * d).toInt()))
+            empty.addView(Ui.button(context, "Add “$said” as a login", filled = elsewhere == 0) {
+                host.hideKeyboard()
+                host.push(EditorScreen(host, null, Kind.LOGIN, startName = q))
+            }.apply { minHeight = (52 * d).toInt() }, Ui.lp(Ui.WRAP, bottom = (12 * d).toInt()))
+            if (!missing) miss.look()
         } else if (entries.isEmpty()) {
-            empty.addView(Ui.text(context, if (q.isNotEmpty()) "Nothing matches “$q”" else "Nothing in $f", 16f, Fonts.body, Retro.DIM), Ui.lp(Ui.WRAP, bottom = (20 * d).toInt()))
+            empty.addView(Ui.text(context, "Nothing in $f", 16f, Fonts.body, Retro.DIM), Ui.lp(Ui.WRAP, bottom = (20 * d).toInt()))
         }
+        missing = miss.parent != null
         empty.visibility = if (empty.childCount > 0) View.VISIBLE else View.GONE
         buildSetup()
     }
@@ -1915,5 +1938,62 @@ class PullLock(ctx: Context) : View(ctx) {
             if (s > 0.01f) c.drawText("Let go to lock", cx, ty, words)
         }
         if (moving) postInvalidateOnAnimation() else clock.rest()
+    }
+}
+
+/** The picture when a search finds nothing: a magnifier in a sunken circle that looks left and right once. */
+class SearchMiss(ctx: Context) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val well = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.withAlpha(android.graphics.Color.BLACK, 0.24f) }
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 3f * d; strokeCap = Paint.Cap.ROUND; color = Retro.withAlpha(Retro.INK, 0.86f)
+    }
+    private val glint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 2f * d; strokeCap = Paint.Cap.ROUND; color = Retro.withAlpha(Retro.INK, 0.32f)
+    }
+    private val arc = RectF()
+    private val clock = Motion.Clock()
+    /** Seconds into the look round, or below 0 while it's still. */
+    private var t = -1f
+
+    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+
+    /** Looks left, then right, then settles back. */
+    fun look() {
+        if (!Motion.on) return
+        t = 0f
+        clock.rest()
+        postInvalidateOnAnimation()
+    }
+
+    override fun onDraw(c: Canvas) {
+        val cx = width / 2f
+        val cy = height / 2f
+        c.drawCircle(cx, cy, minOf(width, height) / 2f, well)
+        var x = 0f
+        var lean = 0f
+        if (t >= 0f) {
+            t += clock.dt()
+            val u = t / 1.6f
+            if (u >= 1f) t = -1f
+            else {
+                // One look each way, smaller the second time, then home.
+                val w = kotlin.math.sin(u * 2f * Math.PI.toFloat()) * (1f - u)
+                x = -w * 11 * d
+                lean = -w * 10f
+                postInvalidateOnAnimation()
+            }
+        }
+        val r = 13 * d
+        val lx = cx - 4 * d + x
+        val ly = cy - 4 * d
+        c.save()
+        c.rotate(lean, lx, ly)
+        c.drawCircle(lx, ly, r, ink)
+        val k = 0.7071f
+        c.drawLine(lx + r * k + 1.5f * d, ly + r * k + 1.5f * d, lx + (r + 11 * d) * k, ly + (r + 11 * d) * k, ink)
+        arc.set(lx - r + 4.5f * d, ly - r + 4.5f * d, lx + r - 4.5f * d, ly + r - 4.5f * d)
+        c.drawArc(arc, 200f, 55f, false, glint)
+        c.restore()
     }
 }

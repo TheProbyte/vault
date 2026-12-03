@@ -13,6 +13,12 @@ object ExtraShots {
             // Two rows part-way through a swipe: one just started, one far enough to copy.
             "swipe" -> { val l = list(); l.postDelayed({ l.demoSwipe() }, 700) }
             "search" -> { val l = list(); l.postDelayed({ l.demoSearch("bnk") }, 500) }
+            // A search that finds nothing among the cards, with a login outside them that it would match.
+            "search_empty" -> {
+                val l = list()
+                val login = Session.data!!.live().first { it.kind == Kind.LOGIN }.name
+                l.postDelayed({ l.demoView("Cards"); l.demoSearch(login) }, 500)
+            }
             "select" -> { val l = list(); l.postDelayed({ Session.data?.live()?.take(3)?.forEach { l.demoSelect(it) } }, 500) }
             "backup" -> { list(); a.push(SettingsPageScreen(a, SettingsPage.BACKUP)) }
             "updates" -> { list(); a.push(UpdatesScreen(a)) }

@@ -28,7 +28,7 @@ import android.widget.TextView
  */
 @SuppressLint("ViewConstructor")
 class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind, private val restored: Item? = null,
-                   private val grow: android.graphics.RectF? = null, held: Boolean = false) : Screen(host) {
+                   private val grow: android.graphics.RectF? = null, held: Boolean = false, startName: String = "") : Screen(host) {
 
     private val d = resources.displayMetrics.density
 
@@ -59,7 +59,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private var downY = 0f
     private var vt: android.view.VelocityTracker? = null
     private val original: Item? = id?.let { Session.data?.byId(it) }
-    private val draft: Item = restored ?: original?.copy() ?: Item(kind = startKind, login = if (startKind == Kind.LOGIN) Login() else null)
+    private val draft: Item = restored ?: original?.copy() ?: Item(kind = startKind, name = startName, login = if (startKind == Kind.LOGIN) Login() else null)
     private val originalJson = (original ?: Item(id = draft.id, kind = startKind, created = draft.created, login = if (startKind == Kind.LOGIN) Login() else null)).toJson().toString()
     private val page = Page(context, bottomAlign = true)
     private val form = Ui.vbox(context)
