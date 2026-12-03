@@ -302,6 +302,9 @@ class Lens(private val density: Float, accent: Int? = null) : Drawable() {
         set(v) { field = v; builtH = -1; invalidateSelf() }
     var lit = 0f
         set(v) { if (v != field) { field = v; invalidateSelf() } }
+    /** How strongly it's tinted (0 to 1): a hold pill rests quiet and deepens as you hold. */
+    var tint = 1f
+        set(v) { if (v != field) { field = v; invalidateSelf() } }
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
     private val wash = Paint(Paint.ANTI_ALIAS_FLAG)
     private val grain = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = Glass.noise(); alpha = 14 }
@@ -320,7 +323,7 @@ class Lens(private val density: Float, accent: Int? = null) : Drawable() {
         // A touch lighter than what's behind, as the search bar is a touch darker.
         bg.color = Retro.withAlpha(Retro.INK, 0.07f)
         if (a != null) wash.shader = android.graphics.LinearGradient(0f, top, 0f, top + h,
-            intArrayOf(Retro.withAlpha(a, 0.44f), Retro.withAlpha(a, 0.22f)), null, Shader.TileMode.CLAMP)
+            intArrayOf(Retro.withAlpha(a, 0.5f), Retro.withAlpha(a, 0.27f)), null, Shader.TileMode.CLAMP)
         sheen.shader = android.graphics.LinearGradient(0f, top, 0f, top + h * 0.6f,
             intArrayOf(Retro.withAlpha(Color.WHITE, if (a != null) 0.13f else 0.08f), clear), null, Shader.TileMode.CLAMP)
         val edge = if (a != null) Retro.blend(a, Color.WHITE, 0.35f) else Retro.INK
@@ -337,7 +340,10 @@ class Lens(private val density: Float, accent: Int? = null) : Drawable() {
         r.inset(density / 2f, density / 2f)
         val rr = r.height() / 2f
         c.drawRoundRect(r, rr, rr, bg)
-        if (accent != null) c.drawRoundRect(r, rr, rr, wash)
+        if (accent != null) {
+            wash.alpha = (255 * tint.coerceIn(0f, 1f)).toInt()
+            c.drawRoundRect(r, rr, rr, wash)
+        }
         c.drawRoundRect(r, rr, rr, grain)
         if (lit > 0.004f) {
             glow.alpha = (255 * 0.12f * lit.coerceIn(0f, 1f)).toInt()

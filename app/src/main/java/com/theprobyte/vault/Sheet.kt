@@ -326,7 +326,7 @@ open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLay
 class HoldPill(ctx: Context, text: String, private val accent: Int, private val ms: Long, private val note: (String) -> Unit,
                private val onArmed: () -> Unit) : TextView(ctx) {
     private val d = resources.displayMetrics.density
-    private val lens = Lens(d, accent)
+    private val lens = Lens(d, accent).apply { tint = 0.4f }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -378,6 +378,7 @@ class HoldPill(ctx: Context, text: String, private val accent: Int, private val 
     private fun show(v: Float) {
         k = v
         lens.lit = v
+        lens.tint = 0.4f + 0.6f * v
         invalidate()
     }
 
