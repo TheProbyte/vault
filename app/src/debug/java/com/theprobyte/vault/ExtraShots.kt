@@ -8,6 +8,8 @@ object ExtraShots {
             "health" -> { list(); a.push(HealthScreen(a)) }
             "folders" -> { list(); a.push(FoldersScreen(a)) }
             "chrome" -> { list(); a.push(ChromeSetupScreen(a)) }
+            // Two rows part-way through a swipe: one just started, one far enough to copy.
+            "swipe" -> { val l = list(); l.postDelayed({ l.demoSwipe() }, 700) }
             "search" -> { val l = list(); l.postDelayed({ l.demoSearch("bnk") }, 500) }
             "select" -> { val l = list(); l.postDelayed({ Session.data?.live()?.take(3)?.forEach { l.demoSelect(it) } }, 500) }
             "backup" -> { list(); a.push(SettingsPageScreen(a, SettingsPage.BACKUP)) }

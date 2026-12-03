@@ -660,6 +660,13 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     /** Picks an item, as "Select" then taps would (for screenshots). */
     fun demoSelect(item: Item) { if (selected.isEmpty()) startSelect(item) else if (item.id !in selected) toggle(item) }
 
+    /** For the screenshots: two rows held part-way through a swipe, one each way (one far enough to count). */
+    fun demoSwipe() {
+        val live = Session.data?.live()?.filter { it.login != null } ?: return
+        rows.demoSwipe(live.getOrNull(1)?.id, 70f)
+        rows.demoSwipe(live.getOrNull(3)?.id, -120f)
+    }
+
     /** Opens the hold ring on a row in the lower part of the list, as a hold would (for screenshots). */
     fun demoRing() {
         val item = Session.data?.live()?.firstOrNull { it.login?.totp?.isNotEmpty() == true } ?: return
@@ -975,7 +982,7 @@ class RowsView(ctx: Context) : View(ctx) {
     private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.MUSTARD; strokeWidth = 1.4f * d }
     private val swipePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val swipeInk = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val swipeText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textSize = 14f * d }
+    private val swipeText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textSize = 11.5f * d; letterSpacing = 0.02f }
     private val clipPath = Path()
     private val clip = Rect()
     private val rf = RectF()
@@ -1267,8 +1274,8 @@ class RowsView(ctx: Context) : View(ctx) {
             c.drawRoundRect(pillRect, 12 * d, 12 * d, pillRim)
             c.drawText(label, 13 * d, top + headerH - 14 * d, headPaint)
         } else {
-            val offset = if (i >= 0 && i == swipeRow) spring.value else 0f
-            if (offset != 0f) drawSwipeUnder(c, top, offset)
+            val offset = if (i >= 0 && i == swipeRow) spring.value else demoSwipes[i] ?: 0f
+            if (offset != 0f) drawSwipeUnder(c, top, offset, if (i == swipeRow) armSpring.value else if (abs(offset) >= threshold) 1f else 0f)
             c.save()
             c.translate(offset, 0f)
             drawRow(c, i, e.item!!, top)
@@ -1425,31 +1432,42 @@ class RowsView(ctx: Context) : View(ctx) {
         c.restore()
     }
 
-    /** What's behind a row as it's swiped: what letting go will copy, lit up once it counts. */
-    private fun drawSwipeUnder(c: Canvas, top: Float, offset: Float) {
+    /**
+     * What a swipe opens up beside the row: a pill in the gap it leaves (never under the row's own
+     * words), with the key or the person and what letting go will copy. It lights up once it counts.
+     */
+    private fun drawSwipeUnder(c: Canvas, top: Float, offset: Float, arm: Float) {
         val right = offset > 0
+        val gap = abs(offset) - 10 * d
+        if (gap <= 2 * d) return
         val k = (abs(offset) / threshold).coerceIn(0f, 1f)
-        val a = armSpring.value.coerceIn(0f, 1f)
+        val a = arm.coerceIn(0f, 1f)
         val accent = if (right) Retro.MUSTARD else Retro.TEAL
-        rf.set(0f, top + 3 * d, width.toFloat(), top + rowH - 3 * d)
+        val l = if (right) 4 * d else width - 4 * d - gap
+        rf.set(l, top + 6 * d, l + gap, top + rowH - 6 * d)
+        val radius = minOf(18 * d, gap / 2f)
         // The colour fills in as you drag, and floods smoothly once it counts.
-        swipePaint.color = Retro.blend(Retro.blend(Retro.CHIP, Retro.withAlpha(accent, 0.35f), k), Retro.withAlpha(accent, 0.9f), a)
-        c.drawRoundRect(rf, 18 * d, 18 * d, swipePaint)
-        val ink = Retro.withAlpha(Retro.blend(Retro.INK, Retro.BG, a), (k * 1.6f).coerceAtMost(1f))
-        swipeInk.color = ink; swipeInk.strokeWidth = 2.1f * d
-        swipeText.color = ink
-        val label = if (right) "Copy password" else "Copy username"
+        swipePaint.color = Retro.blend(Retro.blend(Retro.CHIP, Retro.withAlpha(accent, 0.32f), k), Retro.withAlpha(accent, 0.92f), a)
+        c.drawRoundRect(rf, radius, radius, swipePaint)
+        val ink = Retro.blend(Retro.blend(Retro.INK, accent, 0.25f * k), Retro.BG, a)
+        val cx = rf.centerX()
         val cy = top + rowH / 2f
-        val g = 18 * d * (0.85f + 0.15f * a)
-        if (right) {
-            Glyphs.draw(c, Glyphs.G.KEY, 28 * d, cy, g, swipeInk)
-            swipeText.textAlign = Paint.Align.LEFT
-            c.drawText(label, 48 * d, cy + 5 * d, swipeText)
-        } else {
-            Glyphs.draw(c, Glyphs.G.USER, width - 28 * d, cy, g, swipeInk)
-            swipeText.textAlign = Paint.Align.RIGHT
-            c.drawText(label, width - 48 * d, cy + 5 * d, swipeText)
+        // The glyph comes in first; the word under it once there's room for it.
+        val glyphIn = ((gap - 18 * d) / (22 * d)).coerceIn(0f, 1f)
+        val wordIn = ((gap - 58 * d) / (22 * d)).coerceIn(0f, 1f)
+        c.save()
+        c.clipRect(rf)
+        val lift = 8 * d * wordIn
+        swipeInk.color = Retro.withAlpha(ink, glyphIn)
+        swipeInk.strokeWidth = 2.1f * d
+        val g = 18 * d * (0.8f + 0.2f * glyphIn) * (1f + 0.08f * a)
+        Glyphs.draw(c, if (right) Glyphs.G.KEY else Glyphs.G.USER, cx, cy - lift, g, swipeInk)
+        if (wordIn > 0f) {
+            swipeText.color = Retro.withAlpha(ink, wordIn)
+            swipeText.textAlign = Paint.Align.CENTER
+            c.drawText(if (right) "Password" else "Username", cx, cy + 15 * d + 4 * d * (1f - wordIn), swipeText)
         }
+        c.restore()
     }
 
     // ---- Touch: tap, hold, and swipe ----
@@ -1574,6 +1592,16 @@ class RowsView(ctx: Context) : View(ctx) {
 
     private fun clearPress() {
         if (pressed >= 0) { pressed = -1; invalidate() }
+    }
+
+    // For the screenshots: rows held part-way through a swipe ([offset] in dp; negative is leftwards; far enough counts).
+    private val demoSwipes = HashMap<Int, Float>()
+
+    fun demoSwipe(id: String?, offset: Float) {
+        val i = entries.indexOfFirst { it.item?.id == id }
+        if (i < 0) return
+        demoSwipes[i] = offset * d
+        invalidate()
     }
 }
 
