@@ -67,6 +67,20 @@ object DebugHooks {
                 dt.postDelayed({ dt.demoEdit() }, 900)
                 dt.postDelayed({ (a.top() as? EditorScreen)?.demoAt(0.45f) }, 1500)
             }
+            // Swiping up on the item page: the editor grows under the thumb. Swiping down in it: it folds back.
+            "edit_swipe" -> {
+                list()
+                val dt = DetailScreen(a, loginWithCode().id)
+                a.push(dt)
+                dt.postDelayed({ dt.demoRaise(0.35f) }, 900)
+            }
+            "edit_sink" -> {
+                list()
+                val dt = DetailScreen(a, loginWithCode().id)
+                a.push(dt)
+                dt.postDelayed({ dt.demoEdit() }, 900)
+                dt.postDelayed({ (a.top() as? EditorScreen)?.demoSink(dt.height * 0.25f) }, 1700)
+            }
             "copied" -> {
                 list()
                 val dt = DetailScreen(a, Session.data!!.live().first { it.name == "Bike Share" }.id)

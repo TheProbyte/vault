@@ -28,7 +28,7 @@ import android.widget.TextView
  */
 @SuppressLint("ViewConstructor")
 class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind, private val restored: Item? = null,
-                   private val grow: android.graphics.RectF? = null) : Screen(host) {
+                   private val grow: android.graphics.RectF? = null, held: Boolean = false) : Screen(host) {
 
     private val d = resources.displayMetrics.density
 
@@ -42,6 +42,20 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private var pull = 0f
     private var lean = 0f
     private var leaving = false
+    /** Swiped up from the item page: how far your thumb has it open (it stays there until you let go). */
+    var followed = 0f
+        private set
+    private var holding = held
+    private var drawnYet = false
+    private var letGo: (() -> Unit)? = null
+    /** Swiping down: how far, and the touch that goes with it. */
+    private var sinking = false
+    private var sink = 0f
+    private var sinkRun: Motion.Runner? = null
+    private val slop = android.view.ViewConfiguration.get(host).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var vt: android.view.VelocityTracker? = null
     private val original: Item? = id?.let { Session.data?.byId(it) }
     private val draft: Item = restored ?: original?.copy() ?: Item(kind = startKind, login = if (startKind == Kind.LOGIN) Login() else null)
     private val originalJson = (original ?: Item(id = draft.id, kind = startKind, created = draft.created, login = if (startKind == Kind.LOGIN) Login() else null)).toJson().toString()
@@ -127,10 +141,15 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
                         t.getLocationOnScreen(at)
                         shift = from - at[1]
                     }
-                    opening.snap(0f)
+                    opening.snap(if (holding) followed else 0f)
                     frame()
-                    opening.to(1f)
-                    openRun = Motion.run(this@EditorScreen, opening, { frame() })
+                    drawnYet = true
+                    if (!holding) {
+                        opening.to(1f)
+                        openRun = Motion.run(this@EditorScreen, opening, { frame() })
+                    }
+                    letGo?.invoke()
+                    letGo = null
                     return true
                 }
             })
@@ -174,6 +193,105 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         scaleY = s
         translationX = lean
     }
+
+    /** Swiped up from the item page: it turns [k] of the way (0 to 1), right under your thumb. */
+    fun follow(k: Float) {
+        followed = k
+        if (!drawnYet || leaving) return
+        openRun?.cancel()
+        opening.snap(k)
+        frame()
+    }
+
+    /** Let go of a swipe up: it opens the rest of the way ([open]), carrying on at [speed], or folds back into the item page. */
+    fun release(open: Boolean, speed: Float) {
+        if (!drawnYet) { letGo = { release(open, speed) }; return }
+        holding = false
+        if (leaving) return
+        if (!open) { if (host.top() === this) host.pop(); return }
+        openRun?.cancel()
+        opening = Motion.sheet(0f)
+        opening.snap(followed, speed.coerceIn(-8f, 8f))
+        opening.to(1f)
+        openRun = Motion.run(this, opening, { frame() })
+    }
+
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        if (leaving || holding || sheet != null || host.top() !== this) return false
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.x; downY = e.y; sinking = false
+                vt?.recycle()
+                vt = android.view.VelocityTracker.obtain().also { it.addMovement(e) }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                vt?.addMovement(e)
+                val dy = e.y - downY
+                // Swiping down, with nothing above to scroll back to: done editing.
+                if (dy > slop && dy > kotlin.math.abs(e.x - downX) * 1.3f && !page.scroll.canScrollVertically(-1)) {
+                    sinking = true
+                    downY = e.y
+                    sink = 0f
+                    sinkRun?.cancel()
+                    openRun?.cancel()
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!sinking) return super.onTouchEvent(e)
+        vt?.addMovement(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> { sink = (e.y - downY).coerceAtLeast(0f); sunk() }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                sinking = false
+                vt?.computeCurrentVelocity(1000)
+                val vy = vt?.yVelocity ?: 0f
+                vt?.recycle()
+                vt = null
+                if (e.actionMasked == MotionEvent.ACTION_UP && (sink > 110 * d || vy > 900 * d) && vy > -600 * d) finish() else sinkBack()
+            }
+        }
+        return true
+    }
+
+    /** Swiping down: grown from the item page, it folds back into it as you go; risen from the list, it follows your thumb down. */
+    private fun sunk() {
+        if (glass) {
+            opening.snap(1f - (sink / (height * 0.45f)).coerceIn(0f, 0.85f))
+            frame()
+        } else translationY = sink
+    }
+
+    private fun sinkBack() {
+        sinkRun?.cancel()
+        if (glass) {
+            opening = Motion.sheet(opening.value)
+            opening.to(1f)
+            openRun = Motion.run(this, opening, { frame() })
+        } else {
+            val s = Motion.sheet(translationY)
+            s.to(0f)
+            sinkRun = Motion.run(this, s, { v -> translationY = v })
+        }
+    }
+
+    /** Swiped down: done. Saved if anything changed, then back where it came from. */
+    private fun finish() {
+        readInto(draft)
+        if (draft.toJson().toString() == originalJson) { host.hideKeyboard(); host.pop(); return }
+        save()
+        // Couldn't save (it says why): it stays open, with your changes.
+        if (!saved) sinkBack()
+    }
+
+    /** For the screenshots: swiped [px] down, thumb still down. */
+    fun demoSink(px: Float) { openRun?.cancel(); sink = px; sunk() }
 
     /** For the screenshots: held part-way turned ([p] 0 to 1). */
     fun demoAt(p: Float) { openRun?.cancel(); opening.snap(p); frame() }

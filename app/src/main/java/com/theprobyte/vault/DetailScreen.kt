@@ -64,6 +64,9 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     private var downY = 0f
     private var downAt = 0L
     private var dragging = false
+    /** Swiping up: the editor grows out of this page under your thumb. */
+    private var raising: EditorScreen? = null
+    private var raisingNow = false
     private var vt: android.view.VelocityTracker? = null
 
     init {
@@ -245,7 +248,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         } else bar.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
         val kindNow = it.kind
         // Edit grows the frosted dock up into the editor, over this page.
-        bar.addView(RoundButton(context, Glyphs.G.EDIT) { host.push(EditorScreen(host, id, kindNow, grow = dockRect())) }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = (10 * d).toInt() })
+        bar.addView(RoundButton(context, Glyphs.G.EDIT) { edit() }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = (10 * d).toInt() })
         val more = RoundButton(context, Glyphs.G.MORE) { v -> openMore(v) }
         Hold.attach(more) { x, y -> moreRing(x, y) }
         bar.addView(more)
@@ -420,8 +423,17 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         })
     }
 
+    /** Edit grows the frosted dock up into the editor, over this page ([held]: under your thumb, as you swipe up). */
+    private fun edit(held: Boolean = false): EditorScreen? {
+        val kind = Session.data?.byId(id)?.kind ?: return null
+        return EditorScreen(host, id, kind, grow = dockRect(), held = held).also { host.push(it) }
+    }
+
     /** For the screenshots: Edit, as if the pencil were tapped. */
-    fun demoEdit() = host.push(EditorScreen(host, id, Session.data?.byId(id)?.kind ?: Kind.LOGIN, grow = dockRect()))
+    fun demoEdit() = edit()
+
+    /** For the screenshots: swiped [k] of the way up into the editor, thumb still down. */
+    fun demoRaise(k: Float) { (raising ?: edit(held = true).also { raising = it })?.follow(k) }
 
     /** For the screenshots: held part-way open over the list ([p] 0 to 1). */
     fun demoAt(p: Float) { presenceRun?.cancel(); presence.snap(p); frame() }
@@ -448,35 +460,72 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     }
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
-        if (!glass || leaving || ring != null || menu != null) return false
+        if (leaving || ring != null || menu != null || host.top() !== this) return false
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downX = e.x; downY = e.y; downAt = e.eventTime; dragging = false
+                downX = e.x; downY = e.y; downAt = e.eventTime; dragging = false; raisingNow = false
                 vt?.recycle()
                 vt = android.view.VelocityTracker.obtain().also { it.addMovement(e) }
             }
             MotionEvent.ACTION_MOVE -> {
                 vt?.addMovement(e)
                 val dy = e.y - downY
+                val upright = abs(dy) > abs(e.x - downX) * 1.3f
                 // Swiping down, when there's nothing above to scroll back to, pulls the page away.
-                if (dy > slop && dy > abs(e.x - downX) * 1.3f && !page.scroll.canScrollVertically(-1)) {
+                if (glass && dy > slop && upright && !page.scroll.canScrollVertically(-1)) {
                     dragging = true
                     downY = e.y
                     pullRun?.cancel()
                     parent?.requestDisallowInterceptTouchEvent(true)
                     return true
                 }
+                // Swiping up, with nothing further down to scroll to, starts editing.
+                if (dy < -slop && upright && !page.scroll.canScrollVertically(1) && Session.data?.byId(id) != null) {
+                    raisingNow = true
+                    downY = e.y
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
             }
             MotionEvent.ACTION_UP -> {
                 val tap = abs(e.x - downX) < slop && abs(e.y - downY) < slop && e.eventTime - downAt < 400
-                if (tap && aboveHeader(e.y)) { host.pop(); return true }
+                if (glass && tap && aboveHeader(e.y)) { host.pop(); return true }
             }
         }
         return false
     }
 
+    /** Swiping up: how far along the editor is, for how far your thumb has gone (all the way at 40% of the screen). */
+    private fun raise(e: MotionEvent) {
+        val up = (downY - e.y).coerceAtLeast(0f)
+        val k = (up / (height * 0.4f)).coerceIn(0f, 1f)
+        val ed = raising ?: (if (up > 0f) edit(held = true).also { raising = it } else null) ?: return
+        ed.follow(k)
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (raisingNow) {
+            vt?.addMovement(e)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_MOVE -> raise(e)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    raisingNow = false
+                    vt?.computeCurrentVelocity(1000)
+                    val vy = vt?.yVelocity ?: 0f
+                    vt?.recycle()
+                    vt = null
+                    val ed = raising
+                    raising = null
+                    if (ed != null) {
+                        // Far enough, or flicked: it opens the rest of the way. Otherwise it folds back.
+                        val go = e.actionMasked == MotionEvent.ACTION_UP && (ed.followed > 0.25f || vy < -900 * d) && vy < 600 * d
+                        ed.release(go, -vy / (height * 0.4f))
+                    }
+                }
+            }
+            return true
+        }
         if (!glass) return super.onTouchEvent(e)
         if (!dragging || leaving) return true
         vt?.addMovement(e)
