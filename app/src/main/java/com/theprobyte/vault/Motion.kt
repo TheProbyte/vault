@@ -25,6 +25,11 @@ object Motion {
     /** A sheet rising into place: quick, with only a breath of overshoot. */
     fun sheet(v: Float = 0f) = Spring(v, 340f, 0.84f)
 
+    /** The phone's animation speed (Developer options, or Remove animations in Accessibility): 0 means off. */
+    val scale: Float get() = android.animation.ValueAnimator.getDurationScale()
+    /** False when the phone asks for no animations: things then go straight to where they end up. */
+    val on: Boolean get() = scale > 0f
+
     /** A spring being run frame by frame on a view; [cancel] stops it where it is. */
     class Runner { var cancelled = false; fun cancel() { cancelled = true } }
 
@@ -44,14 +49,18 @@ object Motion {
         return r
     }
 
-    /** Frame timing for Canvas views: seconds since the last frame, kept sane after a pause. */
+    /**
+     * Frame timing for Canvas views: seconds since the last frame, kept sane after a pause, and
+     * following the phone's animation speed, so springs slow down, speed up or land at once with it.
+     */
     class Clock {
         private var last = 0L
         fun dt(): Float {
             val now = System.nanoTime()
             val dt = if (last == 0L) 1f / 60f else ((now - last) / 1e9f).coerceIn(0f, 0.05f)
             last = now
-            return dt
+            val s = scale
+            return if (s <= 0f) 1f else dt / s
         }
         fun rest() { last = 0L }
         val nowMs get() = System.nanoTime() / 1_000_000
