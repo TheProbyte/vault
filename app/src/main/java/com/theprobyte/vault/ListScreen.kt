@@ -263,7 +263,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         AppIcons.warm(context) { rows.invalidate() }
         if (reveal && !revealed) {
             revealed = true
-            Motion.develop(page, 520L)
+            Motion.develop(page, 440L)
             rows.cascade()
         }
         if (seen != Session.version) {

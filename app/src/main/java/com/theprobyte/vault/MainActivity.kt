@@ -318,8 +318,9 @@ class MainActivity : Activity() {
         var gone = false
         val remove = { if (!gone) { gone = true; stage.removeView(door) } }
         android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 440
-            interpolator = DecelerateInterpolator(1.5f)
+            // Quick: you see it every time you open Vault.
+            duration = 360
+            interpolator = DecelerateInterpolator(1.6f)
             addUpdateListener {
                 val f = it.animatedValue as Float
                 door.alpha = 1f - f
