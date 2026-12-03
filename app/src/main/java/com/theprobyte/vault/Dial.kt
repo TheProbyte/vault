@@ -20,6 +20,11 @@ import kotlin.math.sin
 class Dial(ctx: Context) : View(ctx) {
     enum class Mode { IDLE, BUSY, LEVEL, TOTP }
 
+    private companion object {
+        /** How fast it spins while working, in degrees a second. */
+        const val SPIN = 150f
+    }
+
     private val d = resources.displayMetrics.density
     private val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
@@ -36,8 +41,22 @@ class Dial(ctx: Context) : View(ctx) {
     private var spinStart = 0L
     private var totpSec = 0L
 
+    /** 1 while it spins (working on it); it fades rather than vanishing when the spin stops. */
+    private val busyGlow = Motion.settle()
+
     var mode = Mode.IDLE
-        set(v) { field = v; if (v == Mode.BUSY) spinStart = System.nanoTime(); invalidate() }
+        set(v) {
+            if (field == Mode.BUSY && v != Mode.BUSY) {
+                // The spin hands over to the spring where it is, still moving, so nothing jumps back.
+                val spun = ((System.nanoTime() - spinStart) / 1e9f) * SPIN
+                turn.snap(turn.value + spun, SPIN)
+                busyGlow.to(0f)
+                clock.rest()
+            }
+            if (v == Mode.BUSY && field != Mode.BUSY) { spinStart = System.nanoTime(); busyGlow.to(1f); clock.rest() }
+            field = v
+            invalidate()
+        }
     /** What sits in the middle: a keyhole, a glyph, or nothing. */
     var glyph: Glyphs.G? = null
     var keyhole = false
@@ -66,12 +85,14 @@ class Dial(ctx: Context) : View(ctx) {
      * carries straight on into the list.
      */
     fun open(after: () -> Unit) {
+        // Straight from spinning (the fingerprint or password just passed), the turn carries the spin on.
+        val spinning = mode == Mode.BUSY
         mode = Mode.IDLE
         val now = System.nanoTime() / 1_000_000
         val lead = if (bolts) 120L else 0L
         if (bolts) { boltOut.to(0f); Buzz.buzz(this, Buzz.Kind.LONG) }
         unlock.to(1f, delayMs = lead / 2, now = now)
-        turn.to(turn.target + 120f, delayMs = lead, now = now)
+        turn.to(turn.target + 120f, delayMs = if (spinning) 0L else lead, now = now)
         postDelayed({ flash = 0f; flashAt = System.nanoTime(); Motion.ripple(this, 3, 40) }, lead)
         clock.rest()
         postDelayed({ Buzz.buzz(this, Buzz.Kind.CONFIRM) }, 140 + lead)
@@ -86,6 +107,8 @@ class Dial(ctx: Context) : View(ctx) {
         moving = levelSpring.step(dt, now / 1_000_000) || moving
         moving = boltOut.step(dt, now / 1_000_000) || moving
         moving = unlock.step(dt, now / 1_000_000) || moving
+        moving = busyGlow.step(dt, now / 1_000_000) || moving
+        val glowK = busyGlow.value.coerceIn(0f, 1f)
 
         val cx = width / 2f
         val cy = height / 2f
@@ -97,7 +120,7 @@ class Dial(ctx: Context) : View(ctx) {
 
         var angle = turn.value
         if (mode == Mode.BUSY) {
-            angle += ((now - spinStart) / 1e9f) * 150f
+            angle += ((now - spinStart) / 1e9f) * SPIN
             moving = true
         }
         val t = totp
@@ -126,7 +149,7 @@ class Dial(ctx: Context) : View(ctx) {
             if (deg > 180f) deg -= 360f
             val near = (1f - kotlin.math.abs(deg) / 40f).coerceIn(0f, 1f)
             var col = Retro.withAlpha(Retro.INK, if (long) 0.42f else 0.2f)
-            if (mode == Mode.BUSY) col = Retro.blend(col, accent, near)
+            if (glowK > 0.005f && (mode == Mode.BUSY || mode == Mode.IDLE)) col = Retro.blend(col, accent, near * glowK)
             if (flash >= 0f) {
                 // A wave of light running out from the notch round both sides.
                 val wave = kotlin.math.abs(deg) / 180f
@@ -167,11 +190,10 @@ class Dial(ctx: Context) : View(ctx) {
                 track.color = if (left < 6) Retro.BRICK else accent
                 c.drawArc(rf, -90f, 360f * (left / t.period), false, track)
             }
-            Mode.BUSY -> {
-                track.color = Retro.withAlpha(accent, 0.8f)
+            Mode.BUSY, Mode.IDLE -> if (glowK > 0.005f) {
+                track.color = Retro.withAlpha(accent, 0.8f * glowK)
                 c.drawArc(rf, angle * 2f - 90f, 70f, false, track)
             }
-            Mode.IDLE -> {}
         }
 
         // The notch at the top.

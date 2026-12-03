@@ -28,10 +28,11 @@ class Spring(
         }
     }
 
-    fun snap(v: Float) {
+    /** Puts it at [v] (moving at [speed] per second, which it then settles from). */
+    fun snap(v: Float, speed: Float = 0f) {
         value = v
         target = v
-        velocity = 0f
+        velocity = speed
         pending = Float.NaN
     }
 

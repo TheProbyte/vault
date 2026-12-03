@@ -183,16 +183,32 @@ class UnlockScreen(host: MainActivity) : Screen(host), DoorScreen {
         error.text = ""
         dial.mode = Dial.Mode.BUSY
         host.fingerprint("Unlock Vault", c, { ok ->
-            try {
-                Session.unlockWithBio(context, ok)
-            } catch (e: VaultFile.Damaged) {
-                dial.mode = Dial.Mode.IDLE
-                error.text = "This vault is damaged. Restore from a backup."
-            } catch (e: Exception) {
-                dial.mode = Dial.Mode.IDLE
-                error.text = "Couldn't unlock with fingerprint. Use your password."
-                openPanel()
-            }
+            // The vault opens off the main thread, so the dial keeps turning smoothly while it does and
+            // glides on into opening.
+            busy = true
+            val app = context.applicationContext
+            Thread {
+                var fail: String? = null
+                var damaged = false
+                try {
+                    Session.unlockWithBio(app, ok)
+                } catch (e: VaultFile.Damaged) {
+                    damaged = true
+                } catch (e: Exception) {
+                    fail = "Couldn't unlock with fingerprint. Use your password."
+                }
+                post {
+                    busy = false
+                    if (damaged) {
+                        dial.mode = Dial.Mode.IDLE
+                        error.text = "This vault is damaged. Restore from a backup."
+                    } else if (fail != null) {
+                        dial.mode = Dial.Mode.IDLE
+                        error.text = fail
+                        openPanel()
+                    }
+                }
+            }.start()
         }, { msg ->
             dial.mode = Dial.Mode.IDLE
             if (msg != null) {
@@ -254,7 +270,6 @@ class UnlockScreen(host: MainActivity) : Screen(host), DoorScreen {
 
     override fun opened(after: () -> Unit) {
         host.hideKeyboard()
-        dial.mode = Dial.Mode.IDLE
         dial.accent = Retro.MUSTARD
         dial.open(after)
     }

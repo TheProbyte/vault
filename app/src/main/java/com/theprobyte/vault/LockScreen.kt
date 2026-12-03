@@ -152,13 +152,24 @@ class LockScreen(host: MainActivity, private val mode: Mode, private val backup:
             return
         }
         host.fingerprint("Unlock Vault", c, { ok ->
-            try {
-                Session.unlockWithBio(context, ok)
-            } catch (e: VaultFile.Damaged) {
-                error.text = "This vault is damaged. Restore from a backup."
-            } catch (e: Exception) {
-                error.text = "Couldn't unlock with fingerprint. Use your password."
-            }
+            // Opened off the main thread, so the dial's opening isn't held up.
+            busy = true
+            dial.mode = Dial.Mode.BUSY
+            val app = context.applicationContext
+            Thread {
+                val fail = try {
+                    Session.unlockWithBio(app, ok)
+                    null
+                } catch (e: VaultFile.Damaged) {
+                    "This vault is damaged. Restore from a backup."
+                } catch (e: Exception) {
+                    "Couldn't unlock with fingerprint. Use your password."
+                }
+                post {
+                    busy = false
+                    if (fail != null) { dial.mode = Dial.Mode.IDLE; error.text = fail }
+                }
+            }.start()
         }, { msg ->
             if (msg != null) error.text = msg
             host.showKeyboard(pw)
