@@ -13,6 +13,7 @@ object DebugHooks {
         a.hideKeyboard()
         a.undo.dismiss()
         IconStyle.now = VaultApp.prefs(a).iconStyle
+        IconShape.now = VaultApp.prefs(a).iconShape
         Retro.applyRing(if (VaultApp.prefs(a).wallColors) WallPalette.read(a) else null)
         Retro.pureBlack(VaultApp.prefs(a).pureBlack)
         Fonts.init(a)
@@ -93,13 +94,33 @@ object DebugHooks {
             // Settings › Look › Font: the item page in Retro, the list in Thin (just for the picture).
             "font_retro" -> { Fonts.init(a, 1); list(); a.push(DetailScreen(a, loginWithCode().id)) }
             "font_thin" -> { Fonts.init(a, 4); list() }
-            // The list in each of Settings › Icon colours' styles (just for the picture; nothing is saved).
-            "icons_theme" -> { IconStyle.now = IconStyle.THEME; list() }
-            "icons_soft" -> { IconStyle.now = IconStyle.SOFT; list() }
-            "icons_mono" -> { IconStyle.now = IconStyle.MONO; list() }
+            // The list in each of Settings › Look › Icons' styles, with a few of the phone's own apps
+            // among the demo logins (just for the picture; nothing is saved).
+            "icons_original" -> { demo(); withApps(); list() }
+            "icons_theme" -> { demo(); withApps(); IconStyle.now = IconStyle.THEME; list() }
+            "icons_glass" -> { demo(); withApps(); IconStyle.now = IconStyle.GLASS; list() }
+            "icons_mono" -> { demo(); withApps(); IconStyle.now = IconStyle.MONO; list() }
+            "icons_duotone" -> { demo(); withApps(); IconStyle.now = IconStyle.DUOTONE; list() }
+            "icons_letters" -> { demo(); withApps(); IconStyle.now = IconStyle.LETTERS; list() }
+            "icons_round" -> { demo(); withApps(); IconStyle.now = IconStyle.GLASS; IconShape.now = IconShape.ROUND; list() }
+            "settings_icons" -> { demo(); withApps(); IconStyle.now = IconStyle.GLASS; list(); a.push(SettingsPageScreen(a, SettingsPage.LOOK, "icons")) }
             "settings_security" -> { list(); a.push(SettingsPageScreen(a, SettingsPage.SECURITY)) }
             "trash" -> { list(); a.push(TrashScreen(a)) }
             else -> extraShot(a, shot)
+        }
+    }
+
+    /**
+     * Logins for apps the test phone has (its clock, contacts, settings, files, camera), named to sit at
+     * the top of the list, so the icon styles show real app icons next to the logos and letters.
+     */
+    private fun withApps() {
+        val d = Session.data ?: return
+        if (d.items.any { it.name == "Alarms" }) return
+        listOf("Alarms" to "com.android.deskclock", "Address Book" to "com.android.contacts", "Android Settings" to "com.android.settings",
+            "Archive Files" to "com.android.documentsui", "Album Camera" to "com.android.camera2").forEach { (name, pkg) ->
+            val pw = Generator.characters(Generator.Options(useWords = false, length = 18))
+            d.items.add(Item(name = name, login = Login("sam", pw).apply { uris.add(LoginUri("androidapp://$pkg")) }))
         }
     }
 

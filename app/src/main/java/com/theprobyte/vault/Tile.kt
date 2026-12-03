@@ -15,16 +15,23 @@ import android.view.View
  * list comes from real logos and the icons you make.
  */
 /**
- * How icons are coloured (Settings › Icon colours): their own colours; in theme (each moved to the
- * nearest of Vault's colours, so they still differ but sit with the app); soft (the mark in that
- * colour on frosted glass); or mono (cream marks on frosted glass, pictures in warm grey).
+ * How icons look (Settings › Look › Icons), as in Bloom:
+ * - Original: as they come (brand colours, the apps' real icons).
+ * - In theme: the same, each colour moved to the nearest of Vault's.
+ * - Glass: every tile frosted glass with one mark on it, all the same size, in its own colour: a
+ *   logo's shape, an app's themed icon (or a mark made from its icon), your icon's words, the letter.
+ * - Mono: the same marks, all in cream.
+ * - Duotone: every tile in two tones of its colour, real icons and pictures included (Bloom's retro duotone).
+ * - Letters: just the first letter, on glass.
  */
 object IconStyle {
     const val ORIGINAL = 0
     const val THEME = 1
-    const val SOFT = 2
+    const val GLASS = 2
     const val MONO = 3
-    val NAMES = listOf("Original", "In theme", "Soft", "Mono")
+    const val DUOTONE = 4
+    const val LETTERS = 5
+    val NAMES = listOf("Original", "In theme", "Glass", "Mono", "Duotone", "Letters")
 
     /** The chosen style. */
     var now = ORIGINAL
@@ -55,7 +62,10 @@ object IconStyle {
         return best
     }
 
-    val glassy: Boolean get() = active == SOFT || active == MONO
+    /** Marks on frosted glass (Glass and Mono). */
+    val glassy: Boolean get() = active == GLASS || active == MONO
+    /** Every app icon drawn as its mark, so these styles need marks made. */
+    val wantsMarks: Boolean get() = now == GLASS || now == MONO || now == DUOTONE
 
     /** What a flat logo or made icon is filled with. */
     fun fill(c: Int): Int = if (active == ORIGINAL) c else nearest(c)
@@ -70,20 +80,85 @@ object IconStyle {
         return android.graphics.Color.HSVToColor(other)
     }
 
+    /** Duotone's light tone for something whose colour is [c]: the nearest of Vault's, pale. */
+    fun duoLight(c: Int): Int {
+        var p = nearest(c)
+        if (p == COCOA) p = CREAM
+        android.graphics.Color.colorToHSV(p, other)
+        other[1] = other[1].coerceAtMost(0.5f)
+        other[2] = other[2].coerceAtLeast(0.88f)
+        return android.graphics.Color.HSVToColor(other)
+    }
+
+    /** Duotone's dark tone: the ground, a deep shade of the light one. */
+    fun duoDark(light: Int): Int = Retro.blend(Retro.BG, light, 0.2f)
+
     /** The glow behind an item's page, for an icon whose own colour is [c]. */
-    fun tone(c: Int): Int = when (now) { ORIGINAL -> c; MONO -> Retro.INK; else -> nearest(c) }
+    fun tone(c: Int): Int = when (now) { ORIGINAL -> c; MONO, LETTERS -> Retro.INK; DUOTONE -> duoLight(c); else -> nearest(c) }
 
     private fun matrix(sat: Float, r: Float, g: Float, b: Float) = android.graphics.ColorMatrixColorFilter(
         android.graphics.ColorMatrix().apply { setSaturation(sat); postConcat(android.graphics.ColorMatrix().apply { setScale(r, g, b, 1f) }) })
-    private val filters = arrayOf(null, matrix(0.7f, 1f, 0.96f, 0.88f), matrix(0.4f, 0.9f, 0.85f, 0.77f), matrix(0f, 0.93f, 0.88f, 0.77f))
+    private val themeFilter = matrix(0.7f, 1f, 0.96f, 0.88f)
+    private val glassFilter = matrix(0.4f, 0.9f, 0.85f, 0.77f)
+    private val monoFilter = matrix(0f, 0.93f, 0.88f, 0.77f)
 
     /** Pictures and app icons: warmed and quieted to match. */
-    fun filter(): android.graphics.ColorFilter? = filters[active]
+    fun filter(): android.graphics.ColorFilter? = when (active) {
+        THEME -> themeFilter
+        GLASS -> glassFilter
+        MONO -> monoFilter
+        else -> null
+    }
+
+    private val duos = HashMap<Long, android.graphics.ColorFilter>()
+
+    /** Bloom's duotone: dark parts of a picture become [lo], light parts [hi]. */
+    fun duotone(lo: Int, hi: Int): android.graphics.ColorFilter {
+        val key = (lo.toLong() shl 32) or (hi.toLong() and 0xFFFFFFFFL)
+        duos[key]?.let { return it }
+        if (duos.size > 64) duos.clear()
+        fun ch(v: Int, shift: Int) = ((v shr shift) and 255).toFloat()
+        val rows = FloatArray(20)
+        for ((row, shift) in listOf(0 to 16, 1 to 8, 2 to 0)) {
+            val k = (ch(hi, shift) - ch(lo, shift)) / 255f
+            rows[row * 5 + 0] = 0.299f * k
+            rows[row * 5 + 1] = 0.587f * k
+            rows[row * 5 + 2] = 0.114f * k
+            rows[row * 5 + 4] = ch(lo, shift)
+        }
+        rows[18] = 1f
+        return android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix(rows)).also { duos[key] = it }
+    }
+}
+
+/** The tiles' shape (Settings › Look › Icon shape): rounded squares, circles, or squarer squares. */
+object IconShape {
+    const val ROUNDED = 0
+    const val ROUND = 1
+    const val SQUARE = 2
+    val NAMES = listOf("Rounded", "Round", "Square")
+    var now = ROUNDED
+
+    /** The corner radius for a tile [w] wide. */
+    fun radius(w: Float): Float = w * when (now) { ROUND -> 0.5f; SQUARE -> 0.16f; else -> 0.295f }
+}
+
+/** Fitting a mark into a tile so every mark looks the same size, as in Bloom: by its area, never too wide. */
+object MarkFit {
+    /** The scale that draws a [w]×[h] shape in a tile [tile] wide. */
+    fun scale(w: Float, h: Float, tile: Float): Float {
+        if (w <= 0f || h <= 0f) return 1f
+        val byArea = tile * 0.5f / kotlin.math.sqrt(w * h)
+        val byWidth = tile * 0.68f / maxOf(w, h)
+        return minOf(byArea, byWidth)
+    }
 }
 
 object TileArt {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val letter = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val maskDst = RectF()
     private val clip = Path()
     // Frosted glass, each layer drawn in a 0..1 square and stretched onto the tile: a pale veil
     // (brighter at the top), a soft light in the top corner, fine grain, and a bright rim where light
@@ -105,43 +180,95 @@ object TileArt {
     private val grain = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = Glass.noise(); alpha = 20 }
     private val unit = android.graphics.Matrix()
     private val rimRect = RectF()
+    /** Whether each picture is mostly light (a duotone flips for those), worked out once. */
+    private val lightPics = java.util.WeakHashMap<android.graphics.drawable.Drawable, Boolean>()
 
-    /** [styled] false draws the icon as it is, whatever Settings › Icon colours says (the icon maker's previews). */
+    /** [styled] false draws the icon as it is, whatever Settings › Icons says (the icon maker's previews). */
     fun draw(c: Canvas, r: RectF, item: Item, icon: android.graphics.drawable.Drawable?, density: Float, styled: Boolean = true) {
-        IconStyle.active = if (styled) IconStyle.now else IconStyle.ORIGINAL
+        draw(c, r, item, icon, density, if (styled) IconStyle.now else IconStyle.ORIGINAL)
+    }
+
+    /** As [IconStyle] [style] would draw it (the Look page's preview of each style). */
+    fun draw(c: Canvas, r: RectF, item: Item, icon: android.graphics.drawable.Drawable?, density: Float, style: Int) {
+        IconStyle.active = style
         try { drawTile(c, r, item, icon, density) } finally { IconStyle.active = IconStyle.ORIGINAL }
     }
 
     private fun drawTile(c: Canvas, r: RectF, item: Item, icon: android.graphics.drawable.Drawable?, density: Float) {
-        val radius = r.width() * 0.295f
-        fill.color = Retro.CHIP
-        c.drawRoundRect(r, radius, radius, fill)
-        val flat = icon is LogoDrawable || icon is BadgeDrawable
-        if (icon == null || (flat && IconStyle.glassy)) frost(c, r, radius, density)
-        if (icon != null) {
-            if (!flat) icon.colorFilter = IconStyle.filter()
-            c.save()
-            clip.reset()
-            clip.addRoundRect(r, radius, radius, Path.Direction.CW)
-            c.clipPath(clip)
-            // App icons carry their own margins, so they're drawn a little larger; logos and pictures fill the tile.
-            val pad = if (icon is FlatArt) 0 else (r.width() * 0.09f).toInt()
-            icon.setBounds(r.left.toInt() - pad, r.top.toInt() - pad, r.right.toInt() + pad, r.bottom.toInt() + pad)
-            icon.draw(c)
-            // App icons and pictures are shared with other places (the picture picker): leave them untinted.
-            if (!flat && icon.colorFilter != null) icon.colorFilter = null
-            c.restore()
-            return
+        val radius = IconShape.radius(r.width())
+        val style = IconStyle.active
+        val app = icon as? AppIcon
+        val mark = app?.let { AppMarks.ready(it.pkg) }
+        when {
+            // Letters: every tile its first letter, on glass.
+            icon == null || style == IconStyle.LETTERS -> { glass(c, r, radius, density); letter(c, r, item, Retro.withAlpha(Retro.INK, 0.92f)) }
+            // Glass and mono: one mark on frosted glass. An app without a mark (yet) shows its letter.
+            IconStyle.glassy && icon !is PictureDrawable -> {
+                glass(c, r, radius, density)
+                when {
+                    app == null -> art(c, r, radius, icon, pad = false)
+                    mark?.shape != null -> shape(c, r, mark.shape, IconStyle.mark(mark.tone))
+                    else -> letter(c, r, item, Retro.withAlpha(Retro.INK, 0.92f))
+                }
+            }
+            // Duotone: two tones of its colour. Logos and made icons draw their own; apps and pictures are remapped.
+            style == IconStyle.DUOTONE && (app != null || icon is PictureDrawable) -> {
+                val tone = mark?.tone ?: (icon as? FlatArt)?.tone ?: Retro.INK
+                val hi = IconStyle.duoLight(tone)
+                val lo = IconStyle.duoDark(hi)
+                fill.color = lo
+                c.drawRoundRect(r, radius, radius, fill)
+                val flip = mark?.light ?: lightPics.getOrPut(icon) { AppMarks.isLight(icon) }
+                val filter = if (flip) IconStyle.duotone(hi, lo) else IconStyle.duotone(lo, hi)
+                art(c, r, radius, icon, pad = app != null, filter = filter)
+            }
+            else -> {
+                fill.color = Retro.CHIP
+                c.drawRoundRect(r, radius, radius, fill)
+                val flat = icon is FlatArt && icon !is AppIcon
+                art(c, r, radius, icon, pad = !flat, filter = if (flat) null else IconStyle.filter())
+            }
         }
+    }
+
+    /** [icon] filling the tile, clipped to its shape. App icons carry their own margins, so they're drawn a little larger. */
+    private fun art(c: Canvas, r: RectF, radius: Float, icon: android.graphics.drawable.Drawable, pad: Boolean,
+                    filter: android.graphics.ColorFilter? = null) {
+        if (filter != null) icon.colorFilter = filter
+        c.save()
+        clip.reset()
+        clip.addRoundRect(r, radius, radius, Path.Direction.CW)
+        c.clipPath(clip)
+        val p = if (pad) (r.width() * 0.09f).toInt() else 0
+        icon.setBounds(r.left.toInt() - p, r.top.toInt() - p, r.right.toInt() + p, r.bottom.toInt() + p)
+        icon.draw(c)
+        c.restore()
+        // App icons and pictures are shared with other places (the picture picker): leave them untinted.
+        if (filter != null) icon.colorFilter = null
+    }
+
+    /** An app's mark, the same size as a logo's. */
+    private fun shape(c: Canvas, r: RectF, mask: android.graphics.Bitmap, color: Int) {
+        val s = MarkFit.scale(mask.width.toFloat(), mask.height.toFloat(), r.width())
+        val w = mask.width * s
+        val h = mask.height * s
+        maskDst.set(r.centerX() - w / 2f, r.centerY() - h / 2f, r.centerX() + w / 2f, r.centerY() + h / 2f)
+        maskPaint.color = color
+        c.drawBitmap(mask, null, maskDst, maskPaint)
+    }
+
+    private fun letter(c: Canvas, r: RectF, item: Item, color: Int) {
         letter.typeface = Fonts.display
         letter.textSize = r.width() * 0.44f
-        letter.color = Retro.withAlpha(Retro.INK, 0.92f)
+        letter.color = color
         val ch = (item.name.firstOrNull { it.isLetterOrDigit() } ?: '•').uppercaseChar().toString()
         c.drawText(ch, r.centerX(), r.centerY() + letter.textSize * 0.35f, letter)
     }
 
-    /** Frosted glass: the letter tiles' face, and what marks sit on in the soft and mono styles. */
-    private fun frost(c: Canvas, r: RectF, radius: Float, density: Float) {
+    /** Frosted glass: the letter tiles' face, and what marks sit on in the glass and mono styles. */
+    private fun glass(c: Canvas, r: RectF, radius: Float, density: Float) {
+        fill.color = Retro.CHIP
+        c.drawRoundRect(r, radius, radius, fill)
         unit.setScale(r.width(), r.height())
         unit.postTranslate(r.left, r.top)
         veil.shader.setLocalMatrix(unit)
@@ -155,6 +282,60 @@ object TileArt {
         rimRect.set(r)
         rimRect.inset(inset, inset)
         c.drawRoundRect(rimRect, radius - inset, radius - inset, edge)
+    }
+}
+
+/**
+ * An app's real icon in a tile, knowing which app it is (so the glass styles can draw its mark
+ * instead). Draws exactly as the icon does anywhere else.
+ */
+class AppIcon(val pkg: String, val full: android.graphics.drawable.Drawable) : android.graphics.drawable.Drawable() {
+    override fun draw(c: Canvas) {
+        full.bounds = bounds
+        full.draw(c)
+    }
+    override fun setAlpha(alpha: Int) { full.alpha = alpha }
+    override fun setColorFilter(cf: android.graphics.ColorFilter?) { full.colorFilter = cf }
+    override fun getColorFilter(): android.graphics.ColorFilter? = full.colorFilter
+    override fun getIntrinsicWidth() = full.intrinsicWidth
+    override fun getIntrinsicHeight() = full.intrinsicHeight
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+}
+
+/**
+ * A few of your own tiles in the chosen icon style and shape (Settings › Look): one of each kind there
+ * is (an app's icon, a logo, an icon you made, a picture, a letter), then any others.
+ */
+class IconPreview(ctx: Context) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val r = RectF()
+    private val picks: List<Item> by lazy {
+        val items = Session.data?.live().orEmpty().filter { it.kind == Kind.LOGIN || it.kind == Kind.CARD }
+        val kinds = items.groupBy { item ->
+            when (val icon = AppIcons.forItem(context, item, this)) {
+                null -> 0
+                is AppIcon -> 1
+                is LogoDrawable -> 2
+                is BadgeDrawable -> 3
+                else -> if (icon is PictureDrawable) 4 else 5
+            }
+        }
+        val first = listOf(1, 2, 3, 4, 0).mapNotNull { kinds[it]?.firstOrNull() }
+        (first + listOf(1, 2, 3, 0).flatMap { kinds[it].orEmpty().drop(1) }).distinct().take(6)
+    }
+
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (62 * d).toInt())
+
+    override fun onDraw(c: Canvas) {
+        val size = 46 * d
+        val gap = ((width - size * 6) / 5f).coerceIn(6 * d, 14 * d)
+        var x = 0f
+        for (item in picks) {
+            r.set(x, 8 * d, x + size, 8 * d + size)
+            TileArt.draw(c, r, item, AppIcons.forItem(context, item, this), d)
+            x += size + gap
+        }
     }
 }
 
@@ -183,32 +364,47 @@ class BadgeDrawable(private val badge: Badge) : android.graphics.drawable.Drawab
         val b = bounds
         val w = b.width().toFloat()
         r.set(b)
-        // On frosted glass (the soft and mono icon styles) there's no fill of colour, only a wash.
         val glassy = IconStyle.glassy
-        val mono = IconStyle.active == IconStyle.MONO
         val col = if (glassy) IconStyle.mark(badge.color) else IconStyle.fill(badge.color)
+        when {
+            // On frosted glass (the glass and mono styles): just the words, like every other mark there.
+            glassy -> ink.color = col
+            // Duotone: the words in the light tone on the dark one, whatever look it was made with.
+            IconStyle.active == IconStyle.DUOTONE -> {
+                val hi = IconStyle.duoLight(badge.color)
+                fill.color = IconStyle.duoDark(hi)
+                c.drawRect(r, fill)
+                ink.color = hi
+            }
+            else -> drawLook(c, r, w, col)
+        }
+        drawWords(c, b, w)
+    }
+
+    /** The look it was made with: filled (dark or light letters, whichever reads), soft (a wash of its colour) or outlined. */
+    private fun drawLook(c: Canvas, r: RectF, w: Float, col: Int) {
         when (badge.look) {
-            Badge.FILL -> if (glassy) {
-                if (!mono) { fill.color = Retro.withAlpha(col, 0.2f); c.drawRect(r, fill) }
-                ink.color = col
-            } else { fill.color = col; c.drawRect(r, fill); ink.color = if (light(col)) 0xFF15120F.toInt() else 0xFFFFFFFF.toInt() }
+            Badge.FILL -> { fill.color = col; c.drawRect(r, fill); ink.color = if (light(col)) 0xFF15120F.toInt() else 0xFFFFFFFF.toInt() }
             Badge.SOFT -> {
-                if (!glassy) { fill.color = Retro.CHIP; c.drawRect(r, fill) }
-                if (!mono) { fill.color = Retro.withAlpha(col, 0.24f); c.drawRect(r, fill) }
+                fill.color = Retro.CHIP; c.drawRect(r, fill)
+                fill.color = Retro.withAlpha(col, 0.24f); c.drawRect(r, fill)
                 ink.color = col
             }
             else -> {
-                if (!glassy) { fill.color = Retro.CHIP; c.drawRect(r, fill) }
+                fill.color = Retro.CHIP; c.drawRect(r, fill)
                 // Inside the tile's rounded edge (the tile clips to the same corners).
                 rim.strokeWidth = (w * 0.034f).coerceAtLeast(1f)
                 rim.color = Retro.withAlpha(col, 0.7f)
                 val inset = rim.strokeWidth / 2f
                 r.inset(inset, inset)
-                val radius = w * 0.295f - inset
+                val radius = IconShape.radius(w) - inset
                 c.drawRoundRect(r, radius, radius, rim)
                 ink.color = col
             }
         }
+    }
+
+    private fun drawWords(c: Canvas, b: android.graphics.Rect, w: Float) {
         ink.typeface = when (badge.font) { Badge.SANS -> Fonts.bodyMedium; Badge.MONO -> Fonts.mono; else -> Fonts.display }
         // Biggest size that fits: a single letter fills about half the tile; longer words shrink to fit.
         val n = lines.size
@@ -239,9 +435,9 @@ class BadgeDrawable(private val badge: Badge) : android.graphics.drawable.Drawab
 
 /** The main colour of a picture or icon, for a glow: its average, lifted so it reads as light. */
 object Tone {
-    private val px = IntArray(12 * 12)
-
+    /** Safe from any thread (app marks are made in the background). */
     fun of(dr: android.graphics.drawable.Drawable): Int {
+        val px = IntArray(12 * 12)
         val bmp = android.graphics.Bitmap.createBitmap(12, 12, android.graphics.Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val old = android.graphics.Rect(dr.bounds)

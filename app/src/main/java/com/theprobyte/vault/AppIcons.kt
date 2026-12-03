@@ -31,7 +31,13 @@ object AppIcons {
             null -> {}
             else -> return Logos.drawable(ctx, chosen, view)
         }
-        packageFor(item)?.let { pkg -> get(ctx, pkg)?.let { return it } }
+        packageFor(item)?.let { pkg ->
+            get(ctx, pkg)?.let { icon ->
+                // Glass, mono and duotone draw the app's mark: make it now, in the background.
+                if (IconStyle.wantsMarks) AppMarks.want(pkg, icon.full, view)
+                return icon
+            }
+        }
         val slug = autoLogo(ctx, item) ?: return null
         return Logos.drawable(ctx, slug, view)
     }
@@ -121,9 +127,10 @@ object AppIcons {
     /** The main colour of what an item's tile shows (for the glow behind its page), or null for a letter. */
     fun tone(ctx: Context, item: Item): Int? {
         val dr = forItem(ctx, item) ?: return null
+        if (IconStyle.now == IconStyle.LETTERS) return null
         if (dr is FlatArt) return dr.tone?.let { IconStyle.tone(it) }
         val key = "tone:" + (packageFor(item) ?: return null)
-        val raw = tones[key] ?: Tone.of(dr).also { tones[key] = it }
+        val raw = tones[key] ?: (AppMarks.ready(key.removePrefix("tone:"))?.tone ?: Tone.of(dr)).also { tones[key] = it }
         return IconStyle.tone(raw)
     }
     private val tones = HashMap<String, Int>()
@@ -134,14 +141,17 @@ object AppIcons {
         matched.clear()
         logos.clear()
         pictures.evictAll()
+        cache.evictAll()
         Logos.forget()
+        AppMarks.forget()
     }
 
-    fun get(ctx: Context, pkg: String): Drawable? {
-        cache.get(pkg)?.let { return if (it === NONE) null else it as Drawable }
+    fun get(ctx: Context, pkg: String): AppIcon? {
+        cache.get(pkg)?.let { return if (it === NONE) null else it as AppIcon }
         val d = try { ctx.packageManager.getApplicationIcon(pkg) } catch (e: Exception) { null }
-        cache.put(pkg, d ?: NONE)
-        return d
+        val icon = d?.let { AppIcon(pkg, it) }
+        cache.put(pkg, icon ?: NONE)
+        return icon
     }
 }
 

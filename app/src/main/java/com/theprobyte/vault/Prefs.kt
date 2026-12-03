@@ -118,6 +118,11 @@ class Prefs(ctx: Context) {
         get() = int("iconStyle", IconStyle.ORIGINAL)
         set(v) = put("iconStyle", v)
 
+    /** The tiles' shape: see [IconShape]. */
+    var iconShape: Int
+        get() = int("iconShape", IconShape.ROUNDED)
+        set(v) = put("iconShape", v)
+
     /** The list shows softly through the bottom bar, blurred, as through frosted glass. */
     var frostedDock: Boolean
         get() = bool("frostedDock", true)

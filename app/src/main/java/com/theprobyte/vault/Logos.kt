@@ -368,11 +368,20 @@ class LogoDrawable(private val color: Int, private val path: Path) : Drawable(),
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
 
+    /** The shape's own bounds (in its 24-unit box), so it's drawn the same size as every other mark. */
+    private val box = android.graphics.RectF().also { path.computeBounds(it, true) }
+
     override fun draw(c: Canvas) {
         val b = bounds
         if (IconStyle.glassy) {
-            // Soft and mono: just the mark, on the tile's frosted glass.
+            // Glass and mono: just the mark, on the tile's frosted glass.
             ink.color = IconStyle.mark(color)
+        } else if (IconStyle.active == IconStyle.DUOTONE) {
+            // Duotone: the mark in a pale tone of its colour, on a deep one.
+            val hi = IconStyle.duoLight(color)
+            fill.color = IconStyle.duoDark(hi)
+            c.drawRect(b, fill)
+            ink.color = hi
         } else {
             val bg = IconStyle.fill(color)
             fill.color = bg
@@ -383,10 +392,12 @@ class LogoDrawable(private val color: Int, private val path: Path) : Drawable(),
             val light = 0.2126f * r + 0.7152f * g + 0.0722f * bl > 0.62f
             ink.color = if (light) 0xFF15120F.toInt() else 0xFFFFFFFF.toInt()
         }
-        val size = b.width() * 0.54f
+        val k = if (box.isEmpty) b.width() * 0.54f / 24f else MarkFit.scale(box.width(), box.height(), b.width().toFloat())
         c.save()
-        c.translate(b.exactCenterX() - size / 2f, b.exactCenterY() - size / 2f)
-        c.scale(size / 24f, size / 24f)
+        val mx = if (box.isEmpty) 12f else box.centerX()
+        val my = if (box.isEmpty) 12f else box.centerY()
+        c.translate(b.exactCenterX() - mx * k, b.exactCenterY() - my * k)
+        c.scale(k, k)
         c.drawPath(path, ink)
         c.restore()
     }

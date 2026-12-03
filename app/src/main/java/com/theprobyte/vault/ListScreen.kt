@@ -1413,7 +1413,7 @@ class RowsView(ctx: Context) : View(ctx) {
         c.save()
         c.scale(s, s, cx, cy)
         tilePaint.color = Retro.withAlpha(Retro.MUSTARD, f)
-        val radius = rf.width() * 0.295f
+        val radius = IconShape.radius(rf.width())
         c.drawRoundRect(rf, radius, radius, tilePaint)
         val p = ((f - 0.3f) / 0.7f).coerceIn(0f, 1f)
         if (p > 0f) {

@@ -367,12 +367,20 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                 group(keep("black", Ui.row(context, "Pure black", "The darkest look. Vault redraws itself to switch",
                     Toggle(context, prefs.pureBlack) { v -> prefs.pureBlack = v; Retro.pureBlack(v); host.postDelayedRecreate(SettingsPage.LOOK) })))
                 gap()
-                group(keep("icons", Ui.pillsRow(context, "Icon colours", IconStyle.NAMES, IconStyle.now) { v ->
+                // Your own tiles, in the style and shape picked: they change as you pick.
+                val preview = IconPreview(context)
+                group(keep("icons", Ui.pillsRow(context, "Icons", IconStyle.NAMES, IconStyle.now) { v ->
                     prefs.iconStyle = v
                     IconStyle.now = v
                     Ui.redrawAll(host.window.decorView)
-                }.apply { setPadding(0, (14 * d).toInt(), 0, (14 * d).toInt()) }))
-                list.addView(note("In theme moves each logo to the nearest of Vault's colours. Soft and Mono put marks on frosted glass."), Ui.lp())
+                }.apply { setPadding(0, (14 * d).toInt(), 0, (6 * d).toInt()) }),
+                    preview,
+                    keep("shape", Ui.pillsRow(context, "Icon shape", IconShape.NAMES, IconShape.now) { v ->
+                        prefs.iconShape = v
+                        IconShape.now = v
+                        Ui.redrawAll(host.window.decorView)
+                    }.apply { setPadding(0, (14 * d).toInt(), 0, (14 * d).toInt()) }))
+                list.addView(note("Glass and Mono put every icon on frosted glass as one mark, the same size: a logo's shape, an app's own themed icon, your icon's words, or the letter. Duotone draws each in two tones of its colour, pictures and apps included."), Ui.lp())
                 group(keep("frost", Ui.row(context, "Frosted dock", "What scrolls under the bottom bar shows through it, softly blurred",
                     Toggle(context, prefs.frostedDock) { v -> prefs.frostedDock = v; Page.frosted = v; Page.refreshAll(host.window.decorView) })))
             }

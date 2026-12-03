@@ -179,7 +179,7 @@ class LogoCell(ctx: Context, private val logo: Logos.Logo, private val onPick: (
     override fun onDraw(c: Canvas) {
         val s = 54 * d
         r.set(width / 2f - s / 2f, 8 * d, width / 2f + s / 2f, 8 * d + s)
-        val radius = s * 0.295f
+        val radius = IconShape.radius(s)
         val dr = Logos.drawable(context, logo.slug, this)
         if (dr != null) {
             c.save()
