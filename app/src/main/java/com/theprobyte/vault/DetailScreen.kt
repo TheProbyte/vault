@@ -324,7 +324,19 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         presenceRun = Motion.run(this, presence, { frame() }, done)
     }
 
+    /** The tile and name fly beyond the header's own edges, so nothing on the way clips them. */
+    private fun unclip(v: View?) {
+        var g = v?.parent
+        while (g is android.view.ViewGroup && g !== page.scroll) {
+            g.clipChildren = false
+            g.clipToPadding = false
+            g = g.parent
+        }
+    }
+
     private fun comeIn() {
+        unclip(heroTile)
+        unclip(heroTitle)
         measureHeroes()
         presence.snap(0f)
         frame()
@@ -336,6 +348,8 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         leaving = true
         ring?.close()
         pullRun?.cancel()
+        unclip(heroTile)
+        unclip(heroTitle)
         measureHeroes()
         // Back into the row without a bounce; any pull lets go along the way.
         val p0 = presence.value.coerceAtLeast(0.001f)
