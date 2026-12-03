@@ -194,6 +194,9 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         rows.onSwipe = { item, right -> swiped(item, right) }
     }
 
+    /** An item's page is open over the list ([id], or null once it's back in its row); see [RowsView.lift]. */
+    fun lift(id: String?, words: Float) = rows.lift(id, words)
+
     private var marks = IntArray(0)
     private var glide = Motion.settle()
     private var glideRun: Motion.Runner? = null
@@ -1249,7 +1252,23 @@ class RowsView(ctx: Context) : View(ctx) {
         if (layered) c.restore()
     }
 
+    /**
+     * The item whose page is open over the list: its tile has lifted out of the row (the page's own copy
+     * is the one you see), and its words are [liftWords] faded, crossfading with the page's name.
+     */
+    private var liftId: String? = null
+    private var liftWords = 1f
+
+    fun lift(id: String?, words: Float) {
+        if (id == liftId && words == liftWords) return
+        liftId = id
+        liftWords = words
+        invalidate()
+    }
+
     private fun drawRow(c: Canvas, i: Int, it: Item, top: Float) {
+        val lifted = it.id == liftId
+        if (lifted && liftWords <= 0.004f) return
         if ((i >= 0 && i == pressed) || it.id in selected) {
             rf.set(0f, top + 2 * d, width.toFloat(), top + rowH - 2 * d)
             pressPaint.color = if (it.id in selected) Retro.withAlpha(Retro.MUSTARD, 0.14f) else Retro.withAlpha(Retro.INK, 0.06f)
@@ -1259,8 +1278,10 @@ class RowsView(ctx: Context) : View(ctx) {
         val ty = top + (rowH - tile) / 2
         rf.set(6 * d, ty, 6 * d + tile, ty + tile)
         val k = picks[it.id]?.value ?: 0f
-        if (k <= 0.001f) TileArt.draw(c, rf, it, icon(it), d) else drawPicked(c, it, k)
+        if (!lifted) { if (k <= 0.001f) TileArt.draw(c, rf, it, icon(it), d) else drawPicked(c, it, k) }
         val tx = rf.right + 14 * d
+        val words = lifted && liftWords < 0.996f
+        if (words) c.saveLayerAlpha(tx - 2 * d, top, width.toFloat(), top + rowH, (255 * liftWords).toInt())
         val avail = width - tx - 24 * d
         val name = names.getOrNull(i) ?: TextUtils.ellipsize(it.name.ifEmpty { "Untitled" }, namePaint, avail, TextUtils.TruncateAt.END).also { n -> if (i >= 0) names[i] = n }
         val bad = it.id in flagged
@@ -1275,6 +1296,7 @@ class RowsView(ctx: Context) : View(ctx) {
             c.drawText(sub, 0, sub.length, tx + warnW, top + rowH / 2f + 17 * d, subPaint)
         }
         if (it.favorite) Glyphs.draw(c, Glyphs.G.STAR_FILLED, width - 12 * d, top + rowH / 2f, 12 * d, starPaint)
+        if (words) c.restore()
     }
 
     /**

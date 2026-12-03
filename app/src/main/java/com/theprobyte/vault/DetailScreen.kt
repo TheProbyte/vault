@@ -309,6 +309,12 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         page.frostAlpha(page.dock.alpha)
         heroTile?.let { hero(it, tileAt, p) }
         heroTitle?.let { hero(it, titleAt, p) }
+        // The row's tile lifts out (this one is it now), and its name crossfades into the page's
+        // lettering as it leaves the row, then back as it lands, so there's only ever one of each.
+        val w = ((p - 0.02f) / 0.3f).coerceIn(0f, 1f)
+        val words = w * w * (3f - 2f * w)
+        heroTitle?.alpha = words
+        (under as? ListScreen)?.lift(id, 1f - words)
         glow?.level = q
     }
 
@@ -344,7 +350,15 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
             lean = lean0 * k
             drag = drag0 * k
             frame()
-        }, done)
+        }) { landed(); done() }
+    }
+
+    /** Back in its row: the row shows its own tile and name again. */
+    private fun landed() { if (glass) (under as? ListScreen)?.lift(null, 1f) }
+
+    override fun onDetachedFromWindow() {
+        landed()
+        super.onDetachedFromWindow()
     }
 
     override fun backPull(p: Float, fromLeft: Boolean) {
