@@ -1348,11 +1348,16 @@ class RowsView(ctx: Context) : View(ctx) {
      */
     private var liftId: String? = null
     private var liftStar = 1f
+    private var liftFav = false
 
     fun lift(id: String?, star: Float) {
-        if (id == liftId && star == liftStar) return
+        // The list is redrawn only when what shows changes: which row is lifted, and a favourite's star
+        // fading in 8 steps (it's under the frost by then), not on every frame of the page opening.
+        val s = Math.round(star.coerceIn(0f, 1f) * 8f) / 8f
+        if (id == liftId && (s == liftStar || !liftFav)) return
+        if (id != liftId) liftFav = id != null && entries.any { e -> e.item?.id == id && e.item.favorite }
         liftId = id
-        liftStar = star
+        liftStar = s
         invalidate()
     }
 
