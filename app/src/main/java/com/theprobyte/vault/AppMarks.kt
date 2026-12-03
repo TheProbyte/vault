@@ -65,14 +65,20 @@ object AppMarks {
 
     /** The app's themed layer if it's a real logo, else a shape made from the icon itself. */
     private fun shapeOf(icon: Drawable): Bitmap? {
+        // The icon as it shows, for the colours of the details a plain shape would lose.
+        val colour = render(icon, layer = false)
         if (icon is AdaptiveIconDrawable) {
             icon.monochrome?.let { mono ->
-                val alpha = render(mono, layer = true)
+                val px = render(mono, layer = true)
                 // A block that fills nearly the whole icon is a placeholder (some apps ship one), not a logo.
-                if (!filledBlock(alpha)) trim(alpha)?.let { return it }
+                if (!filledBlock(px)) {
+                    val alpha = IntArray(N * N) { px[it] ushr 24 }
+                    carve(colour, alpha)
+                    trim(IntArray(N * N) { alpha[it] shl 24 })?.let { return it }
+                }
             }
         }
-        return glyph(icon)
+        return glyph(icon, colour)
     }
 
     /** [d]'s alpha at N×N. A layer of an adaptive icon is drawn half as big again, as the icon shows it. */
@@ -101,7 +107,7 @@ object AppMarks {
     }
 
     /** Bloom's way of finding a logo in an ordinary icon. */
-    private fun glyph(icon: Drawable): Bitmap? {
+    private fun glyph(icon: Drawable, colour: IntArray): Bitmap? {
         val alpha = IntArray(N * N)
         var done = false
         // 1) Adaptive icons: the foreground layer is usually just the logo on transparency.
@@ -112,11 +118,11 @@ object AppMarks {
                 for (i in px.indices) { val a = px[i] ushr 24; alpha[i] = a; if (a > 128) cover++ }
                 // Mostly solid is a picture, not a logo: try the contrast below instead.
                 done = cover / (N * N).toFloat() in 0.02f..0.45f
-                if (done) carve(px, alpha)
+                if (done) carve(colour, alpha)
             }
         }
         // 2) A plain picture with see-through surroundings: its outline is the logo.
-        val px = if (!done) render(icon, layer = false) else null
+        val px = if (!done) colour else null
         if (!done && icon !is AdaptiveIconDrawable && px != null) {
             var edgeClear = 0
             for (k in 0 until 48) {
@@ -129,7 +135,7 @@ object AppMarks {
                 var cover = 0
                 for (i in px.indices) { val a = px[i] ushr 24; alpha[i] = a; if (a > 128) cover++ }
                 done = cover / (N * N).toFloat() in 0.02f..0.7f
-                if (!done) java.util.Arrays.fill(alpha, 0)
+                if (done) carve(colour, alpha) else java.util.Arrays.fill(alpha, 0)
             }
         }
         // 3) Otherwise: whatever stands out from the icon's background colour.
@@ -163,35 +169,32 @@ object AppMarks {
      * Details drawn in a second colour on the shape (a person on a contact card, the lens on a camera)
      * become holes, so the mark keeps them instead of turning into a plain blob.
      */
-    private fun carve(px: IntArray, alpha: IntArray) {
+    private fun carve(colour: IntArray, alpha: IntArray) {
+        val solid = { i: Int -> alpha[i] > 200 && (colour[i] ushr 24) > 200 }
         val rs = ArrayList<Int>(); val gs = ArrayList<Int>(); val bs = ArrayList<Int>()
-        for (i in px.indices) if ((px[i] ushr 24) > 200) {
-            rs.add((px[i] shr 16) and 255); gs.add((px[i] shr 8) and 255); bs.add(px[i] and 255)
+        var minX = N; var minY = N; var maxX = -1; var maxY = -1
+        for (y in 0 until N) for (x in 0 until N) {
+            val i = y * N + x
+            if (!solid(i)) continue
+            val p = colour[i]
+            rs.add((p shr 16) and 255); gs.add((p shr 8) and 255); bs.add(p and 255)
+            if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y
         }
         if (rs.size < 40) return
         // Only a solid shape: a logo that already has its own gaps (a letter, a ring) stays as it is.
-        var minX = N; var minY = N; var maxX = -1; var maxY = -1
-        for (y in 0 until N) for (x in 0 until N) if ((px[y * N + x] ushr 24) > 200) {
-            if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y
-        }
         if (rs.size < 0.6f * (maxX - minX + 1) * (maxY - minY + 1)) return
         rs.sort(); gs.sort(); bs.sort()
         // The shape's own colour: the middle of its solid pixels.
         val mr = rs[rs.size / 2]; val mg = gs[gs.size / 2]; val mb = bs[bs.size / 2]
+        val far = { p: Int -> Math.abs(((p shr 16) and 255) - mr) + Math.abs(((p shr 8) and 255) - mg) + Math.abs((p and 255) - mb) }
         var other = 0
-        for (i in px.indices) if ((px[i] ushr 24) > 200) {
-            val p = px[i]
-            if (Math.abs(((p shr 16) and 255) - mr) + Math.abs(((p shr 8) and 255) - mg) + Math.abs((p and 255) - mb) > 120) other++
-        }
+        for (i in alpha.indices) if (solid(i) && far(colour[i]) > 120) other++
         // Only a real second colour (not shading, and not half the shape).
         val share = other / rs.size.toFloat()
         if (share < 0.03f || share > 0.55f) return
-        for (i in px.indices) {
-            val p = px[i]
-            val a = p ushr 24
-            if (a == 0) continue
-            val dist = Math.abs(((p shr 16) and 255) - mr) + Math.abs(((p shr 8) and 255) - mg) + Math.abs((p and 255) - mb)
-            val keep = 1f - ((dist - 60) / 80f).coerceIn(0f, 1f)
+        for (i in alpha.indices) {
+            if (alpha[i] == 0 || (colour[i] ushr 24) < 40) continue
+            val keep = 1f - ((far(colour[i]) - 60) / 80f).coerceIn(0f, 1f)
             alpha[i] = (alpha[i] * keep).toInt()
         }
     }
