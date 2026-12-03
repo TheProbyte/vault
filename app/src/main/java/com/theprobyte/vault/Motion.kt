@@ -146,12 +146,14 @@ object Motion {
         val q = k.coerceIn(0f, 1f)
         val r = 24 * d * q
         val was = frosted[v] ?: 0f
-        // A new blur only when it changes: most frames of a screen sliding have none to set.
-        if (q != was) {
-            v.setRenderEffect(if (r < 0.5f) null else RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP))
+        // A screen blurs and dims itself from blurs it keeps (see [Screen.frost]); anything else is blurred here.
+        if (v is Screen) v.frost = q
+        else {
+            // A new blur only when it changes: most frames of a screen sliding have none to set.
+            if (q != was) v.setRenderEffect(if (r < 0.5f) null else RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP))
+            v.alpha = 1f - 0.42f * q
         }
         if (q == 0f) frosted.remove(v) else frosted[v] = q
-        v.alpha = 1f - 0.42f * q
         val s = 1f - 0.04f * q
         v.scaleX = s
         v.scaleY = s

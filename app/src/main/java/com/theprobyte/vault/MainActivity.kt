@@ -40,6 +40,74 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
             if (v <= 0f) clipToOutline = false else invalidateOutline()
         }
 
+    // ---- Frosted, while a glass screen is open over it ----
+    // The blur is made once at two strengths and kept; frosting fades from the sharp screen through
+    // the soft blur to the deep one, so no frame of an opening has to blur the whole screen afresh.
+    private var frostK = 0f
+    private var sharpNode: android.graphics.RenderNode? = null
+    private var plainNode: android.graphics.RenderNode? = null
+    private var softNode: android.graphics.RenderNode? = null
+    private var deepNode: android.graphics.RenderNode? = null
+    private var dimNode: android.graphics.RenderNode? = null
+    private val dimPaint = android.graphics.Paint()
+
+    /** How frosted it is, 0 (sharp) to 1, dimmed with it. The step back that goes with it is [Motion.frost]'s. */
+    var frost: Float
+        get() = frostK
+        set(v) {
+            val k = v.coerceIn(0f, 1f)
+            if (k == frostK) return
+            val was = frostK
+            frostK = k
+            if ((was == 0f) != (k == 0f)) {
+                if (k == 0f) for (n in listOfNotNull(plainNode, softNode, deepNode, dimNode, sharpNode)) n.discardDisplayList()
+                invalidate()
+            } else {
+                mixFrost()
+                // Only the fade changed: the frame is put together again, nothing redrawn or blurred.
+                (parent as? View)?.invalidate()
+            }
+        }
+
+    private fun mixFrost() {
+        val k = frostK
+        plainNode?.alpha = if (k <= 0.5f) 1f else 0f
+        softNode?.alpha = if (k >= 1f) 0f else (k * 2f).coerceAtMost(1f)
+        deepNode?.alpha = ((k - 0.5f) * 2f).coerceIn(0f, 1f)
+        // Dimmed toward the background, as if seen through smoked glass.
+        dimNode?.alpha = 0.42f * k
+    }
+
+    private fun blurNode(name: String, r: Float) = android.graphics.RenderNode(name).apply {
+        if (r > 0f) setRenderEffect(android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP))
+    }
+
+    override fun draw(c: android.graphics.Canvas) {
+        if (frostK == 0f || !c.isHardwareAccelerated || width == 0 || height == 0) { super.draw(c); return }
+        val d = resources.displayMetrics.density
+        val sharp = sharpNode ?: android.graphics.RenderNode("sharp").also { sharpNode = it }
+        sharp.setPosition(0, 0, width, height)
+        val rc = sharp.beginRecording()
+        super.draw(rc)
+        sharp.endRecording()
+        val plain = plainNode ?: blurNode("plain", 0f).also { plainNode = it }
+        val soft = softNode ?: blurNode("soft", 9 * d).also { softNode = it }
+        val deep = deepNode ?: blurNode("deep", 24 * d).also { deepNode = it }
+        for (n in arrayOf(plain, soft, deep)) {
+            n.setPosition(0, 0, width, height)
+            n.beginRecording().drawRenderNode(sharp)
+            n.endRecording()
+            c.drawRenderNode(n)
+        }
+        val dim = dimNode ?: android.graphics.RenderNode("dim").also { dimNode = it; it.setHasOverlappingRendering(false) }
+        dim.setPosition(0, 0, width, height)
+        dimPaint.color = Retro.BG
+        dim.beginRecording().drawRect(0f, 0f, width.toFloat(), height.toFloat(), dimPaint)
+        dim.endRecording()
+        c.drawRenderNode(dim)
+        mixFrost()
+    }
+
     /** True if the screen handled back itself (closing a sheet, say). */
     open fun onBack(): Boolean = false
     /** The screen is on top again, maybe after something changed underneath. */
@@ -349,7 +417,7 @@ class MainActivity : Activity() {
 
     private fun poseOf(v: Screen): Pose {
         val f = Motion.frostOf(v)
-        return Pose(v.translationX, v.translationY, v.alpha / (1f - 0.42f * f), v.scaleX / (1f - 0.04f * f), v.corner, f,
+        return Pose(v.translationX, v.translationY, v.alpha, v.scaleX / (1f - 0.04f * f), v.corner, f,
             if (v.height > 0) v.pivotY / v.height else 0.5f)
     }
 
@@ -359,7 +427,7 @@ class MainActivity : Activity() {
         v.corner = p.r
         if (v.height > 0) { v.pivotX = v.width / 2f; v.pivotY = v.height * p.py }
         Motion.frost(v, p.f)
-        v.alpha = (p.a * v.alpha).coerceIn(0f, 1f)
+        v.alpha = p.a.coerceIn(0f, 1f)
         v.scaleX *= p.s
         v.scaleY *= p.s
     }
