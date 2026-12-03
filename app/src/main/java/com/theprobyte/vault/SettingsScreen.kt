@@ -523,14 +523,25 @@ class TrashScreen(host: MainActivity) : Screen(host) {
         head.addView(Ui.title(context, "Trash", 30f))
         col.addView(head, Ui.lp())
         val items = Session.data?.trash().orEmpty().sortedByDescending { it.deleted }
+        val rings = ArrayList<DaysRing>()
         if (items.isEmpty()) col.addView(Ui.text(context, "Nothing in Trash", 15f, Fonts.body, Retro.DIM), Ui.lp(bottom = (12 * d).toInt()))
         for (it in items) {
-            val left = ((it.deleted!! + 30L * 86400_000 - System.currentTimeMillis()) / 86400_000).coerceAtLeast(0)
+            val leftMs = (it.deleted!! + 30L * 86400_000 - System.currentTimeMillis()).coerceAtLeast(0)
+            val left = leftMs / 86400_000
             val box = Ui.vbox(context)
             box.background = Glass(22 * d, d)
             box.setPadding((18 * d).toInt(), (14 * d).toInt(), (14 * d).toInt(), (14 * d).toInt())
-            box.addView(Ui.text(context, it.name.ifEmpty { "Untitled" }, 16.5f))
-            box.addView(Ui.text(context, "${it.username.ifEmpty { it.kind.name.lowercase() }} · gone in $left days", 13f, Fonts.body, Retro.DIM), Ui.lp(top = (2 * d).toInt()))
+            val top = Ui.hbox(context)
+            val words = Ui.vbox(context)
+            words.addView(Ui.text(context, it.name.ifEmpty { "Untitled" }, 16.5f))
+            val gone = if (left == 1L) "gone in 1 day" else if (left == 0L) "gone today" else "gone in $left days"
+            words.addView(Ui.text(context, "${it.username.ifEmpty { it.kind.name.lowercase() }} · $gone", 13f, Fonts.body, Retro.DIM), Ui.lp(top = (2 * d).toInt()))
+            top.addView(words, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+            // How long it has left, as a thin ring that empties over the 30 days.
+            val ring = DaysRing(context, left.toInt(), leftMs / (30f * 86400_000))
+            top.addView(ring, LinearLayout.LayoutParams((40 * d).toInt(), (40 * d).toInt()).apply { leftMargin = (10 * d).toInt() })
+            rings.add(ring)
+            box.addView(top, Ui.lp())
             val row = Ui.hbox(context)
             row.addView(Ui.button(context, "Restore", filled = true) { _ ->
                 it.deleted = null
@@ -547,6 +558,56 @@ class TrashScreen(host: MainActivity) : Screen(host) {
             box.addView(row, Ui.lp(top = (12 * d).toInt()))
             col.addView(box, Ui.lp(bottom = (10 * d).toInt()))
         }
+        // Each ring runs down from full to what's left as the page comes in.
+        for ((i, r) in rings.withIndex()) r.drain(i * 50L)
+    }
+}
+
+/**
+ * A Trash item's days left: a thin ring, full when it has just gone in and empty when it's about to be
+ * deleted for good, with the days in the middle. It warms to brick in the last 3 days.
+ */
+@SuppressLint("ViewConstructor")
+class DaysRing(ctx: Context, private val days: Int, private val share: Float) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val track = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE; strokeWidth = 2.5f * d; color = Retro.withAlpha(Retro.INK, 0.08f)
+    }
+    private val arc = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE; strokeWidth = 2.5f * d; strokeCap = android.graphics.Paint.Cap.ROUND
+        color = if (days <= 3) Retro.BRICK else Retro.MUSTARD
+    }
+    private val num = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Fonts.mono; textSize = 12f * d; textAlign = android.graphics.Paint.Align.CENTER
+        color = if (days <= 3) Retro.BRICK else Retro.INK
+    }
+    private val r = android.graphics.RectF()
+    private val level = Motion.settle(1f)
+    private var run: Motion.Runner? = null
+
+    init {
+        contentDescription = if (days == 1) "1 day left" else "$days days left"
+        if (!Motion.on) level.snap(share.coerceIn(0f, 1f))
+    }
+
+    /** Runs down from full to its share, after [delayMs]. */
+    fun drain(delayMs: Long) {
+        if (!Motion.on) { level.snap(share.coerceIn(0f, 1f)); invalidate(); return }
+        run?.cancel()
+        level.to(share.coerceIn(0f, 1f), delayMs, System.nanoTime() / 1_000_000)
+        run = Motion.run(this, level, { invalidate() })
+    }
+
+    override fun onDetachedFromWindow() { run?.cancel(); super.onDetachedFromWindow() }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val inset = 2.5f * d
+        r.set(inset, inset, width - inset, height - inset)
+        c.drawOval(r, track)
+        val k = level.value.coerceIn(0f, 1f)
+        // What's left of the ring, ending at the top, so it empties clockwise like a clock running down.
+        if (k > 0.005f) c.drawArc(r, -90f, 360f * k, false, arc)
+        c.drawText(days.toString(), width / 2f, height / 2f - (num.ascent() + num.descent()) / 2f, num)
     }
 }
 
