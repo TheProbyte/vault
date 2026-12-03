@@ -317,10 +317,33 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         if (ready != null && readyFor == item.updated) return
         val ed = EditorScreen(host, id, item.kind, grow = dockRect())
         // Measured and laid out now too, at this screen's size, so its first frame has less to do.
-        ed.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
-        ed.layout(0, 0, width, height)
+        // Off screen nothing lays out again what a layout changed (the space kept under the content
+        // for the dock), so it goes round until nothing is waiting; once on screen the window would
+        // skip it, and the editor sat too low, the item page following it down.
+        val ws = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
+        val hs = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+        for (pass in 0 until 4) {
+            ed.measure(ws, hs)
+            ed.layout(0, 0, width, height)
+            if (!stillWaiting(ed)) break
+        }
+        // Anything still waiting is laid out once it's on screen.
+        if (stillWaiting(ed)) forceTree(ed)
         ready = ed
         readyFor = item.updated
+    }
+
+    /** Whether anything in [v] asked to be laid out again; each one's parents are told too, so the next pass reaches it. */
+    private fun stillWaiting(v: View): Boolean {
+        var any = false
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) if (stillWaiting(v.getChildAt(i))) any = true
+        if (v.isLayoutRequested) { any = true; v.requestLayout() }
+        return any
+    }
+
+    private fun forceTree(v: View) {
+        v.forceLayout()
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) forceTree(v.getChildAt(i))
     }
 
     // ---- Glass: in from the row, and back into it ----
