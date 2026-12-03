@@ -25,6 +25,8 @@ object DebugHooks {
             "unlock" -> { Session.lock(a); a.replaceAll(UnlockScreen(a)) }
             "unlock_password" -> { Session.lock(a); val u = UnlockScreen(a); a.replaceAll(u); u.postDelayed({ u.showPassword(); u.demoType("not a real password") }, 600) }
             "list" -> list()
+            // Scrolled to the middle, rows under the dock: its buttons bend them at their edges.
+            "dock_glass" -> { val l = list(); l.postDelayed({ l.demoScroll(300) }, 600) }
             "list_ring" -> { val l = list(); l.postDelayed({ l.demoRing() }, 900) }
             "ring_hover" -> { val l = list(); l.postDelayed({ l.demoRing(hover = 1) }, 900) }
             "add_ring" -> { val l = list(); l.postDelayed({ l.demoAddRing() }, 900) }
@@ -56,7 +58,9 @@ object DebugHooks {
             }
             // For measuring smoothness (animations at normal speed): an item opened from its row and
             // closed again, 3 times; or left open for the script's swipes into the editor and back.
-            "motion_open" -> {
+            "motion_open", "motion_open_plain" -> {
+                // "_plain": the same, with the dock's liquid glass off, to see what it costs.
+                LiquidGlass.enabled = shot == "motion_open"
                 val l = list()
                 for (k in 0 until 3) {
                     l.postDelayed({ l.demoOpen("Bike Share") }, 900L + k * 2400L)

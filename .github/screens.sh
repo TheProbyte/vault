@@ -31,7 +31,7 @@ shot() {
 
 "$A" shell am start -n com.theprobyte.vault/.MainActivity > /dev/null
 sleep 6
-for s in create unlock unlock_password list list_ring ring_hover add_ring show swipe sorted not_web search select detail reveal_mid revealed more hold glass glass_mid copied pressed address editor edit_glass edit_mid edit_swipe edit_sink generator picture badge settings settings_feel settings_look wall_list wall_detail wall_settings font_retro font_thin icons_original icons_theme icons_glass icons_mono icons_duotone icons_letters icons_round settings_icons settings_security backup health site_hint folders chrome updates trash; do
+for s in create unlock unlock_password list dock_glass list_ring ring_hover add_ring show swipe sorted not_web search select detail reveal_mid revealed more hold glass glass_mid copied pressed address editor edit_glass edit_mid edit_swipe edit_sink generator picture badge settings settings_feel settings_look wall_list wall_detail wall_settings font_retro font_thin icons_original icons_theme icons_glass icons_mono icons_duotone icons_letters icons_round settings_icons settings_security backup health site_hint folders chrome updates trash; do
   shot "$s"
 done
 for s in ${EXTRA_SHOTS:-}; do shot "$s"; done
@@ -72,6 +72,7 @@ edit_swipes() {
 }
 start list 3; measure list_scroll scroll_list
 measure item_open_close start motion_open 8
+measure item_open_plain start motion_open_plain 8
 start motion_detail 3; measure edit_swipe edit_swipes
 for k in window_animation_scale transition_animation_scale animator_duration_scale; do "$A" shell settings put global "$k" 0; done
 cat "$OUT/frames.txt"

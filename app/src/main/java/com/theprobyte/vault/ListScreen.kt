@@ -691,6 +691,9 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         if (hover >= 0) r.postDelayed({ r.demoHover(hover) }, 400)
     }
 
+    /** For the screenshots: scrolled [dp] down, so rows sit under the dock's glass. */
+    fun demoScroll(dp: Int) { page.scroll.scrollTo(0, (dp * d).toInt()) }
+
     /** For the screenshots: the Add ring, held from + in the corner. */
     fun demoAddRing() {
         val loc = IntArray(2)
