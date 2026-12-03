@@ -569,6 +569,19 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         find(page.dock)?.let { openMore(it) }
     }
 
+    /** For the screenshots: the first secret, [at] seconds into decoding itself. */
+    fun demoReveal(at: Float) {
+        fun find(g: android.view.ViewGroup): SecretText? {
+            for (i in 0 until g.childCount) {
+                val c = g.getChildAt(i)
+                if (c is SecretText) return c
+                if (c is android.view.ViewGroup) find(c)?.let { return it }
+            }
+            return null
+        }
+        find(col)?.demo(at)
+    }
+
     /** For the screenshots: More's menu with Move to Trash part-way through a hold. */
     fun demoMoreHold(v: Float) { menu?.demoHold(v) }
 
@@ -661,21 +674,21 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         return r
     }
 
-    /** Dots until you hold it; tap copies. It hides itself again after 10 seconds. */
+    /**
+     * Dots until you hold it (they ripple while you do, then the secret decodes itself); tap copies.
+     * It folds back into dots after 10 seconds.
+     */
     @SuppressLint("ClickableViewAccessibility")
     private fun secretField(caption: String, value: String, display: (String) -> String = { it }): View {
-        val dots = "•".repeat(value.length.coerceIn(8, 14))
-        val t = Ui.text(context, dots, 17f, Fonts.mono)
-        t.isSingleLine = true
-        t.ellipsize = android.text.TextUtils.TruncateAt.END
+        val t = SecretText(context, display(value), value.length.coerceIn(8, 14))
         val label = "$caption · hold to see"
         val (p, cap) = rowView(label, t)
-        val hide = Runnable { t.text = dots }
+        val hide = Runnable { t.show(false) }
         var revealed = false
         val reveal = Runnable {
             revealed = true
             Buzz.buzz(p, Buzz.Kind.LONG)
-            t.text = display(value)
+            t.show(true)
             t.removeCallbacks(hide)
             t.postDelayed(hide, 10_000)
         }
@@ -684,11 +697,13 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
                 MotionEvent.ACTION_DOWN -> {
                     revealed = false
                     v.isPressed = true
+                    if (!t.shown) t.ripple(true)
                     v.postDelayed(reveal, 420)
                 }
                 MotionEvent.ACTION_UP -> {
                     v.removeCallbacks(reveal)
                     v.isPressed = false
+                    t.ripple(false)
                     if (!revealed) {
                         Buzz.buzz(v, Buzz.Kind.CONFIRM)
                         Clip.copy(context, caption, value)
@@ -699,6 +714,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
                 MotionEvent.ACTION_CANCEL -> {
                     v.removeCallbacks(reveal)
                     v.isPressed = false
+                    t.ripple(false)
                 }
             }
             true
@@ -719,6 +735,127 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
             used()
         }
         return r
+    }
+}
+
+/**
+ * A secret on the item page, drawn: [dots] dots until it's shown. Held, the dots ripple left to
+ * right; shown, each character flickers through a few others and lands in order, quickly, lit in the
+ * accent first, with digits in teal and symbols in orange so they're easy to tell apart. Hiding
+ * folds the characters back into dots.
+ */
+class SecretText(ctx: Context, private val value: String, private val dots: Int) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val size = 17f * d
+    private val paint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.mono; textSize = size }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val clock = Motion.Clock()
+    private val one = CharArray(1)
+    private val seeds = IntArray(value.length)
+    private val pool = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789#$%&*+=?@"
+    /** Whether the characters are showing (or on their way). */
+    var shown = false
+        private set
+    private var rippling = false
+    private var rippleT = 0f
+    /** Seconds since it last started showing or hiding. */
+    private var t = 9f
+    private val n = value.length
+    private val step = minOf(0.024f, 0.28f / n.coerceAtLeast(1))
+    private val hideStep = minOf(0.012f, 0.12f / n.coerceAtLeast(1))
+
+    fun show(on: Boolean) {
+        if (on == shown) return
+        shown = on
+        rippling = false
+        t = 0f
+        val r = java.util.Random()
+        for (i in seeds.indices) seeds[i] = r.nextInt(pool.length)
+        clock.rest()
+        postInvalidateOnAnimation()
+    }
+
+    private var frozen = false
+
+    /** For the screenshots: shown, held still [at] seconds in. */
+    fun demo(at: Float) { shown = true; t = at; frozen = true; for (i in seeds.indices) seeds[i] = i * 5; invalidate() }
+
+    /** The finger is down: the dots ripple, ready to open. */
+    fun ripple(on: Boolean) {
+        if (on == rippling || shown) return
+        rippling = on
+        rippleT = 0f
+        clock.rest()
+        invalidate()
+    }
+
+    override fun onMeasure(w: Int, h: Int) =
+        setMeasuredDimension(MeasureSpec.getSize(w), (paint.fontSpacing + 4 * d).toInt())
+
+    private fun finalColor(ch: Char) = when {
+        ch.isDigit() -> Retro.blend(Retro.INK, Retro.TEAL, 0.7f)
+        ch.isLetter() || ch == ' ' -> Retro.INK
+        else -> Retro.blend(Retro.INK, Retro.ORANGE, 0.7f)
+    }
+
+    private fun ease(x: Float): Float { val k = x.coerceIn(0f, 1f); return 1f - (1f - k) * (1f - k) * (1f - k) }
+
+    override fun onDraw(c: Canvas) {
+        val dt = clock.dt()
+        var moving = false
+        if (rippling) { rippleT += dt; moving = rippleT < 0.6f }
+        if (t < 2f && !frozen) t += dt
+        // Long secrets get smaller to fit, down to about two thirds.
+        val full = paint.measureText("M") * (size / paint.textSize)
+        paint.textSize = (size * (width / (full * n.coerceAtLeast(1))).coerceAtMost(1f)).coerceAtLeast(size * 0.64f)
+        val cw = paint.measureText("M")
+        val dotW = full
+        val cy = height / 2f
+        val base = cy + paint.textSize * 0.34f
+        val accent = Retro.MUSTARD
+        c.save()
+        c.clipRect(0f, 0f, width.toFloat(), height.toFloat())
+        val cells = maxOf(n, dots)
+        for (i in 0 until cells) {
+            // How far this cell has gone between dot and character, and whether it's still flickering.
+            val local = t - i * step
+            val dotK: Float
+            val charK: Float
+            val landK: Float
+            if (shown) {
+                dotK = 1f - (local / 0.07f).coerceIn(0f, 1f)
+                charK = (local / 0.05f).coerceIn(0f, 1f)
+                landK = ((local - 0.11f) / 0.12f).coerceIn(0f, 1f)
+                if (local < 0.24f) moving = true
+            } else {
+                val k = ((t - i * hideStep) / 0.1f).coerceIn(0f, 1f)
+                dotK = k
+                charK = 1f - k
+                landK = 1f
+                if (k < 1f) moving = true
+            }
+            if (i < dots && dotK > 0f) {
+                var lift = 0f
+                if (rippling && !shown) {
+                    val w = ((rippleT - i * (0.3f / dots)) / 0.16f)
+                    if (w in 0f..1f) lift = 3f * d * kotlin.math.sin(Math.PI * w).toFloat()
+                }
+                dotPaint.color = Retro.withAlpha(Retro.blend(Retro.INK, accent, if (lift > 0f) 0.6f else 0f), dotK)
+                c.drawCircle(i * dotW + dotW / 2f, cy - lift, 2.7f * d * (0.4f + 0.6f * dotK), dotPaint)
+            }
+            if (i < n && charK > 0f) {
+                val real = value[i]
+                val ch = if (shown && landK <= 0f) pool[(seeds[i] + ((t * 1000f).toInt() / 36) * 7) % pool.length] else real
+                if (ch == ' ') continue
+                val col = if (shown && landK < 1f) Retro.blend(accent, finalColor(real), landK) else finalColor(real)
+                paint.color = Retro.withAlpha(col, charK * (if (shown && landK <= 0f) 0.75f else 1f))
+                one[0] = ch
+                val drop = if (shown) -3f * d * (1f - ease(landK)) else 0f
+                c.drawText(one, 0, 1, i * cw, base + drop, paint)
+            }
+        }
+        c.restore()
+        if (moving) postInvalidateOnAnimation() else clock.rest()
     }
 }
 

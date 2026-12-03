@@ -31,6 +31,9 @@ object DebugHooks {
             "not_web" -> { val l = list(); l.postDelayed({ l.demoView("Not a website") }, 600) }
             "show" -> { val l = list(); l.postDelayed({ l.demoShow() }, 900) }
             "detail" -> { list(); a.push(DetailScreen(a, loginWithCode().id)) }
+            // Hold to see: the password part-way through decoding itself, and landed.
+            "reveal_mid" -> { list(); val dt = DetailScreen(a, loginWithCode().id); a.push(dt); dt.postDelayed({ dt.demoReveal(0.16f) }, 900) }
+            "revealed" -> { list(); val dt = DetailScreen(a, loginWithCode().id); a.push(dt); dt.postDelayed({ dt.demoReveal(2f) }, 900) }
             // The item page's More menu, tapped open; then with Move to Trash part-way through a hold.
             "more" -> {
                 list()
