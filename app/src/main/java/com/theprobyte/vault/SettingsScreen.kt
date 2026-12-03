@@ -328,7 +328,7 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                     }),
                 )
                 gap()
-                list.addView(keep("now", HoldPill(context, "Hold to lock now", Retro.MUSTARD, 450L, { host.note(it) }) { Session.lock(context) }), Ui.lp())
+                list.addView(keep("now", HoldPill(context, "Hold to lock now", Retro.MUSTARD, 450L, { host.note(it) }) { Session.lock(context) }.apply { glyph = Glyphs.G.LOCK }), Ui.lp())
             }
             SettingsPage.FEEL -> {
                 val clipOpts = listOf(30 to "30 s", 60 to "60 s", 120 to "2 min", 0 to "Never")

@@ -317,25 +317,35 @@ open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLay
 }
 
 /**
- * A pill that needs a hold, for things that can't be taken back in one tap (Move to Trash): after a
- * short grace a fill sweeps across it, and the action runs when it's full. Let go early and it says so.
+ * A pill that needs a hold, for things that can't be taken back in one tap (Move to Trash): glass
+ * tinted [accent], with [glyph] beside the words. Held, it fills from the left like coloured light,
+ * a bright edge leading and the glass glowing as it goes; the action runs when it's full. Let go
+ * early and it drains back where it came from, and says to hold.
  */
 @SuppressLint("ViewConstructor")
 class HoldPill(ctx: Context, text: String, private val accent: Int, private val ms: Long, private val note: (String) -> Unit,
                private val onArmed: () -> Unit) : TextView(ctx) {
     private val d = resources.displayMetrics.density
+    private val lens = Lens(d, accent)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val shape = android.graphics.Path()
     private val rf = RectF()
+    /** How full it looks (0 to 1): the hold's progress, or draining back after an early let-go. */
     private var k = 0f
+    private var drain: Motion.Runner? = null
     private var start = 0L
     private var holding = false
     private var done = false
+    /** A line drawing beside the words (the bin for Trash). */
+    var glyph: Glyphs.G? = null
+        set(v) { field = v; pad(); invalidate() }
     private val tick = object : Runnable {
         override fun run() {
             if (!holding) return
             val held = System.currentTimeMillis() - start - 160L
-            k = (held.toFloat() / ms).coerceIn(0f, 1f)
-            invalidate()
+            show((held.toFloat() / ms).coerceIn(0f, 1f))
             if (k >= 1f) {
                 holding = false; done = true
                 Buzz.buzz(this@HoldPill, Buzz.Kind.LONG)
@@ -348,21 +358,54 @@ class HoldPill(ctx: Context, text: String, private val accent: Int, private val 
         this.text = text
         typeface = Fonts.bodyMedium
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        setTextColor(accent)
+        setTextColor(Lens.on(accent))
         gravity = Gravity.CENTER
-        setPadding((20 * d).toInt(), (14 * d).toInt(), (20 * d).toInt(), (14 * d).toInt())
-        background = Glass(40 * d, d, null, Glass.Depth.FLOAT).apply { rimColor = Retro.withAlpha(accent, 0.45f) }
+        pad()
+        background = lens
+        edge.style = Paint.Style.STROKE
+        edge.strokeWidth = 2f * d
+        edge.strokeCap = Paint.Cap.ROUND
+    }
+
+    private fun pad() {
+        val g = if (glyph != null) 26 * d else 0f
+        setPadding((20 * d + g).toInt(), (14 * d).toInt(), (20 * d).toInt(), (14 * d).toInt())
+    }
+
+    /** For the screenshots: as if held [v] of the way. */
+    fun demoHold(v: Float) = show(v)
+
+    private fun show(v: Float) {
+        k = v
+        lens.lit = v
+        invalidate()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        shape.reset()
+        rf.set(d / 2f, d / 2f, w - d / 2f, h - d / 2f)
+        shape.addRoundRect(rf, h / 2f, h / 2f, android.graphics.Path.Direction.CW)
+        fill.shader = android.graphics.LinearGradient(0f, 0f, 0f, h.toFloat(),
+            Retro.withAlpha(accent, 0.5f), Retro.withAlpha(accent, 0.3f), android.graphics.Shader.TileMode.CLAMP)
+        edge.shader = android.graphics.LinearGradient(0f, 0f, 0f, h.toFloat(),
+            intArrayOf(0, Retro.withAlpha(Lens.on(accent), 0.9f), 0), null, android.graphics.Shader.TileMode.CLAMP)
     }
 
     override fun onDraw(c: Canvas) {
-        if (k > 0f) {
-            rf.set(0f, 0f, width * k, height.toFloat())
-            fill.color = Retro.withAlpha(accent, 0.28f)
+        if (k > 0.002f) {
+            val x = width * k
             c.save()
-            c.clipRect(rf)
-            rf.set(0f, 0f, width.toFloat(), height.toFloat())
-            c.drawRoundRect(rf, height / 2f, height / 2f, fill)
+            c.clipPath(shape)
+            c.drawRect(0f, 0f, x, height.toFloat(), fill)
+            if (k < 0.998f) c.drawLine(x, 3 * d, x, height - 3 * d, edge)
             c.restore()
+        }
+        glyph?.let { g ->
+            val tw = paint.measureText(text, 0, text.length)
+            val left = paddingLeft + (width - paddingLeft - paddingRight - tw) / 2f
+            ink.color = currentTextColor
+            ink.strokeWidth = 1.9f * d
+            Glyphs.draw(c, g, left - 15 * d, height / 2f, 18 * d, ink)
         }
         super.onDraw(c)
     }
@@ -372,7 +415,8 @@ class HoldPill(ctx: Context, text: String, private val accent: Int, private val 
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (done) return true
-                holding = true; start = System.currentTimeMillis()
+                drain?.cancel()
+                holding = true; start = System.currentTimeMillis() - (k * ms).toLong() - 160L
                 Buzz.buzz(this, Buzz.Kind.SOFT)
                 animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).setStartDelay(0).start()
                 postOnAnimation(tick)
@@ -381,8 +425,10 @@ class HoldPill(ctx: Context, text: String, private val accent: Int, private val 
                 animate().scaleX(1f).scaleY(1f).setDuration(220).setStartDelay(0).start()
                 if (holding && !done) {
                     holding = false
-                    if (e.actionMasked == MotionEvent.ACTION_UP) note("Hold to ${text.toString().lowercase().removePrefix("hold to ")}")
-                    k = 0f; invalidate()
+                    if (e.actionMasked == MotionEvent.ACTION_UP && k < 0.15f) note("Hold to ${text.toString().lowercase().removePrefix("hold to ")}")
+                    val s = Motion.settle(k)
+                    s.to(0f)
+                    drain = Motion.run(this, s, { v -> show(v.coerceAtLeast(0f)) })
                 }
             }
         }

@@ -290,6 +290,74 @@ class Glass(private val radius: Float, private val density: Float, fill: Int? = 
     }
 }
 
+/**
+ * What you press, made of the search bar's glass: see-through, dark and grained like it, but domed
+ * instead of sunk (light along the top edge, a soft sheen over the top half, no outline). With an
+ * [accent] it's glass tinted that colour, brightest at the top, and what's on it is drawn in [on]
+ * (the accent, lightened), so a main action reads first without a flat block of paint. [lit] (0 to 1)
+ * brightens it, for a press or a hold. Pill-shaped, or a circle in a square.
+ */
+class Lens(private val density: Float, accent: Int? = null) : Drawable() {
+    var accent: Int? = accent
+        set(v) { field = v; builtH = -1; invalidateSelf() }
+    var lit = 0f
+        set(v) { if (v != field) { field = v; invalidateSelf() } }
+    private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val wash = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val grain = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = Glass.noise(); alpha = 14 }
+    private val sheen = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = density }
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val r = RectF()
+    private var builtTop = Int.MIN_VALUE
+    private var builtH = -1
+
+    private fun build() {
+        val top = bounds.top.toFloat()
+        val h = bounds.height().toFloat().coerceAtLeast(1f)
+        val clear = Color.TRANSPARENT
+        val a = accent
+        // A touch lighter than what's behind, as the search bar is a touch darker.
+        bg.color = Retro.withAlpha(Retro.INK, 0.07f)
+        if (a != null) wash.shader = android.graphics.LinearGradient(0f, top, 0f, top + h,
+            intArrayOf(Retro.withAlpha(a, 0.44f), Retro.withAlpha(a, 0.22f)), null, Shader.TileMode.CLAMP)
+        sheen.shader = android.graphics.LinearGradient(0f, top, 0f, top + h * 0.6f,
+            intArrayOf(Retro.withAlpha(Color.WHITE, if (a != null) 0.13f else 0.08f), clear), null, Shader.TileMode.CLAMP)
+        val edge = if (a != null) Retro.blend(a, Color.WHITE, 0.35f) else Retro.INK
+        rim.shader = android.graphics.LinearGradient(0f, top, 0f, top + h,
+            intArrayOf(Retro.withAlpha(edge, if (a != null) 0.5f else 0.2f), Retro.withAlpha(edge, 0.03f)), null, Shader.TileMode.CLAMP)
+        glow.color = if (a != null) a else Retro.INK
+        builtTop = bounds.top
+        builtH = bounds.height()
+    }
+
+    override fun draw(c: Canvas) {
+        if (builtTop != bounds.top || builtH != bounds.height()) build()
+        r.set(bounds)
+        r.inset(density / 2f, density / 2f)
+        val rr = r.height() / 2f
+        c.drawRoundRect(r, rr, rr, bg)
+        if (accent != null) c.drawRoundRect(r, rr, rr, wash)
+        c.drawRoundRect(r, rr, rr, grain)
+        if (lit > 0.004f) {
+            glow.alpha = (255 * 0.12f * lit.coerceIn(0f, 1f)).toInt()
+            c.drawRoundRect(r, rr, rr, glow)
+        }
+        c.drawRoundRect(r, rr, rr, sheen)
+        c.drawRoundRect(r, rr, rr, rim)
+    }
+
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(colorFilter: ColorFilter?) {}
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+
+    companion object {
+        /** What's written or drawn on glass tinted [accent]: the accent, lightened to read on it. */
+        fun on(accent: Int): Int = Retro.blend(accent, Color.WHITE, 0.3f)
+    }
+}
+
 /** The screen behind everything: near-black with the same film grain. */
 class Backdrop : Drawable() {
     private val grain = Paint().apply { shader = Glass.noise(); alpha = 10 }

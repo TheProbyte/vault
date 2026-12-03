@@ -215,7 +215,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         val changed = Ui.text(context, "Changed $updated", 12f, Fonts.body, Retro.FAINT)
         changed.setPadding((6 * d).toInt(), (10 * d).toInt(), 0, (14 * d).toInt())
         col.addView(changed, Ui.lp()); parts.add(changed)
-        val trash = HoldPill(context, "Hold to move to Trash", Retro.BRICK, 700L, { host.note(it) }) { trash() }
+        val trash = HoldPill(context, "Hold to move to Trash", Retro.BRICK, 700L, { host.note(it) }) { trash() }.apply { glyph = Glyphs.G.TRASH }
         col.addView(trash, Ui.lp(bottom = (6 * d).toInt())); parts.add(trash)
 
         // ---- The dock ----

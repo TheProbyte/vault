@@ -74,14 +74,11 @@ object Ui {
 
     /** A pill button. [filled] uses the accent (mustard for main actions); otherwise a hairline outline. */
     fun button(ctx: Context, s: String, filled: Boolean = false, accent: Int = Retro.MUSTARD, onClick: (View) -> Unit): TextView {
-        val t = text(ctx, s, 15f, Fonts.bodyMedium, if (filled) Retro.BG else Retro.INK)
+        val t = text(ctx, s, 15f, Fonts.bodyMedium, if (filled) Lens.on(accent) else Retro.INK)
         t.gravity = Gravity.CENTER
         t.isSingleLine = true
         t.setPadding(dp(ctx, 20f), dp(ctx, 12f), dp(ctx, 20f), dp(ctx, 12f))
-        val g = Glass(dp(ctx, 40f).toFloat(), ctx.resources.displayMetrics.density,
-            if (filled) accent else null, Glass.Depth.FLOAT)
-        if (filled) g.rimColor = 0
-        t.background = g
+        t.background = Lens(ctx.resources.displayMetrics.density, if (filled) accent else null)
         pressable(t)
         t.setOnClickListener {
             Buzz.buzz(it, Buzz.Kind.TICK)
@@ -166,13 +163,13 @@ object Ui {
         return r
     }
 
-    /** A pill-shaped choice: a faint glass wash when it's not chosen (no outline), filled when [on]. */
-    fun paintPill(t: TextView, on: Boolean, accent: Int = Retro.INK) {
+    /** A pill-shaped choice: plain glass when it's not chosen, glass tinted mustard when [on]. */
+    fun paintPill(t: TextView, on: Boolean, accent: Int = Retro.MUSTARD) {
         val d = t.resources.displayMetrics.density
         t.typeface = if (on) Fonts.bodyMedium else Fonts.body
-        t.setTextColor(if (on) Retro.BG else Retro.INK)
-        t.background = Glass(40f * d, d, if (on) accent else Retro.withAlpha(Retro.INK, 0.06f), Glass.Depth.FLOAT)
-            .apply { if (on) rimColor = 0 }
+        t.setTextColor(if (on) Lens.on(accent) else Retro.withAlpha(Retro.INK, 0.86f))
+        val lens = t.background as? Lens ?: Lens(d).also { t.background = it }
+        lens.accent = if (on) accent else null
     }
 
     /** Redraws [v] and everything in it (after a change to how things look, like icon colours). */

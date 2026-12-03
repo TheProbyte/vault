@@ -148,7 +148,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         selectDock.addView(counts, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (12 * d).toInt(); rightMargin = (12 * d).toInt() })
         selectDock.addView(Ui.button(context, "Move", filled = true) { moveSelected() }.apply { minHeight = (52 * d).toInt() },
             LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = (10 * d).toInt() })
-        selectDock.addView(HoldPill(context, "Trash", Retro.BRICK, 600L, { host.note("Hold to move them to Trash") }) { trashSelected() },
+        selectDock.addView(HoldPill(context, "Trash", Retro.BRICK, 600L, { host.note("Hold to move them to Trash") }) { trashSelected() }.apply { glyph = Glyphs.G.TRASH },
             LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
         selectDock.visibility = View.GONE
         page.dock.addView(selectDock, Ui.lp())

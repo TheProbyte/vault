@@ -114,18 +114,16 @@ object Glyphs {
 }
 
 /**
- * A round button with a glyph: 52dp, the dark chip color with a hairline rim, or [filled] with the
+ * A round button with a glyph: 52dp of the buttons' glass ([Lens]), or [filled]: glass tinted the
  * accent. Presses to 0.9× and springs back, as everywhere in Bloom.
  */
 @SuppressLint("ViewConstructor")
 class RoundButton(ctx: Context, var glyph: Glyphs.G, private val filled: Boolean = false, private val accent: Int = Retro.MUSTARD,
                   onTap: (View) -> Unit) : View(ctx) {
     private val d = resources.displayMetrics.density
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
+    // The same glass as every button (and the search bar): see-through, domed, no outline.
+    private val lens = Lens(d, if (filled) accent else null)
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val grain = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = Glass.noise(); alpha = 16 }
-    private val glint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.3f * d }
     var size = 52
     var tint: Int? = null
         set(v) { field = v; invalidate() }
@@ -137,26 +135,12 @@ class RoundButton(ctx: Context, var glyph: Glyphs.G, private val filled: Boolean
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension((size * d).toInt(), (size * d).toInt())
 
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        // Floating glass: light along the top edge, fading to almost nothing at the bottom.
-        rim.shader = android.graphics.LinearGradient(0f, 0f, 0f, h.toFloat(),
-            Retro.withAlpha(Retro.INK, 0.16f), Retro.withAlpha(Retro.INK, 0.04f), android.graphics.Shader.TileMode.CLAMP)
-        glint.shader = android.graphics.LinearGradient(0f, 0f, 0f, h * 0.55f,
-            Retro.withAlpha(android.graphics.Color.WHITE, if (filled) 0.22f else 0.18f), android.graphics.Color.TRANSPARENT,
-            android.graphics.Shader.TileMode.CLAMP)
-    }
-
     override fun onDraw(c: Canvas) {
         val cx = width / 2f; val cy = height / 2f
-        val rad = minOf(cx, cy) - d
-        fill.color = if (filled) accent else Retro.CHIP
-        c.drawCircle(cx, cy, rad, fill)
-        if (!filled) {
-            c.drawCircle(cx, cy, rad, grain)
-            c.drawCircle(cx, cy, rad, rim)
-        }
-        c.drawCircle(cx, cy, rad - 0.5f * d, glint)
-        ink.color = tint ?: if (filled) Retro.BG else Retro.INK
+        val rad = minOf(cx, cy)
+        lens.setBounds((cx - rad).toInt(), (cy - rad).toInt(), (cx + rad).toInt(), (cy + rad).toInt())
+        lens.draw(c)
+        ink.color = tint ?: if (filled) Lens.on(accent) else Retro.INK
         ink.strokeWidth = 2.1f * d
         Glyphs.draw(c, glyph, cx, cy, 22 * d, ink)
     }
