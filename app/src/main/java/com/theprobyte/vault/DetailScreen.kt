@@ -125,7 +125,8 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
             glowFollow = null
         }
         heroTile = tile
-        heroTitle = title
+        // The name and the line under it fly together (the line fading in on the way).
+        heroTitle = words
         if (animate && glass) {
             // Just before the first frame (once sizes are known), it starts in the row and opens.
             tile.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
