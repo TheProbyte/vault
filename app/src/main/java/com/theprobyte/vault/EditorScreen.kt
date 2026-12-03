@@ -24,7 +24,9 @@ import android.widget.TextView
  * Opened from an item page ([grow] is that page's dock), it doesn't cover the page: it becomes it. In
  * the same places, over the same blurred list and the same glow, the values gain the line you type on,
  * and what the page didn't show (empty fields, Add website, Add field) grows open. Leaving folds it
- * back into the item page.
+ * back into the item page. Opened from the list (the ring's Edit, or +), it rises in the same way over
+ * the list, which frosts behind it. Growing open is only moving and clipping, never a layout pass
+ * ([Growing], [restackAll]), so it stays smooth.
  */
 @SuppressLint("ViewConstructor")
 class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind, private val restored: Item? = null,
@@ -72,7 +74,6 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     /** How far the page sits below where it belongs, at the start: where the item page had its header. */
     private var shift = 0f
     private var saved = false
-    private var glowFollow: View.OnLayoutChangeListener? = null
 
     // Fields, by kind (only the ones on screen are used).
     private val name = Ui.input(context, "Name")
@@ -152,7 +153,8 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
             viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw(): Boolean {
                     viewTreeObserver.removeOnPreDrawListener(this)
-                    // From where the item page's tile is to where this one is.
+                    // Everything where it starts (each part still shut), then from where the item page's tile is to where this one is.
+                    restackAll()
                     val from = (under as? DetailScreen)?.tileTop()
                     val t = tileView
                     if (from != null && t != null) {
@@ -343,6 +345,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     }
 
     override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnPreDrawListener(restacker)
         super.onDetachedFromWindow()
         unhide()
     }
@@ -399,8 +402,52 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     /** A pane of glass, exactly as on the item page. */
     private fun pane(isNew: Boolean = false): Growing = fresh(Growing(context).apply {
         orientation = LinearLayout.VERTICAL
-        background = Glass(22 * d, d, Retro.withAlpha(Retro.SHEET, 0.8f))
+        panel = Glass(22 * d, d, Retro.withAlpha(Retro.SHEET, 0.8f))
     }, isNew)
+
+    /**
+     * Where everything sits for how open each part is, worked out just before each frame is drawn: what's
+     * below a part still opening slides up over the room it doesn't take yet, the part shows only its
+     * open share, and the page stays anchored at the bottom (the header rises as the parts open). No
+     * layout pass, so opening and closing the editor is only moving and clipping.
+     */
+    private fun restackAll() {
+        val short = restack(form)
+        val room = (page.scroll.height - page.scroll.paddingTop - page.scroll.paddingBottom).toFloat()
+        val full = page.content.height.toFloat()
+        val anchor = maxOf(0f, room - (full - short)) - maxOf(0f, room - full)
+        if (form.translationY != anchor) form.translationY = anchor
+        // The header's glow stays behind the tile.
+        val t = tileView
+        val g = page.backdrop as? Glow
+        if (t != null && g != null) { val (x, y) = page.centreOf(t); g.centre(x, y) }
+    }
+
+    /** Lays out [g]'s parts by translation for how open each is; returns how much shorter they look than they're laid out. */
+    private fun restack(g: android.view.ViewGroup): Float {
+        val across = (g as? LinearLayout)?.orientation == LinearLayout.HORIZONTAL
+        var acc = 0f
+        for (i in 0 until g.childCount) {
+            val v = g.getChildAt(i)
+            if (v.visibility == View.GONE) continue
+            if (!across && v.translationY != -acc) v.translationY = -acc
+            if (v is Growing) {
+                val inner = restack(v)
+                val h = v.height.toFloat()
+                val short = inner + (1f - v.open.coerceIn(0f, 1f)) * (h - inner)
+                v.shown = if (short < 0.5f) -1f else h - short
+                if (!across) acc += short
+            }
+        }
+        return acc
+    }
+
+    private val restacker = android.view.ViewTreeObserver.OnPreDrawListener { restackAll(); true }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        viewTreeObserver.addOnPreDrawListener(restacker)
+    }
 
     /**
      * One row of a pane, the item page's row with a line to type on: [caption] over [input], what's on
@@ -494,13 +541,10 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         form.addView(head, Ui.lp())
         // The item page's glow, the tile's own colour, behind the header (it moves with the tile).
         val tone = AppIcons.tone(context, draft)
-        glowFollow?.let { l -> form.removeOnLayoutChangeListener(l) }
-        glowFollow = null
+        // (It's kept behind the tile as things move, by restackAll.)
         if (tone != null) {
             val glow = (page.backdrop as? Glow) ?: Glow(d).also { g -> page.backdrop = g }
             glow.color = tone
-            glowFollow = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> val (x, y) = page.centreOf(tile); glow.centre(x, y) }
-                .also { l -> form.addOnLayoutChangeListener(l) }
         } else page.backdrop = null
 
         // ---- The fields, in the item page's panes ----
@@ -1025,20 +1069,51 @@ class Stepper(ctx: Context, name: String, private val min: Int, private val max:
 open class Growing(ctx: Context) : LinearLayout(ctx) {
     protected val d = resources.displayMetrics.density
     private val hairPaint = android.graphics.Paint().apply { color = Retro.withAlpha(Retro.INK, 0.07f) }
+    private val clip = android.graphics.Rect()
     var hair = true
+    /**
+     * How open it is, 0 (shut) to 1. It's always laid out at full size, so opening never needs a
+     * layout pass: the editor slides what's below up over the room it doesn't take yet, and it shows
+     * only its open part ([shown]).
+     */
     var open = 1f
         set(v) {
             if (v == field) return
             field = v
             alpha = (v * 1.4f - 0.2f).coerceIn(0f, 1f)
-            requestLayout()
+            // The editor works out where everything sits just before the frame is drawn.
+            invalidate()
         }
+    /** How much of it shows from the top, in pixels, or below 0 for all of it (set by the editor every frame). */
+    var shown = -1f
+        set(v) {
+            if (v == field) return
+            field = v
+            if (v < 0f) clipBounds = null else { clip.set(0, 0, width, kotlin.math.ceil(v).toInt()); clipBounds = clip }
+            if (panel != null) invalidate()
+        }
+    /** A pane's glass: drawn only as tall as what shows, so its rounded bottom comes up with it. */
+    var panel: android.graphics.drawable.Drawable? = null
+        set(v) { field?.callback = null; field = v; v?.callback = this; invalidate() }
 
     init { setWillNotDraw(false) }
 
-    override fun onMeasure(w: Int, h: Int) {
-        super.onMeasure(w, h)
-        if (open < 1f) setMeasuredDimension(measuredWidth, (measuredHeight * open.coerceAtLeast(0f)).toInt())
+    // Fading in, it's drawn straight through rather than into a layer of its own each frame.
+    override fun hasOverlappingRendering() = false
+
+    override fun verifyDrawable(who: android.graphics.drawable.Drawable) = who === panel || super.verifyDrawable(who)
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        super.onSizeChanged(w, h, ow, oh)
+        if (shown >= 0f) { clip.set(0, 0, w, kotlin.math.ceil(shown).toInt()); clipBounds = clip }
+    }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        panel?.let { p ->
+            p.setBounds(0, 0, width, if (shown < 0f) height else minOf(height, kotlin.math.ceil(shown).toInt()))
+            p.draw(c)
+        }
+        super.onDraw(c)
     }
 
     override fun dispatchDraw(c: android.graphics.Canvas) {
