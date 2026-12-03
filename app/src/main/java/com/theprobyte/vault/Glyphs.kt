@@ -137,10 +137,11 @@ object Glyphs {
  */
 @SuppressLint("ViewConstructor")
 class RoundButton(ctx: Context, var glyph: Glyphs.G, private val filled: Boolean = false, private val accent: Int = Retro.MUSTARD,
-                  onTap: (View) -> Unit) : View(ctx) {
+                  onTap: (View) -> Unit) : View(ctx), Lit {
     private val d = resources.displayMetrics.density
     // The same glass as every button (and the search bar): see-through, domed, no outline.
     private val lens = Lens(d, if (filled) accent else null)
+    override val touch get() = lens.touch
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
     var size = 52
     var tint: Int? = null

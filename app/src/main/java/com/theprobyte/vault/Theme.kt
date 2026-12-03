@@ -315,7 +315,37 @@ object Fonts {
  * - [Depth.FLOAT]: things that float and are pressed: buttons, the undo pill (brighter light on top).
  * [radius] in pixels; [fill] tints it (a chosen or pressed state, or an accent button).
  */
-class Glass(private val radius: Float, private val density: Float, fill: Int? = null, private val depth: Depth = Depth.PANEL) : Drawable() {
+/** Glass that lights up under a thumb (see [Press]). */
+interface Lit { val touch: TouchLight }
+
+/**
+ * Light gathering where a thumb presses glass: a soft round glow at [x], [y] (in the glass's own
+ * pixels), as strong as [k]. Its gradient is made once and moved, never remade while it follows the thumb.
+ */
+class TouchLight {
+    var k = 0f
+    var x = 0f
+    var y = 0f
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val m = android.graphics.Matrix()
+    private var madeFor = 0
+    private var shader: Shader? = null
+
+    fun draw(c: Canvas, r: RectF, rr: Float, color: Int, reach: Float) {
+        if (k <= 0.004f) return
+        val sh = shader?.takeIf { madeFor == color } ?: android.graphics.RadialGradient(0f, 0f, 1f,
+            intArrayOf(Retro.withAlpha(color, 0.28f), Retro.withAlpha(color, 0.1f), Color.TRANSPARENT), floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP).also { shader = it; madeFor = color; paint.shader = it }
+        m.setScale(reach, reach)
+        m.postTranslate(x, y)
+        sh.setLocalMatrix(m)
+        paint.alpha = (255 * k.coerceIn(0f, 1f)).toInt()
+        c.drawRoundRect(r, rr, rr, paint)
+    }
+}
+
+class Glass(private val radius: Float, private val density: Float, fill: Int? = null, private val depth: Depth = Depth.PANEL) : Drawable(), Lit {
+    override val touch = TouchLight()
     enum class Depth { WELL, PANEL, FLOAT }
 
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -394,8 +424,13 @@ class Glass(private val radius: Float, private val density: Float, fill: Int? = 
         if (glow != null) c.drawRoundRect(r, rr, rr, light)
         c.drawRoundRect(r, rr, rr, grain)
         if (depth == Depth.WELL) c.drawRoundRect(r, rr, rr, shade)
+        touch.draw(c, r, rr, glow ?: Color.WHITE, maxOf(r.height() * 0.9f, r.width() * 0.6f))
         c.drawRoundRect(r, rr, rr, rim)
-        if (depth != Depth.WELL) c.drawRoundRect(r, rr, rr, glint)
+        if (depth != Depth.WELL) {
+            // Pressed, the light on its top edge dims, as if the glass gave a little.
+            glint.alpha = (255 * (1f - 0.5f * touch.k.coerceIn(0f, 1f))).toInt()
+            c.drawRoundRect(r, rr, rr, glint)
+        }
     }
 
     override fun setAlpha(alpha: Int) { bg.alpha = alpha }
@@ -422,7 +457,8 @@ class Glass(private val radius: Float, private val density: Float, fill: Int? = 
  * (the accent, lightened), so a main action reads first without a flat block of paint. [lit] (0 to 1)
  * brightens it, for a press or a hold. Pill-shaped, or a circle in a square.
  */
-class Lens(private val density: Float, accent: Int? = null) : Drawable() {
+class Lens(private val density: Float, accent: Int? = null) : Drawable(), Lit {
+    override val touch = TouchLight()
     var accent: Int? = accent
         set(v) { field = v; builtH = -1; invalidateSelf() }
     var lit = 0f
@@ -474,6 +510,10 @@ class Lens(private val density: Float, accent: Int? = null) : Drawable() {
             glow.alpha = (255 * 0.12f * lit.coerceIn(0f, 1f)).toInt()
             c.drawRoundRect(r, rr, rr, glow)
         }
+        // Light gathers under the thumb, and the dome's sheen flattens as it's pressed in.
+        val a = accent
+        touch.draw(c, r, rr, if (a != null) on(a) else Color.WHITE, maxOf(r.height() * 1.3f, minOf(r.width() * 0.45f, r.height() * 2.4f)))
+        sheen.alpha = (255 * (1f - 0.5f * touch.k.coerceIn(0f, 1f))).toInt()
         c.drawRoundRect(r, rr, rr, sheen)
         c.drawRoundRect(r, rr, rr, rim)
     }

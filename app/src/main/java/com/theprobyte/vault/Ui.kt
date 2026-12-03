@@ -63,8 +63,9 @@ object Ui {
     fun pressable(v: View, scale: Float = 0.93f) {
         v.setOnTouchListener { view, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> Motion.squeeze(view, scale)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> Motion.squeeze(view, 1f)
+                MotionEvent.ACTION_DOWN -> { Motion.squeeze(view, scale); Press.light(view, e.x, e.y, true) }
+                MotionEvent.ACTION_MOVE -> Press.follow(view, e.x, e.y)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { Motion.squeeze(view, 1f); Press.light(view, e.x, e.y, false) }
             }
             false
         }
@@ -647,5 +648,30 @@ class LensButton(ctx: Context) : TextView(ctx) {
             else Glyphs.draw(c, g, left - 15 * d, scrollY + height / 2f, 18 * d, ink)
         }
         super.onDraw(c)
+    }
+}
+
+/** Light gathering under your thumb on glass you press (a button, a Settings tile), and leaving as you let go. */
+object Press {
+    private val springs = java.util.WeakHashMap<View, Spring>()
+    private val runs = java.util.WeakHashMap<View, Motion.Runner>()
+
+    private fun lightOf(v: View): TouchLight? = (v as? Lit)?.touch ?: (v.background as? Lit)?.touch
+
+    fun light(v: View, x: Float, y: Float, down: Boolean) {
+        val l = lightOf(v) ?: return
+        if (down) { l.x = x; l.y = y }
+        val s = springs.getOrPut(v) { Motion.follow(l.k) }
+        s.to(if (down) 1f else 0f)
+        if (runs[v] == null) runs[v] = Motion.run(v, s, { k -> l.k = k.coerceAtLeast(0f); v.invalidate() }) { runs.remove(v) }
+    }
+
+    /** The light follows the thumb while it stays down. */
+    fun follow(v: View, x: Float, y: Float) {
+        val l = lightOf(v) ?: return
+        if (l.k <= 0f || (l.x == x && l.y == y)) return
+        l.x = x
+        l.y = y
+        v.invalidate()
     }
 }
