@@ -28,6 +28,8 @@ object Motion {
     fun pop(v: Float = 0f) = Spring(v, 560f, 0.66f)
     /** Something going away: fast and straight, no bounce. */
     fun leave(v: Float = 0f) = Spring(v, 640f, 1f)
+    /** Something landing back where it came from (the item page into its row): smooth, no bounce. */
+    fun settle(v: Float = 0f) = Spring(v, 380f, 1f)
     /** How long a hold takes to count as a hold (the ring around your thumb). */
     const val HOLD_MS = 300L
 
@@ -100,6 +102,21 @@ object Motion {
             override fun onAnimationEnd(animation: android.animation.Animator) { v.setRenderEffect(null); v.alpha = 1f }
         })
         a.start()
+    }
+
+    /**
+     * The screen under a glass page (the list under an item): blurred, dimmed and set back a little,
+     * as much as [k] (0 = sharp and in place, 1 = all the way behind the glass).
+     */
+    fun frost(v: View, k: Float) {
+        val d = v.resources.displayMetrics.density
+        val q = k.coerceIn(0f, 1f)
+        val r = 24 * d * q
+        v.setRenderEffect(if (r < 0.5f) null else RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP))
+        v.alpha = 1f - 0.42f * q
+        val s = 1f - 0.04f * q
+        v.scaleX = s
+        v.scaleY = s
     }
 
     private val blurNow = java.util.WeakHashMap<View, Float>()

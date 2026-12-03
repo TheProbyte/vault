@@ -11,12 +11,17 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.text.DateFormat
 import java.util.Date
+import kotlin.math.abs
 
 /**
  * One item. The name sits up top for reading, with a soft glow behind it in the colour of its logo or
  * icon; the fields sit low, together in one pane of glass: tap one to copy it (it says "Copied" right
  * there). Hold a password to see it (it hides again after 10 seconds). A 2FA code turns in the dial.
  * The dock has Back, the main copy (the password, for a login), Edit, and More around your thumb.
+ *
+ * Opened from a row it's glass over the list: the list blurs and sets back, the tile and name glide
+ * up out of the row and the rest comes closer as it fades in. Tap above the name, swipe down, or go
+ * back, and it all flows back into the row as the list sharpens.
  */
 @SuppressLint("ViewConstructor")
 class DetailScreen(host: MainActivity, private val id: String, private val from: android.graphics.RectF? = null) : Screen(host) {
@@ -29,8 +34,41 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     private var glowFollow: View.OnLayoutChangeListener? = null
     private var ring: ThumbRing? = null
 
+    // ---- Glass (opened from a row) ----
+    override val glass: Boolean get() = from != null
+    /** How open it is: 0 = still in its row, 1 = in place. */
+    private var presence = Motion.sheet(0f)
+    private var presenceRun: Motion.Runner? = null
+    /** How far a back gesture or a swipe down has pulled it (0 to 1), and the lean and drag that go with it. */
+    private var pull = 0f
+    private var lean = 0f
+    private var drag = 0f
+    private var pullRun: Motion.Runner? = null
+    private var leaving = false
+    private var heroTile: View? = null
+    private var heroTitle: View? = null
+    private var head: View? = null
+    private var glow: Glow? = null
+    /** Everything but the header, top to bottom (the dock last): it comes closer as it fades in. */
+    private val fading = ArrayList<View>()
+    /** The tile's and the name's way back to the row: x, y and scale, from where they sit at rest. */
+    private val tileAt = FloatArray(3)
+    private val titleAt = FloatArray(3)
+    private val rest = android.graphics.Rect()
+    private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var downAt = 0L
+    private var dragging = false
+    private var vt: android.view.VelocityTracker? = null
+
     init {
         addView(page, LayoutParams(Ui.MATCH, Ui.MATCH))
+        if (from != null) {
+            // No backdrop of its own: the list shows through, blurred.
+            background = null
+            isClickable = true
+        }
     }
 
     override fun onShown() {
@@ -58,6 +96,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
 
         // ---- Reading: the name ----
         val head = Ui.hbox(context)
+        this.head = head
         head.setPadding((4 * d).toInt(), (36 * d).toInt(), 0, (18 * d).toInt())
         val tile = TileView(context, it)
         head.addView(tile, LinearLayout.LayoutParams((56 * d).toInt(), (56 * d).toInt()).apply { rightMargin = (16 * d).toInt() })
@@ -73,26 +112,30 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         // Light through tinted glass: the tile's own colour, glowing softly behind the header.
         val tone = AppIcons.tone(context, it)
         if (tone != null) {
-            val glow = (page.backdrop as? Glow) ?: Glow(d).also { g -> page.backdrop = g; if (animate) g.fadeIn() }
+            val glow = (page.backdrop as? Glow) ?: Glow(d).also { g -> page.backdrop = g; if (animate && !glass) g.fadeIn() }
             glow.color = tone
+            this.glow = glow
             glowFollow?.let { l -> col.removeOnLayoutChangeListener(l) }
             glowFollow = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> val (x, y) = page.centreOf(tile); glow.centre(x, y) }
                 .also { l -> col.addOnLayoutChangeListener(l) }
         } else {
             page.backdrop = null
+            glow = null
             glowFollow?.let { l -> col.removeOnLayoutChangeListener(l) }
             glowFollow = null
         }
-        if (animate && from != null) {
-            // Just before the first frame (once sizes are known), start the header where the row was.
+        heroTile = tile
+        heroTitle = title
+        if (animate && glass) {
+            // Just before the first frame (once sizes are known), it starts in the row and opens.
             tile.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw(): Boolean {
                     tile.viewTreeObserver.removeOnPreDrawListener(this)
-                    if (tile.width > 0 && title.width > 0) growFrom(from, tile, title, subText)
+                    comeIn()
                     return true
                 }
             })
-        } else parts.add(head)
+        } else if (!glass) parts.add(head)
 
         fun add(v: View) { col.addView(v, Ui.lp(bottom = (10 * d).toInt())); parts.add(v) }
         // Fields go into panes of glass, one row each with a fine line between.
@@ -166,7 +209,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
                 (v as TextView).text = if (box.visibility == View.VISIBLE) "Hide password history" else "Password history (${it.history.size})"
             }
             col.addView(toggle, Ui.lp(Ui.WRAP)); parts.add(toggle)
-            col.addView(box, Ui.lp())
+            col.addView(box, Ui.lp()); parts.add(box)
         }
 
         val updated = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it.updated))
@@ -192,33 +235,198 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         bar.addView(more)
         page.dock.addView(bar, Ui.lp())
 
-        if (animate) Motion.enter(parts.reversed(), step = 28L)
+        fading.clear()
+        if (glass) {
+            fading.add(subText)
+            fading.addAll(parts)
+            fading.add(page.dock)
+            if (!animate) frame()
+        } else if (animate) Motion.enter(parts.reversed(), step = 28L)
         if (animate) page.scroll.post { page.scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
-    /**
-     * The tapped row's tile and name glide up into this header (and grow to size), so it reads as the
-     * same thing opening rather than a new page sliding in.
-     */
-    private fun growFrom(r: android.graphics.RectF, tile: View, title: TextView, sub: View) {
-        val loc = IntArray(2)
-        tile.getLocationOnScreen(loc)
-        val s = r.width() / tile.width.coerceAtLeast(1)
-        tile.pivotX = 0f; tile.pivotY = 0f
-        tile.scaleX = s; tile.scaleY = s
-        tile.translationX = r.left - loc[0]
-        tile.translationY = r.top - loc[1]
-        title.getLocationOnScreen(loc)
-        val ts = 16.5f / 30f
-        title.pivotX = 0f; title.pivotY = 0f
-        title.scaleX = ts; title.scaleY = ts
-        title.translationX = r.right + 14 * d - loc[0]
-        title.translationY = r.top + 4 * d - loc[1]
-        sub.alpha = 0f
-        val ease = android.view.animation.DecelerateInterpolator(2.4f)
-        for (v in listOf(tile, title)) v.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f)
-            .setDuration(380).setStartDelay(0).setInterpolator(ease).start()
-        sub.animate().alpha(1f).setDuration(260).setStartDelay(200).start()
+    // ---- Glass: in from the row, and back into it ----
+
+    /** [v]'s place in this screen at rest (whatever is moving it or the page right now). */
+    private fun restOf(v: View): android.graphics.Rect {
+        rest.set(0, 0, v.width, v.height)
+        offsetDescendantRectToMyCoords(v, rest)
+        return rest
+    }
+
+    /** Where the tile and the name are in the row, as moves from where they sit at rest here. */
+    private fun measureHeroes() {
+        val r = from ?: return
+        val me = IntArray(2)
+        getLocationOnScreen(me)
+        heroTile?.let { t ->
+            val at = restOf(t)
+            tileAt[0] = r.left - (me[0] + at.left)
+            tileAt[1] = r.top - (me[1] + at.top)
+            tileAt[2] = r.width() / t.width.coerceAtLeast(1)
+        }
+        heroTitle?.let { t ->
+            val at = restOf(t)
+            titleAt[0] = r.right + 14 * d - (me[0] + at.left)
+            titleAt[1] = r.top + 4 * d - (me[1] + at.top)
+            titleAt[2] = 16.5f / 30f
+        }
+    }
+
+    private fun hero(v: View, at: FloatArray, p: Float) {
+        val u = 1f - p
+        v.pivotX = 0f
+        v.pivotY = 0f
+        v.translationX = at[0] * u
+        v.translationY = at[1] * u
+        val s = 1f + (at[2] - 1f) * u
+        v.scaleX = s
+        v.scaleY = s
+    }
+
+    /** Puts everything where it is for how open it is and how far it's pulled. */
+    private fun frame() {
+        val p = presence.value
+        val q = p.coerceIn(0f, 1f)
+        under?.let { Motion.frost(it, q * (1f - 0.55f * pull)) }
+        // Pulled by a back gesture or a swipe, the page shrinks a little and follows.
+        val ps = 1f - 0.07f * pull
+        page.pivotX = width / 2f
+        page.pivotY = height * 0.6f
+        page.scaleX = ps
+        page.scaleY = ps
+        page.translationX = lean
+        page.translationY = drag
+        // Everything but the header comes closer as it fades in, each a beat after the one above it.
+        for ((i, v) in fading.withIndex()) {
+            val a = ((q - 0.08f - 0.03f * i) / 0.6f).coerceIn(0f, 1f)
+            v.alpha = a
+            val s = 0.94f + 0.06f * a
+            v.scaleX = s
+            v.scaleY = s
+            v.translationY = 16 * d * (1f - a)
+        }
+        page.frostAlpha(page.dock.alpha)
+        heroTile?.let { hero(it, tileAt, p) }
+        heroTitle?.let { hero(it, titleAt, p) }
+        glow?.level = q
+    }
+
+    private fun runPresence(done: () -> Unit = {}) {
+        presenceRun?.cancel()
+        presenceRun = Motion.run(this, presence, { frame() }, done)
+    }
+
+    private fun comeIn() {
+        measureHeroes()
+        presence.snap(0f)
+        frame()
+        presence.to(1f)
+        runPresence()
+    }
+
+    override fun leave(done: () -> Unit) {
+        leaving = true
+        ring?.close()
+        pullRun?.cancel()
+        measureHeroes()
+        // Back into the row without a bounce; any pull lets go along the way.
+        val p0 = presence.value.coerceAtLeast(0.001f)
+        val pull0 = pull
+        val lean0 = lean
+        val drag0 = drag
+        presence = Motion.settle(presence.value)
+        presence.to(0f)
+        presenceRun?.cancel()
+        presenceRun = Motion.run(this, presence, { v ->
+            val k = (v / p0).coerceIn(0f, 1f)
+            pull = pull0 * k
+            lean = lean0 * k
+            drag = drag0 * k
+            frame()
+        }, done)
+    }
+
+    override fun backPull(p: Float, fromLeft: Boolean) {
+        if (leaving) return
+        pullRun?.cancel()
+        pull = p
+        lean = (if (fromLeft) 1f else -1f) * p * width * 0.05f
+        drag = 0f
+        frame()
+    }
+
+    override fun backSettle() {
+        if (leaving) return
+        val pull0 = pull
+        val lean0 = lean
+        val drag0 = drag
+        val s = Motion.sheet(1f)
+        s.to(0f)
+        pullRun?.cancel()
+        pullRun = Motion.run(this, s, { v ->
+            pull = pull0 * v
+            lean = lean0 * v
+            drag = drag0 * v
+            frame()
+        })
+    }
+
+    /** A tap here, above the name, is on nothing: it puts the page back. */
+    private fun aboveHeader(y: Float): Boolean {
+        val h = head ?: return false
+        return y < restOf(h).top + h.paddingTop * 0.6f + drag
+    }
+
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        if (!glass || leaving || ring != null) return false
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.x; downY = e.y; downAt = e.eventTime; dragging = false
+                vt?.recycle()
+                vt = android.view.VelocityTracker.obtain().also { it.addMovement(e) }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                vt?.addMovement(e)
+                val dy = e.y - downY
+                // Swiping down, when there's nothing above to scroll back to, pulls the page away.
+                if (dy > slop && dy > abs(e.x - downX) * 1.3f && !page.scroll.canScrollVertically(-1)) {
+                    dragging = true
+                    downY = e.y
+                    pullRun?.cancel()
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                val tap = abs(e.x - downX) < slop && abs(e.y - downY) < slop && e.eventTime - downAt < 400
+                if (tap && aboveHeader(e.y)) { host.pop(); return true }
+            }
+        }
+        return false
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!glass) return super.onTouchEvent(e)
+        if (!dragging || leaving) return true
+        vt?.addMovement(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                drag = (e.y - downY).coerceAtLeast(0f)
+                pull = (drag / (height * 0.6f)).coerceIn(0f, 1f)
+                frame()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                dragging = false
+                vt?.computeCurrentVelocity(1000)
+                val vy = vt?.yVelocity ?: 0f
+                vt?.recycle()
+                vt = null
+                if (e.actionMasked == MotionEvent.ACTION_UP && (drag > 110 * d || vy > 900 * d)) host.pop() else backSettle()
+            }
+        }
+        return true
     }
 
     /** The dock's filled button: the thing you most often want from this kind of item. */
@@ -294,7 +502,8 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     /** A pane of glass for a group of fields; rows' press washes are kept inside its round corners. */
     private fun panel(): LinearLayout {
         val g = Ui.vbox(context)
-        g.background = Glass(22 * d, d)
+        // Over the list, the glass is a touch clearer, so the blurred list tints it.
+        g.background = if (glass) Glass(22 * d, d, Retro.withAlpha(Retro.SHEET, 0.8f)) else Glass(22 * d, d)
         g.clipToOutline = true
         g.outlineProvider = object : android.view.ViewOutlineProvider() {
             override fun getOutline(v: View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, 22 * d)

@@ -43,6 +43,17 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
     open fun onShown() {}
     /** The screen is leaving the stack (back, Cancel, or a jump back to the list). */
     open fun onLeaving() {}
+
+    /** Opens as glass over the screen below (the item page, from its row): that one blurs and stays in view. */
+    open val glass: Boolean get() = false
+    /** The screen a glass screen opened over. */
+    var under: Screen? = null
+    /** A glass screen's way out, back to where it came from; [done] once it has gone. */
+    open fun leave(done: () -> Unit) = done()
+    /** A back gesture pulling a glass screen ([p] 0 to 1), from the left edge or the right. */
+    open fun backPull(p: Float, fromLeft: Boolean) {}
+    /** The back gesture let go without going back: a glass screen settles into place again. */
+    open fun backSettle() {}
 }
 
 /**
@@ -282,6 +293,15 @@ class MainActivity : Activity() {
     /** [slide] false: the new screen fades in where it is (something on it is already moving into place). */
     fun push(s: Screen, slide: Boolean = true) {
         val below = stack.lastOrNull()
+        if (s.glass && below != null) {
+            // Glass: the new screen plays its own way in, and the one below stays in view behind it.
+            s.under = below
+            stack.add(s)
+            stage.addView(s, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+            hideKeyboard()
+            s.onShown()
+            return
+        }
         stack.add(s)
         stage.addView(s, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
         s.translationX = if (slide) w * 0.3f else 0f
@@ -309,6 +329,19 @@ class MainActivity : Activity() {
         val below = stack.last()
         hideKeyboard()
         top.isEnabled = false
+        if (top.glass) {
+            // It flows back to where it came from as the screen behind sharpens; taken away once it's
+            // there (or after a moment regardless, so it can never be left stuck on top).
+            below.animate().cancel()
+            below.visibility = View.VISIBLE
+            var gone = false
+            val remove = { if (!gone) { gone = true; stage.removeView(top); Motion.frost(below, 0f) } }
+            top.leave(remove)
+            stage.postDelayed(remove, 900)
+            top.onLeaving()
+            below.onShown()
+            return
+        }
         top.animate().cancel()
         top.animate().translationX(w * 0.3f).alpha(0f).setDuration(220).setStartDelay(0).setUpdateListener(null)
             .setInterpolator(DecelerateInterpolator(1.6f)).withLayer().start()
@@ -329,7 +362,7 @@ class MainActivity : Activity() {
             stage.removeView(top)
             top.onLeaving()
         }
-        stack.last().let { it.animate().cancel(); it.visibility = View.VISIBLE; it.translationX = 0f; it.alpha = 1f; it.onShown() }
+        stack.last().let { it.animate().cancel(); it.visibility = View.VISIBLE; it.translationX = 0f; Motion.frost(it, 0f); it.onShown() }
     }
 
     fun top(): Screen? = stack.lastOrNull()
@@ -341,6 +374,7 @@ class MainActivity : Activity() {
             if (stack.size <= 1) return
             val top = stack.last()
             val p = e.progress
+            if (top.glass) { top.backPull(p, e.swipeEdge == BackEvent.EDGE_LEFT); return }
             val d = resources.displayMetrics.density
             top.animate().cancel()
             // Like Android's own back: the screen shrinks a little, rounds its corners and leans away from your thumb.
@@ -375,6 +409,7 @@ class MainActivity : Activity() {
     /** The top screen slides back into place and the one below fades away again. */
     private fun settleTop() {
         val top = stack.lastOrNull() ?: return
+        if (top.glass) { top.backSettle(); return }
         val from = top.corner
         top.animate().translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).setStartDelay(0)
             .setInterpolator(DecelerateInterpolator(2f))

@@ -192,7 +192,9 @@ class Glow(private val density: Float) : android.graphics.drawable.Drawable() {
     var color: Int = 0
         set(v) { field = v; cx = Float.NaN; invalidateSelf() }
     private var at = Float.NaN to Float.NaN
-    private var level = 1f
+    /** How bright it is now (0 = off): the glass item page brings it up as it opens. */
+    var level = 1f
+        set(v) { if (field != v) { field = v; invalidateSelf() } }
 
     fun centre(x: Float, y: Float) {
         if (x == at.first && y == at.second) return
@@ -206,7 +208,7 @@ class Glow(private val density: Float) : android.graphics.drawable.Drawable() {
         val a = android.animation.ValueAnimator.ofFloat(0f, 1f)
         a.duration = ms
         a.interpolator = android.view.animation.DecelerateInterpolator(1.5f)
-        a.addUpdateListener { level = it.animatedValue as Float; invalidateSelf() }
+        a.addUpdateListener { level = it.animatedValue as Float }
         a.start()
     }
 

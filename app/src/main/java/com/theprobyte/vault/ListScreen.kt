@@ -347,6 +347,13 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     /** For the screenshots: the Show sheet. */
     fun demoShow() = openShow()
 
+    /** For the screenshots: an item opened from its row, as a tap would. */
+    fun demoOpen(name: String) {
+        val item = Session.data?.live()?.firstOrNull { it.name == name } ?: return
+        val r = RectF()
+        if (rows.tileOf(item, r)) host.push(DetailScreen(host, item.id, r), slide = false)
+    }
+
     /** For the screenshots: the list narrowed to one view (as if picked in Show). */
     fun demoView(v: String) { if (views.any { it.name == v }) { shown = v; paintLens(); refill(); toTop() } }
 
@@ -1029,6 +1036,18 @@ class RowsView(ctx: Context) : View(ctx) {
         cascadeAt = System.nanoTime() / 1_000_000 + 80
         clock.rest()
         invalidate()
+    }
+
+    /** Where [item]'s tile is on screen (its first row), as a tap would give it; false if it isn't in the list. */
+    fun tileOf(item: Item, out: RectF): Boolean {
+        val i = entries.indexOfFirst { it.item?.id == item.id }
+        if (i < 0) return false
+        val loc = IntArray(2)
+        getLocationOnScreen(loc)
+        val tile = 44 * d
+        val ty = tops[i] + (rowH - tile) / 2
+        out.set(loc[0] + 6 * d, loc[1] + ty, loc[0] + 6 * d + tile, loc[1] + ty + tile)
+        return true
     }
 
     /** The items showing now, each once (Favorites and Recent repeat some). */

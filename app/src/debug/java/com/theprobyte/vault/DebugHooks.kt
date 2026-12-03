@@ -28,6 +28,8 @@ object DebugHooks {
             "not_web" -> { val l = list(); l.postDelayed({ l.demoView("Not a website") }, 600) }
             "show" -> { val l = list(); l.postDelayed({ l.demoShow() }, 900) }
             "detail" -> { list(); a.push(DetailScreen(a, loginWithCode().id)) }
+            // The item page as glass over the list, opened from its row.
+            "glass" -> { val l = list(); l.postDelayed({ l.demoOpen("Bike Share") }, 900) }
             "copied" -> {
                 list()
                 val dt = DetailScreen(a, Session.data!!.live().first { it.name == "Bike Share" }.id)

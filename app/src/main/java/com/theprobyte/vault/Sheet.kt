@@ -104,6 +104,13 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
         return android.graphics.RenderEffect.createBlendModeEffect(blur, mask, android.graphics.BlendMode.DST_IN)
     }
 
+    /** How much of the frost under the dock shows (a glass page fades it in and out with its dock). */
+    fun frostAlpha(a: Float) {
+        if (frostNode.alpha == a) return
+        frostNode.alpha = a
+        invalidate()
+    }
+
     override fun dispatchDraw(c: Canvas) {
         val top = (dock.top + dock.translationY).toInt()
         if (!frosted || !c.isHardwareAccelerated || dock.visibility != View.VISIBLE || top >= height || width == 0) {
