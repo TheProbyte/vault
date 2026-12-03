@@ -43,6 +43,37 @@ sleep 1
 shot reflow 1
 "$A" shell settings put global animator_duration_scale 0
 
+# How smooth it is: frame times while things move, at normal animation speed, so builds can be
+# compared (the emulator draws in software, so the numbers mean most next to each other's).
+for k in window_animation_scale transition_animation_scale animator_duration_scale; do "$A" shell settings put global "$k" 1; done
+: > "$OUT/frames.txt"
+measure() {
+  local name="$1"; shift
+  "$A" shell dumpsys gfxinfo com.theprobyte.vault reset > /dev/null
+  "$@"
+  sleep 1
+  {
+    echo "== $name"
+    "$A" shell dumpsys gfxinfo com.theprobyte.vault | grep -E "Total frames rendered|Janky frames|percentile|Number Missed Vsync|Number High input latency|Number Slow UI thread|Number Slow bitmap uploads|Number Slow issue draw commands|Number Frame deadline missed" | head -12
+  } >> "$OUT/frames.txt"
+}
+start() { wake; "$A" shell am start -n com.theprobyte.vault/.MainActivity --es shot "$1" > /dev/null; sleep "${2:-3}"; }
+scroll_list() {
+  for i in 1 2 3; do "$A" shell input swipe 540 1700 540 500 220; sleep 0.9; done
+  for i in 1 2 3; do "$A" shell input swipe 540 500 540 1700 220; sleep 0.9; done
+}
+edit_swipes() {
+  for i in 1 2; do
+    "$A" shell input swipe 540 1500 540 700 300; sleep 1.6
+    "$A" shell input swipe 540 800 540 1900 300; sleep 1.6
+  done
+}
+start list 3; measure list_scroll scroll_list
+measure item_open_close start motion_open 8
+start motion_detail 3; measure edit_swipe edit_swipes
+for k in window_animation_scale transition_animation_scale animator_duration_scale; do "$A" shell settings put global "$k" 0; done
+cat "$OUT/frames.txt"
+
 # What the phone was doing, in case the pictures come out blank.
 {
   "$A" shell dumpsys power | grep -iE "wakefulness|mHoldingDisplay|Display Power" || true

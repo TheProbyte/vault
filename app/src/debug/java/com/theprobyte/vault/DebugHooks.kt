@@ -50,6 +50,16 @@ object DebugHooks {
                 dt.postDelayed({ dt.demoMore() }, 900)
                 dt.postDelayed({ dt.demoMoreHold(0.6f) }, 1600)
             }
+            // For measuring smoothness (animations at normal speed): an item opened from its row and
+            // closed again, 3 times; or left open for the script's swipes into the editor and back.
+            "motion_open" -> {
+                val l = list()
+                for (k in 0 until 3) {
+                    l.postDelayed({ l.demoOpen("Bike Share") }, 900L + k * 2400L)
+                    l.postDelayed({ if (a.top() is DetailScreen) a.pop() }, 2100L + k * 2400L)
+                }
+            }
+            "motion_detail" -> { val l = list(); l.postDelayed({ l.demoOpen("Bike Share") }, 900) }
             // The item page as glass over the list, opened from its row.
             "glass" -> { val l = list(); l.postDelayed({ l.demoOpen("Bike Share") }, 900) }
             // Held part-way: the tile and name between the row and the page, the name crossfading.
