@@ -515,7 +515,41 @@ class Lens(private val density: Float, accent: Int? = null) : Drawable(), Lit {
         touch.draw(c, r, rr, if (a != null) on(a) else Color.WHITE, maxOf(r.height() * 1.3f, minOf(r.width() * 0.45f, r.height() * 2.4f)))
         sheen.alpha = (255 * (1f - 0.5f * touch.k.coerceIn(0f, 1f))).toInt()
         c.drawRoundRect(r, rr, rr, sheen)
+        if (rippleAt != 0L) drawRipple(c, rr, if (a != null) on(a) else Color.WHITE)
         c.drawRoundRect(r, rr, rr, rim)
+    }
+
+    // ---- A ring of light running out from where it was pressed, to the edges (copying) ----
+    private var rippleAt = 0L
+    private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val rippleFill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rippleClip = android.graphics.Path()
+
+    fun ripple() {
+        if (!Motion.on) return
+        rippleAt = System.nanoTime()
+        invalidateSelf()
+    }
+
+    private fun drawRipple(c: Canvas, rr: Float, color: Int) {
+        val k = ((System.nanoTime() - rippleAt) / 1e9f) / (0.6f * Motion.scale.coerceAtLeast(0.01f))
+        if (k >= 1f) { rippleAt = 0L; return }
+        val e = 1f - (1f - k) * (1f - k) * (1f - k)
+        val x = if (touch.x in r.left..r.right) touch.x else r.centerX()
+        val y = if (touch.y in r.top..r.bottom) touch.y else r.centerY()
+        val far = kotlin.math.hypot(maxOf(x - r.left, r.right - x), maxOf(y - r.top, r.bottom - y))
+        val rad = far * (0.08f + 0.92f * e)
+        c.save()
+        rippleClip.reset()
+        rippleClip.addRoundRect(r, rr, rr, android.graphics.Path.Direction.CW)
+        c.clipPath(rippleClip)
+        rippleFill.color = Retro.withAlpha(color, 0.10f * (1f - k))
+        c.drawCircle(x, y, rad, rippleFill)
+        ripplePaint.color = Retro.withAlpha(color, 0.42f * (1f - k) * (1f - k))
+        ripplePaint.strokeWidth = density * (2f + 8f * (1f - e))
+        c.drawCircle(x, y, rad, ripplePaint)
+        c.restore()
+        invalidateSelf()
     }
 
     override fun setAlpha(alpha: Int) {}

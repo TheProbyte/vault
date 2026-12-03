@@ -265,7 +265,8 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         if (label != null) {
             val main = Ui.button(context, label, filled = true, glyph = Glyphs.G.COPY) { v ->
                 action()
-                // It says so in place for a moment, with a check, then goes back.
+                // A ring of light runs out from your thumb, and it says so in place for a moment, with a check.
+                (v.background as? Lens)?.ripple()
                 val b = v as LensButton
                 b.swap("Copied", Glyphs.G.CHECK, Retro.TEAL)
                 b.removeCallbacks(copiedBack)
