@@ -391,6 +391,8 @@ class MainActivity : Activity() {
             // The dial's little flourish first, then the list sharpens into view.
             if (!opening) {
                 opening = true
+                // While the dial turns, the list's tiles are got ready in the background, so it opens and scrolls without waiting on them.
+                Session.data?.live()?.let { AppIcons.prepare(this, it) {} }
                 top.opened {
                     opening = false
                     // Only if the dial is still what's on screen (something else may have opened meanwhile).

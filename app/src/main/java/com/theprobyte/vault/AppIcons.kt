@@ -17,13 +17,15 @@ object AppIcons {
     private val pictures = LruCache<String, Drawable>(48)
     private val logos = HashMap<String, String>()
 
-    /** The phone's launchable apps (package, name), read once in the background by [warm]. */
+    /** The phone's launchable apps (package, name), read in the background by [prepare]. */
     @Volatile private var apps: List<Pair<String, String>> = emptyList()
     @Volatile private var readAt = 0L
     private val matched = HashMap<String, String>()
 
     /** The tile's picture, or null for the letter. [view] is redrawn when a logo's shape has been read. */
-    fun forItem(ctx: Context, item: Item, view: android.view.View? = null): Drawable? {
+    fun forItem(ctx: Context, item: Item, view: android.view.View? = null): Drawable? = Perf.time("tile lookup") { lookup(ctx, item, view) }
+
+    private fun lookup(ctx: Context, item: Item, view: android.view.View?): Drawable? {
         item.picture?.let { pic -> picture(item.id, pic)?.let { return it } }
         item.badge?.let { return badge(it) }
         when (val chosen = item.logo) {
@@ -60,23 +62,83 @@ object AppIcons {
     /** The built-in logo an item gets on its own, if any (remembered until it changes). */
     fun autoLogo(ctx: Context, item: Item): String? {
         val uris = item.login?.uris.orEmpty().map { it.value }
-        val key = item.name + "\n" + item.card?.brand.orEmpty() + "\n" + uris.joinToString("\n")
+        val brand = item.card?.brand.orEmpty()
+        val key = logoKey(item.name, brand, uris)
         logos[key]?.let { return it.ifEmpty { null } }
-        val domains = uris.mapNotNull { Domains.hostOf(it) }.mapNotNull { Domains.registrable(it) }.distinct()
-        val slug = Logos.auto(ctx, item, domains)
+        val slug = logoFor(ctx, item.name, brand, uris)
         logos[key] = slug ?: ""
         return slug
     }
 
-    /** Reads the logos the list will show, in the background, then [done] (the list redraws). */
-    fun preloadLogos(ctx: Context, items: List<Item>, done: () -> Unit) {
+    private fun logoKey(name: String, brand: String, uris: List<String>) = name + "\n" + brand + "\n" + uris.joinToString("\n")
+    private fun logoFor(ctx: Context, name: String, brand: String, uris: List<String>): String? =
+        Logos.auto(ctx, name, brand, uris.mapNotNull { Domains.hostOf(it) }.mapNotNull { Domains.registrable(it) }.distinct())
+
+    /** Bumped on lock, so work started before it can't fill the caches after. */
+    private var generation = 0
+
+    /** True when the phone's apps haven't been read for a while (an app may have been installed since). */
+    fun stale(): Boolean = System.currentTimeMillis() - readAt >= 5 * 60_000L
+
+    /**
+     * Gets the list's tiles ready in the background, so scrolling never waits on them: the phone's
+     * apps (read again when [stale]), which app or logo each item goes with, the apps' icons, your
+     * pictures, and the logos' shapes. Then [done] (the list redraws).
+     */
+    fun prepare(ctx: Context, items: List<Item>, done: () -> Unit) {
         val app = ctx.applicationContext
         val main = android.os.Handler(android.os.Looper.getMainLooper())
+        val gen = generation
+        val reread = apps.isEmpty() || stale()
+        if (reread) readAt = System.currentTimeMillis()
+        val known = apps
+        // What each tile needs, copied here on the main thread.
+        class Want(val id: String, val name: String, val brand: String, val uris: List<String>, val logo: String?, val picture: String?)
+        val wants = items.filter { it.badge == null }.map { i ->
+            Want(i.id, i.name, i.card?.brand.orEmpty(), i.login?.uris.orEmpty().map { it.value }, i.logo, i.picture)
+        }
         Thread {
+            val list = if (reread) readApps(app) else known
             Logos.all(app)
+            val apped = HashMap<String, String>()
+            val logoed = HashMap<String, String>()
+            val icons = HashMap<String, Drawable?>()
+            val pics = HashMap<String, Drawable>()
+            val slugs = HashSet<String>()
+            for (w in wants) {
+                if (w.picture != null) {
+                    val key = w.id + ":" + w.picture.hashCode()
+                    if (pictures.get(key) == null) Pictures.decode(w.picture)?.let { pics[key] = PictureDrawable(it) }
+                    continue
+                }
+                when (w.logo) {
+                    Item.NO_LOGO -> continue
+                    null -> {}
+                    else -> { slugs.add(w.logo); continue }
+                }
+                val saved = w.uris.mapNotNull { Domains.appPackage(it) }
+                val pkg = if (list.isEmpty()) saved.firstOrNull()
+                    else saved.firstOrNull { s -> list.any { it.first == s } }
+                        ?: matchFor(list, w.name, w.uris, saved).also { apped[w.name + "\n" + w.uris.joinToString("\n")] = it ?: "" }
+                val icon = pkg?.let { p ->
+                    if (p !in icons) icons[p] = cache.get(p)?.let { c -> (c as? AppIcon)?.full } ?: try { app.packageManager.getApplicationIcon(p) } catch (e: Exception) { null }
+                    icons[p]
+                }
+                if (icon != null) continue
+                val slug = logoFor(app, w.name, w.brand, w.uris)
+                logoed[logoKey(w.name, w.brand, w.uris)] = slug ?: ""
+                if (slug != null) slugs.add(slug)
+            }
             main.post {
-                val slugs = items.mapNotNull { if (it.picture != null || it.badge != null) null else it.logo?.takeIf { l -> l != Item.NO_LOGO } ?: autoLogo(app, it) }
-                Logos.want(app, slugs.distinct(), done = done)
+                // Locked meanwhile: none of it is kept.
+                if (gen != generation) return@post
+                if (reread) { apps = list; matched.clear() }
+                matched.putAll(apped)
+                logos.putAll(logoed)
+                for ((p, dr) in icons) if (cache.get(p) == null) cache.put(p, dr?.let { AppIcon(p, it) } ?: NONE)
+                for ((k, dr) in pics) pictures.put(k, dr)
+                done()
+                Logos.want(app, slugs, done = done)
             }
         }.start()
     }
@@ -97,35 +159,24 @@ object AppIcons {
         saved.firstOrNull { s -> list.any { it.first == s } }?.let { return it }
         val key = item.name + "\n" + uris.joinToString("\n")
         matched[key]?.let { return it.ifEmpty { null } }
-        val hosts = uris.mapNotNull { Domains.hostOf(it) }
-        val pkg = AppMatch.best(list, item.name, hosts.mapNotNull { Domains.registrable(it) }) ?: saved.firstOrNull()
+        val pkg = matchFor(list, item.name, uris, saved)
         matched[key] = pkg ?: ""
         return pkg
     }
 
-    /** Reads the list of apps in the background (again after a while, for apps installed since), then [done]. */
-    fun warm(ctx: Context, done: () -> Unit) {
-        val now = System.currentTimeMillis()
-        if (now - readAt < 5 * 60_000L) return
-        readAt = now
-        val app = ctx.applicationContext
-        val main = android.os.Handler(android.os.Looper.getMainLooper())
-        Thread {
-            val list = try {
-                val pm = app.packageManager
-                val launch = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
-                pm.queryIntentActivities(launch, 0)
-                    .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-                    .filter { it.first != app.packageName }
-                    .distinctBy { it.first }
-            } catch (e: Exception) { emptyList() }
-            main.post {
-                apps = list
-                matched.clear()
-                done()
-            }
-        }.start()
-    }
+    /** The app named like an item (by its sites, or its name), else its saved app. Safe off the main thread. */
+    private fun matchFor(list: List<Pair<String, String>>, name: String, uris: List<String>, saved: List<String>): String? =
+        AppMatch.best(list, name, uris.mapNotNull { Domains.hostOf(it) }.mapNotNull { Domains.registrable(it) }) ?: saved.firstOrNull()
+
+    /** The phone's launchable apps as (package, name), other than Vault. Slow: call it off the main thread. */
+    private fun readApps(app: Context): List<Pair<String, String>> = try {
+        val pm = app.packageManager
+        val launch = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+        pm.queryIntentActivities(launch, 0)
+            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+            .filter { it.first != app.packageName }
+            .distinctBy { it.first }
+    } catch (e: Exception) { emptyList() }
 
     /** The main colour of what an item's tile shows (for the glow behind its page), or null in the Letters style. */
     fun tone(ctx: Context, item: Item): Int? {
@@ -140,6 +191,8 @@ object AppIcons {
 
     /** Locked: drop what was matched and drawn (it names the vault's items). */
     fun forget() {
+        generation++
+        readAt = 0L
         tones.clear()
         matched.clear()
         logos.clear()

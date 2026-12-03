@@ -9,6 +9,8 @@ import android.content.Intent
  */
 object DebugHooks {
     fun handle(a: MainActivity, i: Intent?) {
+        // Slow work on the main thread goes to the log, for the screenshots job's timings.
+        if (Perf.report == null) Perf.report = { what, ms -> android.util.Log.w("VaultPerf", what + " " + String.format(java.util.Locale.US, "%.1f", ms) + "ms") }
         val shot = i?.getStringExtra("shot") ?: return
         a.hideKeyboard()
         a.undo.dismiss()

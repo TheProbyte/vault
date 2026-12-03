@@ -75,9 +75,12 @@ object Logos {
     fun bySlug(ctx: Context, slug: String): Logo? { all(ctx); return synchronized(bySlug) { bySlug[slug] } }
 
     /** The logo that goes with an item on its own (by its site, card brand or name), if any. */
-    fun auto(ctx: Context, item: Item, domains: List<String>): String? {
+    fun auto(ctx: Context, item: Item, domains: List<String>): String? = auto(ctx, item.name, item.card?.brand.orEmpty(), domains)
+
+    /** The same, from an item's name and card brand (safe off the main thread). */
+    fun auto(ctx: Context, name: String, brand: String, domains: List<String>): String? {
         all(ctx)
-        return LogoMatch.best(byKey, item.name, domains, item.card?.brand.orEmpty())
+        return LogoMatch.best(byKey, name, domains, brand)
     }
 
     /** The logo's tile as a drawable, or null while its shape is still being read ([view] is redrawn once it is). */

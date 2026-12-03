@@ -706,3 +706,21 @@ object Ago {
 
     private fun year(t: Long, zone: java.util.TimeZone) = java.util.Calendar.getInstance(zone).run { timeInMillis = t; get(java.util.Calendar.YEAR) }
 }
+
+/**
+ * Debug builds only: work on the main thread that takes 4ms or more is written to the log, so the
+ * screenshots job can say what made a frame late. Release builds never set [report], so it's skipped.
+ * Labels name the work, never an item.
+ */
+object Perf {
+    @JvmField var report: ((String, Float) -> Unit)? = null
+
+    inline fun <T> time(what: String, block: () -> T): T {
+        val r = report ?: return block()
+        val t0 = System.nanoTime()
+        val out = block()
+        val ms = (System.nanoTime() - t0) / 1e6f
+        if (ms >= 4f) r(what, ms)
+        return out
+    }
+}

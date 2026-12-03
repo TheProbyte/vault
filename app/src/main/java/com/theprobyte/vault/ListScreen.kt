@@ -254,7 +254,15 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     }
 
     /** Shows which section is under the top of the screen, while the list moves. */
-    private fun scrolled(y: Int) {
+    private fun scrolled(y: Int) = Perf.time("list scrolled") { onScrolled(y) }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) =
+        Perf.time("list measure") { super.onMeasure(widthMeasureSpec, heightMeasureSpec) }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) =
+        Perf.time("list layout") { super.onLayout(changed, left, top, right, bottom) }
+
+    private fun onScrolled(y: Int) {
         rows.scrolled()
         // The title sits further back: it drifts up slower than the list, shrinks a touch and fades.
         val hh = head.height.coerceAtLeast(1)
@@ -322,8 +330,8 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     }
 
     override fun onShown() {
-        // Website logins pick up the icons of matching apps once the phone's apps have been read.
-        AppIcons.warm(context) { rows.invalidate() }
+        // Every so often the phone's apps are read again (one may have been installed), in the background.
+        if (AppIcons.stale() && seen == Session.version) Session.data?.live()?.let { AppIcons.prepare(context, it) { rows.invalidate() } }
         if (reveal && !revealed) {
             revealed = true
             Motion.develop(page, 440L)
@@ -347,8 +355,8 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
                 else -> refill()
             }
             if (first) toTop()
-            // Logos for the list, read in the background; the rows redraw as they come in.
-            Session.data?.live()?.let { AppIcons.preloadLogos(context, it) { rows.invalidate() } }
+            // Everything the tiles show (apps' icons, logos, pictures), got ready in the background; the rows redraw as it comes in.
+            Session.data?.live()?.let { AppIcons.prepare(context, it) { rows.invalidate() } }
         } else buildSetup() // autofill may have been switched on while we were away
         // A launcher shortcut, or "start in search", asked for something once the vault is open.
         when (host.takePending() ?: if (revealed && reveal && VaultApp.prefs(context).startInSearch && !startedSearch) "search" else null) {
@@ -1146,6 +1154,7 @@ class RowsView(ctx: Context) : View(ctx) {
         entries = list
         names = arrayOfNulls(list.size)
         subs = arrayOfNulls(list.size)
+        prefill()
         tops.clear()
         var y = 0
         for (e in list) { tops.add(y); y += if (e.header != null) headerH else rowH }
@@ -1345,7 +1354,9 @@ class RowsView(ctx: Context) : View(ctx) {
         Kind.IDENTITY -> "Identity"
     }
 
-    override fun onDraw(c: Canvas) {
+    override fun onDraw(c: Canvas) = Perf.time("rows draw") { paint(c) }
+
+    private fun paint(c: Canvas) {
         if (!c.getClipBounds(clip)) return
         // Only the rows near the screen are drawn (a screen's worth either side), so redrawing (a press,
         // a swipe, a picture arriving) costs the same with 20 items or 2,000.
@@ -1532,6 +1543,39 @@ class RowsView(ctx: Context) : View(ctx) {
         return RowWords(name, if (bad) NOT_WEB else "", sub)
     }
 
+    private fun nameOf(i: Int, it: Item, avail: Float): CharSequence = names.getOrNull(i)
+        ?: TextUtils.ellipsize(it.name.ifEmpty { "Untitled" }, namePaint, avail, TextUtils.TruncateAt.END).also { n -> if (i >= 0) names[i] = n }
+
+    private fun subOf(i: Int, it: Item, avail: Float): CharSequence = subs.getOrNull(i) ?: run {
+        val bad = it.id in flagged
+        val warnW = if (bad) warnPaint.measureText(NOT_WEB) else 0f
+        TextUtils.ellipsize(if (bad) it.username.let { u -> if (u.isEmpty()) "" else " · $u" } else subline(it),
+            subPaint, avail - warnW, TextUtils.TruncateAt.END).also { n -> if (i >= 0) subs[i] = n }
+    }
+
+    // Rows not yet drawn get their words and tiles ready while the phone is idle between frames, a
+    // dozen at a time, so the first fast scroll down the list doesn't have to work them out as it goes.
+    private var fillAt = 0
+    private var filling = false
+    private val filler = android.os.MessageQueue.IdleHandler {
+        if (width == 0 || !isAttachedToWindow) { filling = false; return@IdleHandler false }
+        if (cachedWidth != width) { cachedWidth = width; names.fill(null); subs.fill(null) }
+        val avail = width - (6 + 44 + 14 + 24) * d
+        var n = 0
+        while (fillAt < entries.size && n < 12) {
+            entries[fillAt].item?.let { item -> nameOf(fillAt, item, avail); subOf(fillAt, item, avail); icon(item) }
+            fillAt++
+            n++
+        }
+        filling = fillAt < entries.size
+        filling
+    }
+
+    private fun prefill() {
+        fillAt = 0
+        if (!filling) { filling = true; android.os.Looper.myQueue().addIdleHandler(filler) }
+    }
+
     private fun drawRow(c: Canvas, i: Int, it: Item, top: Float, plain: Boolean = false) {
         if (!plain) {
             val p = if (foldDone != null && it.id in foldIds) (foldT / FOLD_S).coerceIn(0f, 1f) else unfoldP
@@ -1558,11 +1602,10 @@ class RowsView(ctx: Context) : View(ctx) {
         if (k <= 0.001f) TileArt.draw(c, rf, it, icon(it), d) else drawPicked(c, it, k)
         val tx = rf.right + 14 * d
         val avail = width - tx - 24 * d
-        val name = names.getOrNull(i) ?: TextUtils.ellipsize(it.name.ifEmpty { "Untitled" }, namePaint, avail, TextUtils.TruncateAt.END).also { n -> if (i >= 0) names[i] = n }
+        val name = nameOf(i, it, avail)
         val bad = it.id in flagged
         val warnW = if (bad) warnPaint.measureText(NOT_WEB) else 0f
-        val sub = subs.getOrNull(i) ?: TextUtils.ellipsize(if (bad) it.username.let { u -> if (u.isEmpty()) "" else " · $u" } else subline(it),
-            subPaint, avail - warnW, TextUtils.TruncateAt.END).also { n -> if (i >= 0) subs[i] = n }
+        val sub = subOf(i, it, avail)
         val note = if (it.id == noteId) noteShown() else 0f
         if (sub.isEmpty() && !bad && note <= 0f) {
             c.drawText(name, 0, name.length, tx, top + rowH / 2f + 6 * d, namePaint)
