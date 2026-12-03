@@ -144,6 +144,7 @@ object AppIcons {
         cache.evictAll()
         Logos.forget()
         AppMarks.forget()
+        SiteHints.forget()
     }
 
     fun get(ctx: Context, pkg: String): AppIcon? {

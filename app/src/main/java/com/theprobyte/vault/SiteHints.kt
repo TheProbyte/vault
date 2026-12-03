@@ -27,9 +27,26 @@ object SiteHints {
     /** Every login that needs a site and has one found for it. */
     fun find(ctx: Context, items: List<Item>): List<Hint> = items.filter { needsSite(it) }.mapNotNull { forItem(ctx, it) }
 
+    /**
+     * What was found for each login, until it changes: asking an app which websites it has proved is
+     * slow-ish, and an item page opening shouldn't wait on it twice. Forgotten on lock.
+     */
+    private val found = HashMap<String, Hint?>()
+    private val NOTHING = Hint(Item(), "", "")
+
+    fun forget() = found.clear()
+
     /** The site found for [it], or null. */
     fun forItem(ctx: Context, it: Item): Hint? {
         if (!needsSite(it)) return null
+        val key = it.id + ":" + it.updated + ":" + it.notes.hashCode()
+        found[key]?.let { h -> return if (h === NOTHING) null else Hint(it, h.site, h.why) }
+        val h = look(ctx, it)
+        found[key] = h ?: NOTHING
+        return h
+    }
+
+    private fun look(ctx: Context, it: Item): Hint? {
         own(it)?.let { (site, why) -> return Hint(it, site, why) }
         val (pkg, label) = AppIcons.appOf(it) ?: return null
         if (!AppCerts.fromTrustedSource(ctx, pkg)) return null
