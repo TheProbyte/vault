@@ -40,6 +40,27 @@ object Retro {
         Color.parseColor("#C9553F"), // brick (danger)
         Color.parseColor("#9AA04A"), // avocado
     )
+    /** The colours as Bloom made them, before the wallpaper's. */
+    val RETRO_RING = RING.copyOf()
+    /** Whether the colours come from the wallpaper right now (Settings › Look). */
+    var fromWall = false
+        private set
+
+    /**
+     * Swaps in colours from the wallpaper ([WallPalette]), or back to Bloom's with null. Mustard is
+     * what you press and teal what's good, so they take the wallpaper's two strongest colours; brick
+     * stays red (it means danger) but in the wallpaper's softness.
+     */
+    fun applyRing(colors: IntArray?) {
+        fromWall = colors != null
+        if (colors == null) { RETRO_RING.copyInto(RING); return }
+        RING[1] = colors[0]
+        RING[2] = colors[1]
+        RING[0] = colors[2]
+        RING[4] = colors[3]
+        RING[3] = WallPalette.danger(colors)
+    }
+
     val ORANGE get() = RING[0]
     val MUSTARD get() = RING[1]
     val TEAL get() = RING[2]
@@ -73,6 +94,72 @@ object Retro {
         f < 0.6f -> ORANGE
         f < 0.8f -> MUSTARD
         else -> TEAL
+    }
+}
+
+/**
+ * Colours from the phone's wallpaper, like Bloom's photo colours: the system's own reading of the
+ * wallpaper (its main colours and Material You's accents, so no permission and nothing read from
+ * storage), kept to distinct hues and tamed to sit warm and readable on dark glass.
+ */
+object WallPalette {
+    fun read(ctx: Context): IntArray? {
+        val seeds = ArrayList<Int>()
+        try {
+            val wc = android.app.WallpaperManager.getInstance(ctx).getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)
+            if (wc != null) listOfNotNull(wc.primaryColor, wc.secondaryColor, wc.tertiaryColor).forEach { seeds.add(it.toArgb()) }
+        } catch (e: Exception) { }
+        try {
+            for (id in intArrayOf(android.R.color.system_accent1_300, android.R.color.system_accent3_300, android.R.color.system_accent2_300))
+                seeds.add(ctx.getColor(id))
+        } catch (e: Exception) { }
+        return pick(seeds)
+    }
+
+    /** Four distinct, tamed colours from [seeds] (strongest first), or null when they're all grey. */
+    fun pick(seeds: List<Int>): IntArray? {
+        val hsv = FloatArray(3)
+        val picked = ArrayList<Int>()
+        val hues = ArrayList<Float>()
+        for (c in seeds) {
+            Color.colorToHSV(c, hsv)
+            if (hsv[1] < 0.15f || hsv[2] < 0.08f) continue
+            if (hues.any { hueDist(it, hsv[0]) < 28f }) continue
+            hues.add(hsv[0])
+            picked.add(tame(c))
+            if (picked.size == 4) break
+        }
+        if (picked.isEmpty()) return null
+        // Not enough distinct colours: neighbours of the strongest ones, like Bloom.
+        var k = 0
+        val found = hues.size
+        while (picked.size < 4) {
+            Color.colorToHSV(picked[k % found], hsv)
+            hsv[0] = (hsv[0] + 38f * (1 + k / found) * (if (k % 2 == 0) 1 else -1) + 360f) % 360f
+            picked.add(tame(Color.HSVToColor(hsv)))
+            k++
+        }
+        return picked.toIntArray()
+    }
+
+    /** Red for danger, as soft as the wallpaper's colours. */
+    fun danger(colors: IntArray): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(colors[0], hsv)
+        return Color.HSVToColor(floatArrayOf(9f, hsv[1].coerceIn(0.55f, 0.7f), hsv[2].coerceIn(0.78f, 0.86f)))
+    }
+
+    private fun hueDist(a: Float, b: Float): Float {
+        val d = kotlin.math.abs(a - b) % 360f
+        return kotlin.math.min(d, 360f - d)
+    }
+
+    private fun tame(c: Int): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(c, hsv)
+        hsv[1] = hsv[1].coerceIn(0.42f, 0.74f)
+        hsv[2] = hsv[2].coerceIn(0.74f, 0.9f)
+        return Color.HSVToColor(hsv)
     }
 }
 

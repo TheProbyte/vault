@@ -35,6 +35,8 @@ object IconStyle {
     private val CREAM = Badge.COLORS[8]
     private val COCOA = Badge.COLORS[9]
     private val HUED = Badge.COLORS.copyOfRange(0, 8)
+    /** "In theme" means the app's colours: the wallpaper's when Vault takes them from it. */
+    private val hued get() = if (Retro.fromWall) Retro.RING else HUED
     private val hsv = FloatArray(3)
     private val other = FloatArray(3)
 
@@ -44,7 +46,7 @@ object IconStyle {
         if (hsv[1] < 0.18f || hsv[2] < 0.16f) return if (hsv[2] > 0.6f) CREAM else COCOA
         var best = c
         var bestD = Float.MAX_VALUE
-        for (p in HUED) {
+        for (p in hued) {
             android.graphics.Color.colorToHSV(p, other)
             var dh = kotlin.math.abs(hsv[0] - other[0])
             if (dh > 180f) dh = 360f - dh

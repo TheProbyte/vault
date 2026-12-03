@@ -78,7 +78,7 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
 | `MainActivity.kt` | The one activity: a stack of `Screen`s (a `glass` screen floats over a frosted one: `DetailScreen` opened from a row, `EditorScreen` grown from the item page's dock), back gestures, file pickers, fingerprint prompt |
 | `LockScreen`, `ListScreen`, `DetailScreen`, `EditorScreen`, `SettingsScreen` | The screens |
 | `VaultAutofillService.kt`, `FillActivity.kt` | Autofill: finding fields, offering matches, unlocking per fill, saving new logins |
-| `Theme.kt`, `Ui.kt`, `Spring.kt`, `UndoPill.kt` | Bloom's palette, fonts, dark panels (`Glass` at three depths: `WELL` sunk in, `PANEL`, `FLOAT` on top; light, not outlines), controls, spring, undo pill |
+| `Theme.kt`, `Ui.kt`, `Spring.kt`, `UndoPill.kt` | Bloom's palette (or the wallpaper's: `WallPalette`, Settings › Look; brick stays red), fonts, dark panels (`Glass` at three depths: `WELL` sunk in, `PANEL`, `FLOAT` on top; light, not outlines), controls, spring, undo pill |
 | `Motion.kt` | The house springs (Bloom's table), staggered entrances, the unlock "develop" reveal, blur behind; `Clock` follows the phone's animation speed (0 = land at once) |
 | `Dial.kt` | The combination dial: unlocking, 2FA countdown, password strength |
 | `ThumbRing.kt` | Hold-and-slide bubbles around the thumb (Bloom's arc), with `Hold.attach` in ListScreen.kt |

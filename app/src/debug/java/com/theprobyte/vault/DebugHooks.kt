@@ -13,6 +13,7 @@ object DebugHooks {
         a.hideKeyboard()
         a.undo.dismiss()
         IconStyle.now = VaultApp.prefs(a).iconStyle
+        Retro.applyRing(if (VaultApp.prefs(a).wallColors) WallPalette.read(a) else null)
         fun demo() { if (!Session.demo) Session.openDemo(a) }
         fun list(): ListScreen { demo(); val l = ListScreen(a); a.replaceAll(l); return l }
         fun loginWithCode() = Session.data!!.live().first { it.login?.totp?.isNotEmpty() == true && it.favorite } 
@@ -65,6 +66,10 @@ object DebugHooks {
             "generator" -> { list(); val e = EditorScreen(a, loginWithCode().id, Kind.LOGIN); a.push(e); e.postDelayed({ e.showGenerator() }, 600) }
             "settings" -> { list(); a.push(SettingsScreen(a)) }
             "settings_feel" -> { list(); a.push(SettingsPageScreen(a, SettingsPage.FEEL)) }
+            // Settings › Look, and the list, in the emulator wallpaper's colours (just for the picture).
+            "settings_look" -> { Retro.applyRing(WallPalette.read(a)); list(); a.push(SettingsPageScreen(a, SettingsPage.LOOK)) }
+            "wall_list" -> { Retro.applyRing(WallPalette.read(a)); list() }
+            "wall_settings" -> { Retro.applyRing(WallPalette.read(a)); list(); a.push(SettingsScreen(a)) }
             // The list in each of Settings › Icon colours' styles (just for the picture; nothing is saved).
             "icons_theme" -> { IconStyle.now = IconStyle.THEME; list() }
             "icons_soft" -> { IconStyle.now = IconStyle.SOFT; list() }

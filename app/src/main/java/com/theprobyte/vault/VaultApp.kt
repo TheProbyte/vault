@@ -35,6 +35,7 @@ class VaultApp : Application() {
         super.onCreate()
         prefsInstance = Prefs(this)
         Retro.pureBlack(prefsInstance.pureBlack)
+        if (prefsInstance.wallColors) Retro.applyRing(WallPalette.read(this))
         Page.frosted = prefsInstance.frostedDock
         IconStyle.now = prefsInstance.iconStyle.coerceIn(0, IconStyle.NAMES.size - 1)
         CrashLog.install(this)

@@ -94,6 +94,11 @@ class Prefs(ctx: Context) {
         get() = bool("pureBlack", false)
         set(v) = put("pureBlack", v)
 
+    /** Colours from the wallpaper instead of Bloom's own (see [WallPalette]). */
+    var wallColors: Boolean
+        get() = bool("wallColors", false)
+        set(v) = put("wallColors", v)
+
     /** How icons are coloured: see [IconStyle]. */
     var iconStyle: Int
         get() = int("iconStyle", IconStyle.ORIGINAL)

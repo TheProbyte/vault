@@ -19,6 +19,7 @@ import java.util.Locale
 enum class SettingsPage(val title: String) {
     AUTOFILL("Autofill"),
     SECURITY("Locking and security"),
+    LOOK("Look"),
     FEEL("Copying and feel"),
     BACKUP("Backup and import"),
     HELP("Help"),
@@ -39,9 +40,10 @@ object SettingsIndex {
         Entry(SettingsPage.SECURITY, "now", "Lock now", "lock now"),
         Entry(SettingsPage.FEEL, "clip", "Clear the clipboard after", "clipboard copy clear seconds"),
         Entry(SettingsPage.FEEL, "buzz", "Vibration", "haptics vibration buzz ripple"),
-        Entry(SettingsPage.FEEL, "black", "Pure black", "black dark amoled oled background theme"),
-        Entry(SettingsPage.FEEL, "frost", "Frosted dock", "frosted glass blur dock bottom bar"),
-        Entry(SettingsPage.FEEL, "icons", "Icon colours", "icon icons colour color theme palette soft mono logo tint"),
+        Entry(SettingsPage.LOOK, "wall", "Colours", "colour color wallpaper theme palette material you bloom accent"),
+        Entry(SettingsPage.LOOK, "black", "Pure black", "black dark amoled oled background theme"),
+        Entry(SettingsPage.LOOK, "frost", "Frosted dock", "frosted glass blur dock bottom bar"),
+        Entry(SettingsPage.LOOK, "icons", "Icon colours", "icon icons colour color theme palette soft mono logo tint"),
         Entry(SettingsPage.FEEL, "search", "Open in search", "search keyboard start open"),
         Entry(SettingsPage.BACKUP, "auto", "Automatic backups", "backup automatic folder daily copies"),
         Entry(SettingsPage.BACKUP, "save", "Save a copy", "backup save export drive file"),
@@ -80,6 +82,39 @@ object SettingsUi {
     /** A row that opens something: a "›" on the right. */
     fun link(ctx: Context, title: String, sub: String?, onClick: (View) -> Unit): LinearLayout =
         Ui.row(ctx, title, sub, Ui.text(ctx, "›", 22f, Fonts.body, Retro.DIM), onClick)
+
+    /**
+     * A page of Settings as a glass tile, like Bloom's: a line drawing in one of the app's colours,
+     * the name, and a quiet line saying how it's set. Presses in a little and springs back.
+     */
+    fun tile(ctx: Context, glyph: Glyphs.G, color: Int, name: String, blurb: String, onClick: (View) -> Unit): View {
+        val d = ctx.resources.displayMetrics.density
+        val t = Ui.vbox(ctx)
+        t.background = Glass(24 * d, d)
+        t.setPadding((16 * d).toInt(), (16 * d).toInt(), (14 * d).toInt(), (14 * d).toInt())
+        t.minimumHeight = (132 * d).toInt()
+        t.addView(GlyphView(ctx, glyph, color), LinearLayout.LayoutParams((30 * d).toInt(), (30 * d).toInt()))
+        t.addView(View(ctx), LinearLayout.LayoutParams(1, 0, 1f).apply { topMargin = (14 * d).toInt() })
+        t.addView(Ui.text(ctx, name, 16f, Fonts.bodyMedium, Retro.INK).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END })
+        t.addView(Ui.text(ctx, blurb, 12.5f, Fonts.body, Retro.DIM).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, Ui.lp(top = (2 * d).toInt()))
+        Ui.pressable(t, 0.96f)
+        t.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); onClick(it) }
+        return t
+    }
+
+    /** A status card at the top of Settings: something big to read ([big]), then what it is and how it's going. */
+    fun card(ctx: Context, big: View, name: String, blurb: String, onClick: (View) -> Unit): View {
+        val d = ctx.resources.displayMetrics.density
+        val t = Ui.vbox(ctx)
+        t.background = Glass(24 * d, d, null, Glass.Depth.FLOAT)
+        t.setPadding((16 * d).toInt(), (12 * d).toInt(), (14 * d).toInt(), (14 * d).toInt())
+        t.addView(big)
+        t.addView(Ui.text(ctx, name, 14f, Fonts.bodyMedium, Retro.INK).apply { isSingleLine = true })
+        t.addView(Ui.text(ctx, blurb, 12.5f, Fonts.body, Retro.DIM).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }, Ui.lp(top = (1 * d).toInt()))
+        Ui.pressable(t, 0.96f)
+        t.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); onClick(it) }
+        return t
+    }
 
     /** Brings a setting to your eye after a search: it pulses mustard, then fades. */
     fun pulse(v: View) {
@@ -154,26 +189,47 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
         val am = context.getSystemService(AutofillManager::class.java)
         val autofillOn = am?.hasEnabledAutofillServices() == true
         val trash = Session.data?.trash().orEmpty()
-        val groups = ArrayList<View>()
+        val prefs = VaultApp.prefs(context)
         val health = Health.check(Session.data?.items.orEmpty())
-        groups.add(SettingsUi.group(context, listOf(
-            SettingsUi.link(context, "Password health", if (health.toLookAt == 0) "${health.score} of 100 · everything looks good"
-                else "${health.score} of 100 · ${health.toLookAt} to look at") { host.push(HealthScreen(host)) },
-            SettingsUi.link(context, "Updates", Bloom.summary(context)) { host.push(UpdatesScreen(host)) },
-        )))
-        groups.add(SettingsUi.group(context, listOf(
-            SettingsUi.link(context, "Autofill", if (autofillOn) "On ✓ · fills apps and Chrome" else "Off · tap to set up") { host.push(SettingsPageScreen(host, SettingsPage.AUTOFILL)) },
-            SettingsUi.link(context, "Locking and security", lockWords()) { host.push(SettingsPageScreen(host, SettingsPage.SECURITY)) },
-            SettingsUi.link(context, "Copying and feel", "Clipboard, vibration") { host.push(SettingsPageScreen(host, SettingsPage.FEEL)) },
-        )))
-        groups.add(SettingsUi.group(context, listOf(
-            SettingsUi.link(context, "Backup and import", "Save a copy, bring logins in") { host.push(SettingsPageScreen(host, SettingsPage.BACKUP)) },
-            SettingsUi.link(context, "Folders", "Rename or remove them") { host.push(FoldersScreen(host)) },
-            SettingsUi.link(context, if (trash.isEmpty()) "Trash" else "Trash (${trash.size})", "Deleted items stay for 30 days") { host.push(TrashScreen(host)) },
-            SettingsUi.link(context, "Help", "Screenshots, crash log") { host.push(SettingsPageScreen(host, SettingsPage.HELP)) },
-        )))
-        for (g in groups) list.addView(g, Ui.lp(bottom = (12 * d).toInt()))
-        if (animate) Motion.enter(groups)
+        val parts = ArrayList<View>()
+
+        // Two cards that say how things are: how healthy the passwords are, and which Vault this is.
+        val cards = Ui.hbox(context)
+        cards.gravity = Gravity.TOP
+        val score = Ui.text(context, "${health.score}", 34f, Fonts.display, Retro.strengthColor(health.score / 100f))
+        cards.addView(SettingsUi.card(context, score, "Password health",
+            if (health.toLookAt == 0) "All good" else "${health.toLookAt} to look at") { host.push(HealthScreen(host)) },
+            LinearLayout.LayoutParams(0, Ui.MATCH, 1f).apply { rightMargin = (10 * d).toInt() })
+        val ver = Ui.text(context, BuildInfo.version(context), 22f, Fonts.display, Retro.INK).apply { setPadding(0, (8 * d).toInt(), 0, (6 * d).toInt()) }
+        val kept = Bloom.state(context).let { it == Bloom.State.ON || it == Bloom.State.READY }
+        cards.addView(SettingsUi.card(context, ver, "Updates", if (kept) "Bloom keeps it new" else "Get the latest") { host.push(UpdatesScreen(host)) },
+            LinearLayout.LayoutParams(0, Ui.MATCH, 1f))
+        list.addView(cards, Ui.lp(bottom = (10 * d).toInt()))
+        parts.add(cards)
+
+        // Every page, two by two.
+        val folders = Session.data?.let { data -> (data.items.filter { it.deleted == null }.map { it.folder } + data.folders).filter { it.isNotEmpty() }.distinct().size } ?: 0
+        val last = prefs.lastBackupAt
+        val tiles = listOf(
+            SettingsUi.tile(context, Glyphs.G.KEY, Retro.MUSTARD, "Autofill", if (autofillOn) "On · apps and Chrome" else "Off · tap to set up") { host.push(SettingsPageScreen(host, SettingsPage.AUTOFILL)) },
+            SettingsUi.tile(context, Glyphs.G.LOCK, Retro.TEAL, "Locking", lockWords()) { host.push(SettingsPageScreen(host, SettingsPage.SECURITY)) },
+            SettingsUi.tile(context, Glyphs.G.EYE, Retro.ORANGE, "Look", if (prefs.wallColors) "Colours from your wallpaper" else "Colours, icons, glass") { host.push(SettingsPageScreen(host, SettingsPage.LOOK)) },
+            SettingsUi.tile(context, Glyphs.G.COPY, Retro.AVOCADO, "Copying and feel", "Clipboard, vibration, search") { host.push(SettingsPageScreen(host, SettingsPage.FEEL)) },
+            SettingsUi.tile(context, Glyphs.G.RESTORE, Retro.TEAL, "Backup and import",
+                if (last == 0L) "No backup yet" else "Saved " + android.text.format.DateUtils.getRelativeTimeSpanString(last).toString().lowercase()) { host.push(SettingsPageScreen(host, SettingsPage.BACKUP)) },
+            SettingsUi.tile(context, Glyphs.G.FOLDER, Retro.MUSTARD, "Folders", when (folders) { 0 -> "None yet"; 1 -> "1 folder"; else -> "$folders folders" }) { host.push(FoldersScreen(host)) },
+            SettingsUi.tile(context, Glyphs.G.TRASH, Retro.BRICK, "Trash", if (trash.isEmpty()) "Empty" else "${trash.size} · kept 30 days") { host.push(TrashScreen(host)) },
+            SettingsUi.tile(context, Glyphs.G.NOTE, Retro.ORANGE, "Help", "Demo, screenshots, crash log") { host.push(SettingsPageScreen(host, SettingsPage.HELP)) },
+        )
+        for (i in tiles.indices step 2) {
+            val row = Ui.hbox(context)
+            row.gravity = Gravity.TOP
+            row.addView(tiles[i], LinearLayout.LayoutParams(0, Ui.MATCH, 1f).apply { rightMargin = (10 * d).toInt() })
+            row.addView(tiles[i + 1], LinearLayout.LayoutParams(0, Ui.MATCH, 1f))
+            list.addView(row, Ui.lp(bottom = (10 * d).toInt()))
+            parts.add(row)
+        }
+        if (animate) Motion.enter(parts)
     }
 
     private fun lockWords(): String {
@@ -284,8 +340,24 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                         .apply { setPadding(0, (14 * d).toInt(), 0, (14 * d).toInt()) }),
                 )
                 list.addView(note("Locking, and the screen turning off, also clear anything Vault copied."), Ui.lp())
+                group(keep("search", Ui.row(context, "Open in search", "After unlocking, the keyboard is up and ready to find a login",
+                    Toggle(context, prefs.startInSearch) { v -> prefs.startInSearch = v })))
+            }
+            SettingsPage.LOOK -> {
+                group(keep("wall", Ui.pillsRow(context, "Colours", listOf("Bloom's own", "From wallpaper"), if (prefs.wallColors) 1 else 0) { v ->
+                    val on = v == 1
+                    if (on == prefs.wallColors) return@pillsRow
+                    val wall = if (on) WallPalette.read(context) else null
+                    if (on && wall == null) { host.note("Your wallpaper is all greys, so Vault keeps its own colours"); return@pillsRow }
+                    prefs.wallColors = on
+                    Retro.applyRing(wall)
+                    host.postDelayedRecreate(SettingsPage.LOOK)
+                }.apply { setPadding(0, (14 * d).toInt(), 0, (8 * d).toInt()) }),
+                    Ui.row(context, "In use now", null, InUse(context)))
+                list.addView(note("From wallpaper uses the colours your phone reads from its wallpaper, softened for dark glass, everywhere in Vault. Red still means danger."), Ui.lp())
                 group(keep("black", Ui.row(context, "Pure black", "The darkest look. Vault redraws itself to switch",
-                    Toggle(context, prefs.pureBlack) { v -> prefs.pureBlack = v; Retro.pureBlack(v); host.postDelayedRecreate() })))
+                    Toggle(context, prefs.pureBlack) { v -> prefs.pureBlack = v; Retro.pureBlack(v); host.postDelayedRecreate(SettingsPage.LOOK) })))
+                gap()
                 group(keep("icons", Ui.pillsRow(context, "Icon colours", IconStyle.NAMES, IconStyle.now) { v ->
                     prefs.iconStyle = v
                     IconStyle.now = v
@@ -294,8 +366,6 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                 list.addView(note("In theme moves each logo to the nearest of Vault's colours. Soft and Mono put marks on frosted glass."), Ui.lp())
                 group(keep("frost", Ui.row(context, "Frosted dock", "What scrolls under the bottom bar shows through it, softly blurred",
                     Toggle(context, prefs.frostedDock) { v -> prefs.frostedDock = v; Page.frosted = v; Page.refreshAll(host.window.decorView) })))
-                group(keep("search", Ui.row(context, "Open in search", "After unlocking, the keyboard is up and ready to find a login",
-                    Toggle(context, prefs.startInSearch) { v -> prefs.startInSearch = v })))
             }
             SettingsPage.BACKUP -> {
                 val auto = AutoBackup.folderName(context)
@@ -338,6 +408,37 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
     }
 
     private fun backup() = Backups.saveCopy(host)
+}
+
+/** The app's colours as they are now, as a row of small dots (so you can see what the wallpaper gave). */
+class InUse(ctx: Context) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val order = intArrayOf(1, 2, 0, 4, 3)
+
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension((5 * 18 * d + 4 * 8 * d + 2 * d).toInt(), (24 * d).toInt())
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val r = 9 * d
+        val gap = 8 * d
+        val cy = height / 2f
+        for ((i, k) in order.withIndex()) {
+            paint.color = Retro.RING[k]
+            c.drawCircle(d + r + i * (2 * r + gap), cy, r, paint)
+        }
+    }
+}
+
+/** A line drawing from [Glyphs], in one colour, for a Settings tile. */
+class GlyphView(ctx: Context, private val g: Glyphs.G, color: Int) : View(ctx) {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        strokeWidth = 1.8f * resources.displayMetrics.density
+    }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        Glyphs.draw(c, g, width / 2f, height / 2f, width.toFloat(), paint)
+    }
 }
 
 /** Deleted items: bring one back, or hold to delete it for good. */
