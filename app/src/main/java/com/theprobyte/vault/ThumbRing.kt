@@ -58,7 +58,6 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
 
     private val scrim = Paint()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
     private val guide = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * d; strokeCap = Paint.Cap.ROUND }
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
     private val armPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3 * d; strokeCap = Paint.Cap.ROUND }
@@ -66,6 +65,8 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
     private val hint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.body; textSize = 13.5f * d; color = Retro.DIM; textAlign = Paint.Align.CENTER }
     private val rf = RectF()
     private val loc = IntArray(2)
+    /** Each bubble is a button's glass, clear until the thumb reaches it, then tinted its colour. Made once at a set size and scaled. */
+    private val lenses = Array(n) { i -> Lens(d, actions[i].accent).apply { tint = 0f; setBounds(-bubble.toInt(), -bubble.toInt(), bubble.toInt(), bubble.toInt()) } }
 
     // The caption crossfade: the old words drift up and fade as the new ones settle.
     private var words = title
@@ -304,13 +305,23 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
                 fill.color = Retro.withAlpha(a.accent, 0.18f * h.coerceAtMost(1f))
                 c.drawCircle(x, y, r * 1.9f, fill)
             }
-            fill.color = Retro.blend(Retro.CHIP, a.accent, 0.9f * h.coerceIn(0f, 1f))
             val fa = f.coerceIn(0f, 1f) * fk
-            fill.alpha = (255 * fa).toInt()
+            // Dark glass under the clear lens, so it reads over anything; the lens tints as you reach it.
+            fill.color = Retro.CHIP
+            fill.alpha = (255 * fa * 0.82f).toInt()
             c.drawCircle(x, y, r, fill)
-            rim.color = Retro.withAlpha(Retro.INK, 0.16f * fa)
-            c.drawCircle(x, y, r, rim)
-            ink.color = Retro.withAlpha(Retro.blend(Retro.INK, Retro.BG, h.coerceIn(0f, 1f)), fa)
+            val lens = lenses[i]
+            lens.tint = h.coerceIn(0f, 1f)
+            lens.lit = h.coerceIn(0f, 1f)
+            val faded = fa < 0.996f
+            if (faded) c.saveLayerAlpha(x - r - d, y - r - d, x + r + d, y + r + d, (255 * fa).toInt())
+            c.save()
+            c.translate(x, y)
+            c.scale(r / bubble, r / bubble)
+            lens.draw(c)
+            c.restore()
+            if (faded) c.restore()
+            ink.color = Retro.withAlpha(Retro.blend(Retro.INK, Lens.on(a.accent), h.coerceIn(0f, 1f)), fa)
             ink.strokeWidth = 2.1f * d
             Glyphs.draw(c, a.glyph, x, y, r * 0.85f, ink)
 
