@@ -63,8 +63,8 @@ class Dial(ctx: Context) : View(ctx) {
     var totp: Totp? = null
     /** Text under the middle (seconds left, a strength word). */
     var caption: String? = null
-    /** With a level: the caption counts up with the ring as it fills ("88 of 100"), instead of [caption]. */
-    var counting = false
+    /** With a level: the caption counts up to this as the ring fills ("86 of 100"), landing on it exactly however the ring bounces. */
+    var countTo = -1
     var accent = Retro.MUSTARD
     var tickCount = 60
     var stroke = 3f
@@ -79,7 +79,8 @@ class Dial(ctx: Context) : View(ctx) {
     private val lockGlow = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bolt = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
 
-    fun level(f: Float) { mode = Mode.LEVEL; levelSpring.to(f.coerceIn(0f, 1f)); clock.rest(); invalidate() }
+    private var levelTarget = 0f
+    fun level(f: Float) { mode = Mode.LEVEL; levelTarget = f.coerceIn(0f, 1f); levelSpring.to(levelTarget); clock.rest(); invalidate() }
 
     /**
      * The unlock flourish: the bolts slide back with a clunk, the padlock's shackle pops free, the dial
@@ -229,7 +230,10 @@ class Dial(ctx: Context) : View(ctx) {
             center.strokeWidth = 2.2f * d
             Glyphs.draw(c, g, cx, cy, trackR * 0.8f, center)
         }
-        val counted = if (counting && mode == Mode.LEVEL) "${(levelSpring.value * 100f).toInt().coerceIn(0, 100)} of 100" else caption
+        val counted = if (countTo >= 0 && mode == Mode.LEVEL) {
+            val k = if (levelTarget > 0f) (levelSpring.value / levelTarget).coerceIn(0f, 1f) else 1f
+            "${Math.round(k * countTo)} of 100"
+        } else caption
         counted?.let { s ->
             label.textSize = (trackR * 0.26f).coerceIn(10 * d, 14 * d)
             c.drawText(s, cx, cy + trackR * 0.62f, label)
