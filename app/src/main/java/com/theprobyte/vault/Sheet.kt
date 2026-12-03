@@ -94,6 +94,10 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
     private val contentNode = android.graphics.RenderNode("page")
     private val frostNode = android.graphics.RenderNode("frost")
     private var frostFor = -1
+    /** The dock's shadow on what scrolls toward it: rows dim a little as they slide under. */
+    private val shade = Paint()
+    private var shadeTop = Int.MIN_VALUE
+    private var shadeBg = 0
     private val fade = 26 * d
 
     private fun frostEffect(): android.graphics.RenderEffect {
@@ -122,6 +126,20 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
         drawChild(rc, scroll, drawingTime)
         contentNode.endRecording()
         c.drawRenderNode(contentNode)
+        // Only while there's more below to scroll to; it eases in over the last 40dp.
+        val more = (scroll.getChildAt(0)?.height ?: 0) - scroll.height - scroll.scrollY
+        val k = (more / (40 * d)).coerceIn(0f, 1f)
+        if (k > 0.01f) {
+            val st = top - (44 * d).toInt()
+            if (shadeTop != st || shadeBg != Retro.BG) {
+                shadeTop = st
+                shadeBg = Retro.BG
+                shade.shader = android.graphics.LinearGradient(0f, st.toFloat(), 0f, top.toFloat(),
+                    Retro.withAlpha(Retro.BG, 0f), Retro.withAlpha(Retro.BG, 0.34f), android.graphics.Shader.TileMode.CLAMP)
+            }
+            shade.alpha = (255 * k).toInt()
+            c.drawRect(0f, st.toFloat(), width.toFloat(), top.toFloat(), shade)
+        }
 
         val y = top.coerceAtLeast(0)
         frostNode.setPosition(0, y, width, height)

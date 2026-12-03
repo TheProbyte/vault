@@ -226,6 +226,17 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     /** Shows which section is under the top of the screen, while the list moves. */
     private fun scrolled(y: Int) {
         rows.scrolled()
+        // The title sits further back: it drifts up slower than the list, shrinks a touch and fades.
+        val hh = head.height.coerceAtLeast(1)
+        val k = (y / hh.toFloat()).coerceIn(0f, 1f)
+        if (k < 1f || head.alpha > 0f) {
+            head.pivotX = 0f
+            head.pivotY = hh.toFloat()
+            head.translationY = minOf(y, hh) * 0.45f
+            head.alpha = 1f - k
+            head.scaleX = 1f - 0.06f * k
+            head.scaleY = head.scaleX
+        }
         // Just under the soft fade at the top, in the rows' own coordinates.
         val at = y + (44 * d).toInt() - page.content.top - rows.top
         val s = if (at > 0 && search.text.isEmpty() && selected.isEmpty()) rows.sectionAt(at) else null
