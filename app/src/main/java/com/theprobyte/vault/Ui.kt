@@ -481,10 +481,11 @@ class LensButton(ctx: Context) : TextView(ctx) {
     override fun onDraw(c: Canvas) {
         glyph?.let { g ->
             val tw = paint.measureText(text, 0, text.length)
-            val left = paddingLeft + (width - paddingLeft - paddingRight - tw) / 2f
+            // A single line scrolls its canvas sideways to centre the words: follow it.
+            val left = scrollX + paddingLeft + (width - paddingLeft - paddingRight - tw) / 2f
             ink.color = glyphColor
             ink.strokeWidth = 1.9f * d
-            Glyphs.draw(c, g, left - 15 * d, height / 2f, 18 * d, ink)
+            Glyphs.draw(c, g, left - 15 * d, scrollY + height / 2f, 18 * d, ink)
         }
         super.onDraw(c)
     }

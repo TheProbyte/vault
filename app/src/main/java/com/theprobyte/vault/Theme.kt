@@ -52,7 +52,7 @@ object Retro {
             FAINT = Color.parseColor("#7D705F")
             return
         }
-        BG = if (black) Color.BLACK else hsv(h, 0.46f, 0.066f)
+        BG = if (black) Color.BLACK else hsv(h, 0.5f, 0.072f)
         SHEET = if (black) hsv(h, 0.3f, 0.085f) else hsv(h, 0.42f, 0.118f)
         CHIP = if (black) hsv(h, 0.32f, 0.122f) else hsv(h, 0.38f, 0.158f)
         INK = hsv(h, 0.06f, 0.95f)
@@ -471,11 +471,11 @@ class Backdrop : Drawable() {
                 washFor = key
                 val w = b.width().toFloat()
                 wash.shader = android.graphics.RadialGradient(w * 0.88f, -w * 0.15f, w * 1.05f,
-                    intArrayOf(Retro.withAlpha(Retro.MUSTARD, 0.13f), Retro.withAlpha(Retro.MUSTARD, 0.04f), 0),
+                    intArrayOf(Retro.withAlpha(Retro.MUSTARD, 0.2f), Retro.withAlpha(Retro.MUSTARD, 0.07f), 0),
                     floatArrayOf(0f, 0.55f, 1f), android.graphics.Shader.TileMode.CLAMP)
                 // Kept well above the dock, so its frosted glass meets plain background.
                 wash2.shader = android.graphics.RadialGradient(-w * 0.1f, b.height() * 0.42f, w * 0.8f,
-                    intArrayOf(Retro.withAlpha(Retro.TEAL, 0.08f), Retro.withAlpha(Retro.TEAL, 0.025f), 0),
+                    intArrayOf(Retro.withAlpha(Retro.TEAL, 0.11f), Retro.withAlpha(Retro.TEAL, 0.035f), 0),
                     floatArrayOf(0f, 0.6f, 1f), android.graphics.Shader.TileMode.CLAMP)
             }
             c.drawRect(b, wash)
