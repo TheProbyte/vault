@@ -100,6 +100,27 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
 
     private fun item(): Item? = Session.data?.byId(id)
 
+    /** The line under the name ("Login · ★ Favorite"). */
+    private var subText: TextView? = null
+
+    /** Just starred: the star under the name pops, with a spark. */
+    private fun starPop() {
+        val t = subText ?: return
+        val i = t.text.indexOf('★')
+        val lay = t.layout ?: return
+        if (i < 0) return
+        val a = IntArray(2)
+        val b = IntArray(2)
+        t.getLocationInWindow(a)
+        getLocationInWindow(b)
+        val line = lay.getLineForOffset(i)
+        val x = a[0] - b[0] + t.totalPaddingLeft + lay.getPrimaryHorizontal(i) + t.paint.measureText("★") / 2f
+        val y = a[1] - b[1] + t.totalPaddingTop + (lay.getLineTop(line) + lay.getLineBottom(line)) / 2f
+        Motion.squeeze(t, 1f, from = 1.08f)
+        Motion.spark(this, x, y)
+        Buzz.buzz(t, Buzz.Kind.CONFIRM)
+    }
+
     /** Copied something from this item: it moves into "Recent". */
     private fun used() { item()?.let { Session.used(context, it) } }
 
@@ -119,6 +140,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         val kindWord = when (it.kind) { Kind.LOGIN -> "Login"; Kind.CARD -> "Card"; Kind.NOTE -> "Note"; Kind.IDENTITY -> "Identity" }
         val sub = listOf(kindWord, it.folder, if (it.favorite) "★ Favorite" else "").filter { s -> s.isNotEmpty() }.joinToString(" · ")
         val subText = Ui.text(context, sub, 14f, Fonts.body, Retro.DIM)
+        this.subText = subText
         val words = MorphWords(context, title, subText)
         head.addView(words, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
         col.addView(head, Ui.lp())
@@ -612,6 +634,8 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
             it.updated = System.currentTimeMillis()
             Session.save(context)
             host.note(if (it.favorite) "Added to favorites" else "Removed from favorites")
+            // The page has just been redrawn with the star: it pops once it's in place.
+            if (it.favorite) post { starPop() }
         })
         out.add(ThumbRing.Action("Move to Trash", Glyphs.G.TRASH, Retro.BRICK, armMs = 700L) { trash() })
         return out

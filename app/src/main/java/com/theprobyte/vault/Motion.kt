@@ -185,8 +185,52 @@ object Motion {
         a.start()
     }
 
+    /**
+     * A small reward: a burst of short rays from ([x], [y]) in [parent]'s coordinates, in [color],
+     * gone in under half a second (starring something).
+     */
+    fun spark(parent: android.view.ViewGroup, x: Float, y: Float, color: Int = Retro.MUSTARD) {
+        if (!on) return
+        val v = Spark(parent.context, color)
+        val size = (72 * v.resources.displayMetrics.density).toInt()
+        parent.addView(v, android.view.ViewGroup.LayoutParams(size, size))
+        v.translationX = x - size / 2f
+        v.translationY = y - size / 2f
+    }
+
     /** A little run of soft buzzes, one per thing appearing (Bloom's tickRise). */
     fun ripple(v: View, count: Int, gap: Long = 30L) {
         for (i in 0 until count) v.postDelayed({ Buzz.buzz(v, Buzz.Kind.SOFT) }, i * gap)
+    }
+}
+
+/** [Motion.spark]'s burst: eight short rays flying out and fading, then it takes itself away. */
+private class Spark(ctx: android.content.Context, color: Int) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color; strokeWidth = 2f * d; strokeCap = android.graphics.Paint.Cap.ROUND
+    }
+    private val clock = Motion.Clock()
+    private var t = 0f
+    private val turn = (Math.random() * 45.0).toFloat()
+
+    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO; isClickable = false }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        t += clock.dt()
+        val k = (t / 0.42f).coerceIn(0f, 1f)
+        val e = 1f - (1f - k) * (1f - k) * (1f - k)
+        val cx = width / 2f
+        val cy = height / 2f
+        paint.alpha = (255 * (1f - k) * (1f - k)).toInt()
+        for (i in 0 until 8) {
+            val a = Math.toRadians((i * 45f + turn).toDouble())
+            val r0 = 9 * d + 16 * d * e
+            val r1 = r0 + (if (i % 2 == 0) 7f else 4.5f) * d * (1f - e * 0.7f)
+            val ca = kotlin.math.cos(a).toFloat()
+            val sa = kotlin.math.sin(a).toFloat()
+            c.drawLine(cx + ca * r0, cy + sa * r0, cx + ca * r1, cy + sa * r1, paint)
+        }
+        if (k < 1f) postInvalidateOnAnimation() else post { (parent as? android.view.ViewGroup)?.removeView(this) }
     }
 }

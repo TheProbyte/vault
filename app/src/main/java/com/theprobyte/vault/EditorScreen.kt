@@ -98,7 +98,23 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private var favOn = draft.favorite
     private var tileView: TileView? = null
     private val folderChip = chip("") { pickFolder() }
-    private val favChip = chip("") { favOn = !favOn; Buzz.buzz(it, Buzz.Kind.SOFT); paintChips() }
+    private val favChip = chip("") { v ->
+        favOn = !favOn
+        Buzz.buzz(v, Buzz.Kind.SOFT)
+        paintChips()
+        // Starred: the chip pops and a spark flies off its star.
+        if (favOn) v.post { sparkStar(v as TextView) }
+    }
+
+    private fun sparkStar(t: TextView) {
+        val a = IntArray(2)
+        val b = IntArray(2)
+        t.getLocationInWindow(a)
+        getLocationInWindow(b)
+        val x = a[0] - b[0] + t.totalPaddingLeft + t.paint.measureText("★") / 2f
+        Motion.squeeze(t, 1f, from = 1.12f)
+        Motion.spark(this, x, a[1] - b[1] + t.height / 2f)
+    }
 
     init {
         page.content.addView(form, Ui.lp())
