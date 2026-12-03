@@ -93,6 +93,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Session.onWriteFailed = { note("Couldn't save to the phone's storage. Your next change tries again") }
         Fonts.init(this)
         if (VaultApp.prefs(this).wallColors) Retro.applyRing(WallPalette.read(this))
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Retro.BG))
@@ -194,6 +195,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         Session.unlisten(onSession)
+        Session.onWriteFailed = null
         super.onDestroy()
     }
 

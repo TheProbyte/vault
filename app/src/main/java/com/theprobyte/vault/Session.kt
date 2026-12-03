@@ -55,8 +55,40 @@ object Session {
         for (l in listeners.toList()) l()
     }
 
+    // ---- Writing ----
+
+    /**
+     * Saves reach the disk here, one at a time and in the order they were made, so a save never holds
+     * up what's moving on screen (a copy's "Copied", a swipe settling). What's written is already
+     * encrypted; the autofill index is sealed here, and its plain bytes wiped once it is.
+     */
+    private val disk = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "vault-disk") }
+    /** On the main thread, when a save couldn't be written (the next save writes everything again). */
+    var onWriteFailed: (() -> Unit)? = null
+
+    /** Waits for saves still on their way to disk, before the file is read back or written another way. */
+    fun drain() {
+        try { disk.submit {}.get(10, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) {}
+    }
+
+    private fun writeLater(ctx: Context, bytes: ByteArray) {
+        val app = ctx.applicationContext
+        disk.execute {
+            try { VaultFile.writeAtomic(vaultFile(app), bytes) } catch (e: Exception) { main.post { onWriteFailed?.invoke() } }
+        }
+    }
+
+    /** Writes now, after any saves still on their way (making, restoring, rekeying, fingerprint changes). */
+    private fun writeNow(ctx: Context, bytes: ByteArray) {
+        drain()
+        VaultFile.writeAtomic(vaultFile(ctx), bytes)
+    }
+
     /** The file as it is on disk (to see whether a fingerprint key is saved, and its settings). */
-    fun onDisk(ctx: Context): VaultFile = VaultFile.decode(vaultFile(ctx).readBytes())
+    fun onDisk(ctx: Context): VaultFile {
+        drain()
+        return VaultFile.decode(vaultFile(ctx).readBytes())
+    }
 
     fun hasBio(ctx: Context): Boolean = try { onDisk(ctx).bioWrapped != null } catch (e: Exception) { false }
 
@@ -69,7 +101,7 @@ object Session {
     /** Makes a brand-new, empty vault. Slow (Argon2id): call off the main thread. */
     fun create(ctx: Context, password: CharArray) {
         val (f, k) = VaultFile.create(password, VaultData().toBytes())
-        VaultFile.writeAtomic(vaultFile(ctx), f.encode())
+        writeNow(ctx, f.encode())
         Keys.deleteBio()
         open(ctx, f, k)
     }
@@ -81,7 +113,7 @@ object Session {
         f.readItems(k) // must open before it replaces anything
         // A backup made with weaker settings gets today's, so the vault on the phone is never weaker.
         val clean = if (VaultFile.weak(f.kdf)) VaultFile.rewrap(f, k, password, null) else f.backup(k)
-        VaultFile.writeAtomic(vaultFile(ctx), clean.encode())
+        writeNow(ctx, clean.encode())
         Keys.deleteBio()
         open(ctx, clean, k)
     }
@@ -92,7 +124,7 @@ object Session {
         val k = f.unlockWithPassword(password)
         if (VaultFile.weak(f.kdf)) {
             f = VaultFile.rewrap(f, k, password, f.bioWrapped)
-            VaultFile.writeAtomic(vaultFile(ctx), f.encode())
+            writeNow(ctx, f.encode())
         }
         open(ctx, f, k)
     }
@@ -155,8 +187,8 @@ object Session {
         val d = data ?: return
         val json = d.toBytes()
         val nf = try { f.withItems(k, json) } finally { Crypto.wipe(json) }
-        VaultFile.writeAtomic(vaultFile(ctx), nf.encode())
         file = nf
+        writeLater(ctx, nf.encode())
         writeIndex(ctx)
         AutoBackup.soon(ctx)
         changed()
@@ -173,8 +205,8 @@ object Session {
         val d = data ?: return
         val json = d.toBytes()
         val nf = try { f.withItems(k, json) } finally { Crypto.wipe(json) }
-        VaultFile.writeAtomic(vaultFile(ctx), nf.encode())
         file = nf
+        writeLater(ctx, nf.encode())
         version++
     }
 
@@ -190,7 +222,7 @@ object Session {
         val k = key ?: return
         val wrapped = Keys.wrapWithBio(encrypt, k)
         val nf = f.withBio(k, wrapped)
-        VaultFile.writeAtomic(vaultFile(ctx), nf.encode())
+        writeNow(ctx, nf.encode())
         file = nf
         changed()
     }
@@ -200,7 +232,7 @@ object Session {
         val k = key ?: return
         Keys.deleteBio()
         val nf = f.withBio(k, null)
-        VaultFile.writeAtomic(vaultFile(ctx), nf.encode())
+        writeNow(ctx, nf.encode())
         file = nf
         changed()
     }
@@ -221,7 +253,7 @@ object Session {
         val check = f.unlockWithPassword(old)
         Crypto.wipe(check)
         val (nf, nk) = VaultFile.rekey(f, k, new)
-        VaultFile.writeAtomic(vaultFile(ctx), nf.encode())
+        writeNow(ctx, nf.encode())
         Keys.deleteBio()
         onMain {
             file = nf
@@ -306,7 +338,7 @@ object Session {
         val d = data ?: return
         val f = indexFile(ctx)
         if (VaultApp.prefs(ctx).hideSitesWhenLocked) {
-            f.delete()
+            disk.execute { f.delete() }
             return
         }
         val arr = JSONArray()
@@ -325,10 +357,16 @@ object Session {
             arr.put(JSONObject().put("id", i.id).put("name", i.name).put("user", l.username).put("uris", ua)
                 .put("totp", l.totp.isNotEmpty()).put("pk", pa))
         }
-        try {
-            VaultFile.writeAtomic(f, Keys.sealIndex(ctx, arr.toString().toByteArray()))
-        } catch (e: Exception) {
-            f.delete()
+        val plain = arr.toString().toByteArray()
+        val app = ctx.applicationContext
+        disk.execute {
+            try {
+                VaultFile.writeAtomic(f, Keys.sealIndex(app, plain))
+            } catch (e: Exception) {
+                f.delete()
+            } finally {
+                Crypto.wipe(plain)
+            }
         }
     }
 
