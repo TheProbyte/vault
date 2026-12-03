@@ -380,7 +380,7 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                         IconShape.now = v
                         Ui.redrawAll(host.window.decorView)
                     }.apply { setPadding(0, (14 * d).toInt(), 0, (14 * d).toInt()) }))
-                list.addView(note("Glass and Mono put every icon on frosted glass as one mark, the same size: a logo's shape, an app's own themed icon, your icon's words, or the letter. Duotone draws each in two tones of its colour, pictures and apps included."), Ui.lp())
+                list.addView(note("Glass and Mono put every icon on frosted glass as one mark, the same size: a logo's shape, an app's own themed icon, your icon's words, or its initials in a colour of its own. Duotone draws each in two tones of its colour, pictures and apps included."), Ui.lp())
                 group(keep("frost", Ui.row(context, "Frosted dock", "What scrolls under the bottom bar shows through it, softly blurred",
                     Toggle(context, prefs.frostedDock) { v -> prefs.frostedDock = v; Page.frosted = v; Page.refreshAll(host.window.decorView) })))
             }

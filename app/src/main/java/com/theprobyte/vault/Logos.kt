@@ -174,6 +174,10 @@ object LogoMatch {
         "work", "school", "phone", "card", "license", "pin", "code", "key", "keys", "password", "passwords", "wallet", "router",
         "door", "alarm", "garage", "safe", "insurance", "doctor", "health", "car", "gym", "music", "photos", "cloud", "games",
         "shop", "store", "news", "maps", "drive", "travel", "movies", "books", "chat", "camera")
+    /** Words that start plenty of names without being a brand there ("Line of credit", "Main account"). */
+    private val leading = setOf("line", "credit", "family", "personal", "main", "backup", "test", "joint", "savings", "checking",
+        "debit", "gift", "rewards", "member", "office", "guest", "kids", "planner", "server", "wedding", "church", "state",
+        "city", "county", "portal", "student", "library", "old", "new")
     private val brands = mapOf("amex" to "americanexpress", "mc" to "mastercard", "master" to "mastercard")
 
     fun norm(s: String) = s.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }
@@ -189,6 +193,12 @@ object LogoMatch {
         if (b.isNotEmpty()) keys[brands[b] ?: b]?.let { return it }
         val n = norm(name)
         if (n.length >= 3 && n !in everyday) keys[n]?.let { return it }
+        // Its first words name the brand ("Coinbase Market", "Amazon Prime").
+        val words = name.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        for (k in words.size - 1 downTo 1) {
+            val lead = norm(words.take(k).joinToString(""))
+            if (lead.length >= 4 && lead !in everyday && lead !in generic && lead !in leading) keys[lead]?.let { return it }
+        }
         return null
     }
 }

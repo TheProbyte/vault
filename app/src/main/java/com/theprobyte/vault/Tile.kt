@@ -10,19 +10,19 @@ import android.view.View
 
 /**
  * An item's tile, the same everywhere (the list's rows, the detail page's header): a rounded square
- * with your own picture, an icon you made, a logo, the app's own icon, or else its first letter on
- * plain glass (see [AppIcons.forItem] for which). Letters stay neutral, so the only colour in the
- * list comes from real logos and the icons you make.
+ * with your own picture, an icon you made, a logo, the app's own icon, or else its initials on glass
+ * (see [AppIcons.forItem] for which). Initials are drawn like a logo's mark, in a colour of Vault's
+ * that's the item's own (the same every time), so two items starting with C still look different.
  */
 /**
  * How icons look (Settings › Look › Icons), as in Bloom:
  * - Original: as they come (brand colours, the apps' real icons).
  * - In theme: the same, each colour moved to the nearest of Vault's.
  * - Glass: every tile frosted glass with one mark on it, all the same size, in its own colour: a
- *   logo's shape, an app's themed icon (or a mark made from its icon), your icon's words, the letter.
+ *   logo's shape, an app's themed icon (or a mark made from its icon), your icon's words, the initials.
  * - Mono: the same marks, all in cream.
  * - Duotone: every tile in two tones of its colour, real icons and pictures included (Bloom's retro duotone).
- * - Letters: just the first letter, on glass.
+ * - Letters: just the initials, on glass, all in cream.
  */
 object IconStyle {
     const val ORIGINAL = 0
@@ -60,6 +60,16 @@ object IconStyle {
             if (dh < bestD) { bestD = dh; best = p }
         }
         return best
+    }
+
+    /**
+     * The colour an item with only initials gets: one of Vault's (the wallpaper's when it's in use),
+     * picked by its name, so it's the same every time. Never brick: that means danger.
+     */
+    fun letterColor(name: String): Int {
+        val pool = hued
+        val i = Math.floorMod(LogoMatch.norm(name).hashCode(), pool.size - 1)
+        return pool[if (i >= 3) i + 1 else i]
     }
 
     /** Marks on frosted glass (Glass and Mono). */
@@ -200,8 +210,8 @@ object TileArt {
         val app = icon as? AppIcon
         val mark = app?.let { AppMarks.ready(it.pkg) }
         when {
-            // Letters: every tile its first letter, on glass.
-            icon == null || style == IconStyle.LETTERS -> { glass(c, r, radius, density); letter(c, r, item, Retro.withAlpha(Retro.INK, 0.92f)) }
+            // Nothing else to show (or the Letters style): its initials, like a logo's mark.
+            icon == null || style == IconStyle.LETTERS -> initials(c, r, radius, item, density)
             // Glass and mono: one mark on frosted glass. An app without a mark (yet) shows its letter.
             IconStyle.glassy && icon !is PictureDrawable -> {
                 glass(c, r, radius, density)
@@ -257,12 +267,30 @@ object TileArt {
         c.drawBitmap(mask, null, maskDst, maskPaint)
     }
 
+    /** Initials on glass, in the item's own colour (cream for Mono and Letters); two tones of it for Duotone. */
+    private fun initials(c: Canvas, r: RectF, radius: Float, item: Item, density: Float) {
+        val style = IconStyle.active
+        if (style == IconStyle.DUOTONE) {
+            val hi = IconStyle.duoLight(IconStyle.letterColor(item.name))
+            fill.color = IconStyle.duoDark(hi)
+            c.drawRoundRect(r, radius, radius, fill)
+            letter(c, r, item, hi)
+            return
+        }
+        glass(c, r, radius, density)
+        letter(c, r, item, if (style == IconStyle.LETTERS) Retro.withAlpha(Retro.INK, 0.92f) else IconStyle.mark(IconStyle.letterColor(item.name)))
+    }
+
     private fun letter(c: Canvas, r: RectF, item: Item, color: Int) {
+        val text = Initials.of(item.name)
         letter.typeface = Fonts.display
-        letter.textSize = r.width() * 0.44f
+        letter.letterSpacing = if (text.length > 1) -0.03f else 0f
+        letter.textSize = r.width() * (if (text.length > 1) 0.38f else 0.44f)
+        // Two wide letters (MW) shrink to sit inside the same space a logo would.
+        val wide = letter.measureText(text)
+        if (wide > r.width() * 0.66f) letter.textSize *= r.width() * 0.66f / wide
         letter.color = color
-        val ch = (item.name.firstOrNull { it.isLetterOrDigit() } ?: '•').uppercaseChar().toString()
-        c.drawText(ch, r.centerX(), r.centerY() + letter.textSize * 0.35f, letter)
+        c.drawText(text, r.centerX(), r.centerY() + letter.textSize * 0.35f, letter)
     }
 
     /** Frosted glass: the letter tiles' face, and what marks sit on in the glass and mono styles. */
@@ -282,6 +310,22 @@ object TileArt {
         rimRect.set(r)
         rimRect.inset(inset, inset)
         c.drawRoundRect(rimRect, radius - inset, radius - inset, edge)
+    }
+}
+
+/**
+ * A tile's letters when there's nothing else to show: the first letters of its first two words
+ * ("Credit Karma" → CK, "com.xogrp.planner" → XP), or of its one word ("Cronometer" → C).
+ */
+object Initials {
+    private val skip = setOf("com", "org", "net", "www", "app", "apps", "android", "io", "co", "the", "of", "and", "for", "my", "a", "an")
+
+    fun of(name: String): String {
+        val parts = name.replace("'", "").replace("\u2019", "").split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        val words = parts.filter { it.lowercase() !in skip }.ifEmpty { parts }
+        if (words.isEmpty()) return "•"
+        val first = words[0].first().uppercaseChar()
+        return if (words.size == 1) first.toString() else "$first${words[1].first().uppercaseChar()}"
     }
 }
 

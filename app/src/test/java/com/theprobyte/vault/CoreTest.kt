@@ -490,6 +490,26 @@ class CoreTest {
         assertNull(AppMatch.best(apps, "Bank", listOf("mybank.com")))
         assertNull(AppMatch.best(apps, "Go", emptyList()))
         assertNull(AppMatch.best(apps, "Shop", listOf("app.com")))
+        // A login named for more than the app ("Netflix Family"), an app named for more than the login,
+        // a login named after the app's package, a site named longer than its app.
+        val more = apps + listOf("com.coinbase.android" to "Coinbase", "com.cronometer.android" to "Cronometer Pro",
+            "com.xogrp.planner" to "The Knot", "com.ministrycentered.services" to "Planning Center")
+        assertEquals("com.netflix.mediaclient", AppMatch.best(more, "Netflix Family", emptyList()))
+        assertEquals("com.coinbase.android", AppMatch.best(more, "Coinbase Market", emptyList()))
+        assertEquals("com.cronometer.android", AppMatch.best(more, "Cronometer", emptyList()))
+        assertEquals("com.xogrp.planner", AppMatch.best(more, "com.xogrp.planner", emptyList()))
+        assertEquals("com.ministrycentered.services", AppMatch.best(more, "Church", listOf("planningcenteronline.com")))
+        assertNull(AppMatch.best(more, "Bank of somewhere", emptyList()))
+    }
+
+    @Test fun initialsTellLettersApart() {
+        assertEquals("CK", Initials.of("Credit Karma"))
+        assertEquals("CG", Initials.of("California Gov"))
+        assertEquals("XP", Initials.of("com.xogrp.planner"))
+        assertEquals("C", Initials.of("Cronometer"))
+        assertEquals("BA", Initials.of("Bank of America"))
+        assertEquals("KN", Initials.of("Kade's Netflix"))
+        assertEquals("•", Initials.of("  "))
     }
 
     @Test fun theListSortsByDateAndUseInSections() {
@@ -640,6 +660,12 @@ class CoreTest {
         // Everyday names and other sites don't get a logo.
         assertNull(LogoMatch.best(keys, "Passport", emptyList()))
         assertNull(LogoMatch.best(keys, "Bank", listOf("mybank.com")))
+        // A name that starts with the brand, but not with an everyday word.
+        val more = keys + mapOf("coinbase" to "coinbase", "line" to "line")
+        assertEquals("coinbase", LogoMatch.best(more, "Coinbase Market", emptyList()))
+        assertEquals("netflix", LogoMatch.best(more, "Netflix family plan", emptyList()))
+        assertNull(LogoMatch.best(more, "Line of credit", emptyList()))
+        assertNull(LogoMatch.best(more, "Passport renewal", emptyList()))
     }
 
     @Test fun picturesAndLogosAreKept() {

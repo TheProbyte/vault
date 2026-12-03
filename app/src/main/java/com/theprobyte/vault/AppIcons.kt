@@ -89,13 +89,16 @@ object AppIcons {
 
     private fun packageFor(item: Item): String? {
         val uris = item.login?.uris.orEmpty().map { it.value }
-        uris.firstNotNullOfOrNull { Domains.appPackage(it) }?.let { return it }
+        val saved = uris.mapNotNull { Domains.appPackage(it) }
         val list = apps
-        if (list.isEmpty()) return null
+        if (list.isEmpty()) return saved.firstOrNull()
+        // Its saved app, if it's on the phone; else one named like it (a saved app that's gone, Mint
+        // say, may have a successor that is).
+        saved.firstOrNull { s -> list.any { it.first == s } }?.let { return it }
         val key = item.name + "\n" + uris.joinToString("\n")
         matched[key]?.let { return it.ifEmpty { null } }
         val hosts = uris.mapNotNull { Domains.hostOf(it) }
-        val pkg = AppMatch.best(list, item.name, hosts.mapNotNull { Domains.registrable(it) })
+        val pkg = AppMatch.best(list, item.name, hosts.mapNotNull { Domains.registrable(it) }) ?: saved.firstOrNull()
         matched[key] = pkg ?: ""
         return pkg
     }
@@ -124,10 +127,10 @@ object AppIcons {
         }.start()
     }
 
-    /** The main colour of what an item's tile shows (for the glow behind its page), or null for a letter. */
+    /** The main colour of what an item's tile shows (for the glow behind its page), or null in the Letters style. */
     fun tone(ctx: Context, item: Item): Int? {
-        val dr = forItem(ctx, item) ?: return null
         if (IconStyle.now == IconStyle.LETTERS) return null
+        val dr = forItem(ctx, item) ?: return IconStyle.tone(IconStyle.letterColor(item.name))
         if (dr is FlatArt) return dr.tone?.let { IconStyle.tone(it) }
         val key = "tone:" + (packageFor(item) ?: return null)
         val raw = tones[key] ?: (AppMarks.ready(key.removePrefix("tone:"))?.tone ?: Tone.of(dr)).also { tones[key] = it }
@@ -166,18 +169,31 @@ object AppMatch {
     private val generic = setOf("app", "apps", "mobile", "android", "www", "web", "my", "login", "account", "accounts", "online", "the", "com", "net", "org")
 
     private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+    private fun words(s: String) = s.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
 
     /** [apps] as (package, name); [domains] the item's registrable domains ("starbucks.com"). */
     fun best(apps: List<Pair<String, String>>, name: String, domains: List<String>): String? {
         val n = norm(name)
+        // Named after the app's package itself ("com.xogrp.planner").
+        apps.firstOrNull { it.first.equals(name.trim(), ignoreCase = true) }?.let { return it.first }
         if (domains.isEmpty()) {
-            // No site (a note, a card): only an app with exactly the item's name.
+            // No site (a note, a card): an app with exactly the item's name, or whose name is the
+            // item's first words ("Coinbase" for "Coinbase Market"), or the other way round.
             if (n.length < 3) return null
-            return apps.firstOrNull { norm(it.second) == n }?.first
+            apps.firstOrNull { norm(it.second) == n }?.let { return it.first }
+            val words = words(name)
+            for (k in words.size - 1 downTo 1) {
+                val lead = norm(words.take(k).joinToString(""))
+                if (lead.length >= 5 && lead !in generic) apps.firstOrNull { norm(it.second) == lead }?.let { return it.first }
+            }
+            if (n.length >= 5) apps.firstOrNull { a -> words(a.second).let { w -> (1 until w.size).any { k -> norm(w.take(k).joinToString("")) == n } } }?.let { return it.first }
+            return null
         }
         val labels = domains.map { it.substringBefore('.') }.filter { it.length >= 3 && it !in generic }.distinct()
         // The app's name is the site's name.
         for (l in labels) apps.firstOrNull { norm(it.second) == norm(l) }?.let { return it.first }
+        // The site's name starts with the app's ("Planning Center" for planningcenteronline.com).
+        for (l in labels) apps.firstOrNull { norm(it.second).let { a -> a.length >= 6 && norm(l).startsWith(a) } }?.let { return it.first }
         // The app's name is the item's name, and its package names the site.
         if (n.length >= 3) apps.firstOrNull { a -> norm(a.second) == n && labels.any { l -> a.first.split('.').contains(l) } }?.let { return it.first }
         // The app's package is the site's address backwards; of several, the one named most like the site.
