@@ -112,6 +112,7 @@ object AppMarks {
                 for (i in px.indices) { val a = px[i] ushr 24; alpha[i] = a; if (a > 128) cover++ }
                 // Mostly solid is a picture, not a logo: try the contrast below instead.
                 done = cover / (N * N).toFloat() in 0.02f..0.45f
+                if (done) carve(px, alpha)
             }
         }
         // 2) A plain picture with see-through surroundings: its outline is the logo.
@@ -156,6 +157,43 @@ object AppMarks {
         // Only the alpha matters from here: put it where trim reads it.
         for (i in alpha.indices) alpha[i] = alpha[i] shl 24
         return trim(alpha)
+    }
+
+    /**
+     * Details drawn in a second colour on the shape (a person on a contact card, the lens on a camera)
+     * become holes, so the mark keeps them instead of turning into a plain blob.
+     */
+    private fun carve(px: IntArray, alpha: IntArray) {
+        val rs = ArrayList<Int>(); val gs = ArrayList<Int>(); val bs = ArrayList<Int>()
+        for (i in px.indices) if ((px[i] ushr 24) > 200) {
+            rs.add((px[i] shr 16) and 255); gs.add((px[i] shr 8) and 255); bs.add(px[i] and 255)
+        }
+        if (rs.size < 40) return
+        // Only a solid shape: a logo that already has its own gaps (a letter, a ring) stays as it is.
+        var minX = N; var minY = N; var maxX = -1; var maxY = -1
+        for (y in 0 until N) for (x in 0 until N) if ((px[y * N + x] ushr 24) > 200) {
+            if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y
+        }
+        if (rs.size < 0.6f * (maxX - minX + 1) * (maxY - minY + 1)) return
+        rs.sort(); gs.sort(); bs.sort()
+        // The shape's own colour: the middle of its solid pixels.
+        val mr = rs[rs.size / 2]; val mg = gs[gs.size / 2]; val mb = bs[bs.size / 2]
+        var other = 0
+        for (i in px.indices) if ((px[i] ushr 24) > 200) {
+            val p = px[i]
+            if (Math.abs(((p shr 16) and 255) - mr) + Math.abs(((p shr 8) and 255) - mg) + Math.abs((p and 255) - mb) > 120) other++
+        }
+        // Only a real second colour (not shading, and not half the shape).
+        val share = other / rs.size.toFloat()
+        if (share < 0.03f || share > 0.55f) return
+        for (i in px.indices) {
+            val p = px[i]
+            val a = p ushr 24
+            if (a == 0) continue
+            val dist = Math.abs(((p shr 16) and 255) - mr) + Math.abs(((p shr 8) and 255) - mg) + Math.abs((p and 255) - mb)
+            val keep = 1f - ((dist - 60) / 80f).coerceIn(0f, 1f)
+            alpha[i] = (alpha[i] * keep).toInt()
+        }
     }
 
     /** The shape cut to its own bounds, as an alpha mask; null if there's nothing there (or only a block). */
