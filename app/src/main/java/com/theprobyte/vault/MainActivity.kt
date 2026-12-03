@@ -17,6 +17,9 @@ import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedDispatcher
 import javax.crypto.Cipher
 
+/** How a screen comes in: from the right, up from the bottom over the frosted screen below, or fading in place. */
+enum class Way { SLIDE, RISE, FADE }
+
 /** A full-screen page in Vault's stack (lock, list, detail, editor, settings…). */
 abstract class Screen(val host: MainActivity) : FrameLayout(host) {
     init {
@@ -43,6 +46,11 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
     open fun onShown() {}
     /** The screen is leaving the stack (back, Cancel, or a jump back to the list). */
     open fun onLeaving() {}
+
+    /** How it comes in when nothing else says: from the side, or (the editor) up from the bottom. */
+    open val way: Way get() = Way.SLIDE
+    /** How it actually came in, so it goes back out the same way. */
+    var cameIn = Way.SLIDE
 
     /** Opens as glass over the screen below (the item page, from its row): that one blurs and stays in view. */
     open val glass: Boolean get() = false
@@ -327,13 +335,73 @@ class MainActivity : Activity() {
         stage.postDelayed(remove, 800)
     }
 
-    /** Hides a screen that's covered, once the one on top has finished sliding in. */
-    private fun hideWhenCovered(v: Screen, ms: Long) {
-        v.postDelayed({ if (stack.contains(v) && stack.lastOrNull() !== v) v.visibility = View.INVISIBLE }, ms)
+
+    // ---- Screens moving: every one on a house spring, from wherever it is now ----
+
+    /** Where a screen sits and how it looks: moved between two of these on a spring. [f] is how frosted it is. */
+    private class Pose(val x: Float = 0f, val y: Float = 0f, val a: Float = 1f, val s: Float = 1f,
+                       val r: Float = 0f, val f: Float = 0f, val py: Float = 0.5f)
+
+    private val moving = java.util.WeakHashMap<Screen, Motion.Runner>()
+
+    private fun poseOf(v: Screen): Pose {
+        val f = Motion.frostOf(v)
+        return Pose(v.translationX, v.translationY, v.alpha / (1f - 0.42f * f), v.scaleX / (1f - 0.04f * f), v.corner, f,
+            if (v.height > 0) v.pivotY / v.height else 0.5f)
     }
 
-    /** Slides a new screen in from the right; the one below drifts back a little and fades. */
-    /** [slide] false: the new screen fades in where it is (something on it is already moving into place). */
+    private fun put(v: Screen, p: Pose) {
+        v.translationX = p.x
+        v.translationY = p.y
+        v.corner = p.r
+        if (v.height > 0) { v.pivotX = v.width / 2f; v.pivotY = v.height * p.py }
+        Motion.frost(v, p.f)
+        v.alpha = (p.a * v.alpha).coerceIn(0f, 1f)
+        v.scaleX *= p.s
+        v.scaleY *= p.s
+    }
+
+    /** Stops whatever is moving [v], leaving it where it is. */
+    private fun still(v: Screen) {
+        moving.remove(v)?.cancel()
+        v.animate().cancel()
+    }
+
+    /** Moves [v] from where it is now to [to] on [spring], then [done]. */
+    private fun glide(v: Screen, spring: Spring, to: Pose, done: () -> Unit = {}) {
+        still(v)
+        val from = poseOf(v)
+        fun mix(a: Float, b: Float, k: Float) = a + (b - a) * k
+        spring.snap(0f)
+        spring.to(1f)
+        moving[v] = Motion.run(v, spring, { k ->
+            put(v, Pose(mix(from.x, to.x, k), mix(from.y, to.y, k), mix(from.a, to.a, k).coerceIn(0f, 1f),
+                mix(from.s, to.s, k), mix(from.r, to.r, k).coerceAtLeast(0f), mix(from.f, to.f, k).coerceIn(0f, 1f), mix(from.py, to.py, k)))
+        }, { moving.remove(v); done() })
+    }
+
+    /** Where a screen waits before it comes in [way]. */
+    private fun offstage(way: Way): Pose {
+        val d = resources.displayMetrics.density
+        return when (way) {
+            Way.SLIDE -> Pose(x = w * 0.3f, a = 0f)
+            // Up from the bottom, a little smaller, its corners rounded like a sheet: it fades in as it rises.
+            Way.RISE -> Pose(y = resources.displayMetrics.heightPixels * 0.14f, a = 0f, s = 0.94f, r = 28f * d, py = 1f)
+            Way.FADE -> Pose(a = 0f)
+        }
+    }
+
+    /** Where the screen underneath goes while one comes in [way]. */
+    private fun behind(way: Way): Pose = when (way) {
+        Way.SLIDE, Way.FADE -> Pose(x = -w * 0.08f, a = 0f)
+        // It stays in view, frosted, until the new one has risen over it.
+        Way.RISE -> Pose(f = 1f)
+    }
+
+    /**
+     * A new screen comes in its own [Screen.way] (from the side, or the editor up from the bottom).
+     * [slide] false: it fades in where it is (something on it is already moving into place).
+     */
     fun push(s: Screen, slide: Boolean = true) {
         val below = stack.lastOrNull()
         if (s.glass && below != null) {
@@ -345,26 +413,26 @@ class MainActivity : Activity() {
             s.onShown()
             return
         }
+        val way = if (slide) s.way else Way.FADE
+        s.cameIn = way
         stack.add(s)
         stage.addView(s, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
-        s.translationX = if (slide) w * 0.3f else 0f
-        s.alpha = 0f
-        s.animate().translationX(0f).alpha(1f).setDuration(if (slide) 300 else 220).setStartDelay(0)
-            .setInterpolator(DecelerateInterpolator(2.2f)).start()
+        put(s, offstage(way))
+        glide(s, Motion.sheet(), Pose())
         below?.let { b ->
-            b.animate().cancel()
-            b.animate().translationX(-w * 0.08f).alpha(0f).setDuration(300).setStartDelay(0).setUpdateListener(null)
-                .setInterpolator(DecelerateInterpolator(2.2f)).withLayer().start()
-            hideWhenCovered(b, 320)
+            glide(b, Motion.sheet(), behind(way)) {
+                // Once covered, it stops being drawn.
+                if (stack.contains(b) && stack.lastOrNull() !== b) b.visibility = View.INVISIBLE
+            }
         }
         hideKeyboard()
         s.onShown()
     }
 
     /**
-     * Back one screen. The screen leaving is taken out of the stack straight away and removed from view
-     * on a timer, not at the end of its animation: an animation that gets replaced never finishes, and
-     * the screen would be left stuck on top.
+     * Back one screen: it goes out the way it came in, and the one below comes back from wherever it
+     * is (mid back-swipe, say). It's taken out of the stack straight away and removed once it's gone,
+     * or after a moment regardless, so it can never be left stuck on top.
      */
     fun pop() {
         if (stack.size <= 1) { moveTaskToBack(true); return }
@@ -375,7 +443,7 @@ class MainActivity : Activity() {
         if (top.glass) {
             // It flows back to where it came from as the screen behind sharpens; taken away once it's
             // there (or after a moment regardless, so it can never be left stuck on top).
-            below.animate().cancel()
+            still(below)
             below.visibility = View.VISIBLE
             var gone = false
             val remove = { if (!gone) { gone = true; stage.removeView(top); Motion.frost(below, 0f) } }
@@ -385,14 +453,13 @@ class MainActivity : Activity() {
             below.onShown()
             return
         }
-        top.animate().cancel()
-        top.animate().translationX(w * 0.3f).alpha(0f).setDuration(220).setStartDelay(0).setUpdateListener(null)
-            .setInterpolator(DecelerateInterpolator(1.6f)).withLayer().start()
-        stage.postDelayed({ stage.removeView(top) }, 240)
-        below.animate().cancel()
+        var gone = false
+        val remove = { if (!gone) { gone = true; still(top); stage.removeView(top) } }
+        glide(top, Motion.leave(), offstage(top.cameIn).let { if (top.cameIn == Way.RISE) Pose(y = it.y * 0.7f, a = 0f, s = 0.96f, r = it.r, py = 1f) else it }, remove)
+        stage.postDelayed(remove, 600)
+        still(below)
         below.visibility = View.VISIBLE
-        below.animate().translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(280).setStartDelay(0).setUpdateListener(null)
-            .setInterpolator(DecelerateInterpolator(2.2f)).withLayer().start()
+        glide(below, Motion.settle(), Pose())
         top.onLeaving()
         below.onShown()
     }
@@ -401,11 +468,11 @@ class MainActivity : Activity() {
     fun popTo(test: (Screen) -> Boolean) {
         while (stack.size > 1 && !test(stack.last())) {
             val top = stack.removeAt(stack.size - 1)
-            top.animate().cancel()
+            still(top)
             stage.removeView(top)
             top.onLeaving()
         }
-        stack.last().let { it.animate().cancel(); it.visibility = View.VISIBLE; it.translationX = 0f; Motion.frost(it, 0f); it.onShown() }
+        stack.last().let { still(it); it.visibility = View.VISIBLE; put(it, Pose()); it.onShown() }
     }
 
     fun top(): Screen? = stack.lastOrNull()
@@ -419,14 +486,15 @@ class MainActivity : Activity() {
             val p = e.progress
             if (top.glass) { top.backPull(p, e.swipeEdge == BackEvent.EDGE_LEFT); return }
             val d = resources.displayMetrics.density
-            top.animate().cancel()
+            still(top)
             // Like Android's own back: the screen shrinks a little, rounds its corners and leans away from your thumb.
             top.pivotX = w / 2f; top.pivotY = top.height / 2f
             top.scaleX = 1f - 0.1f * p; top.scaleY = 1f - 0.1f * p
             top.translationX = (if (e.swipeEdge == BackEvent.EDGE_LEFT) 1f else -1f) * p * w * 0.06f
             top.corner = 30f * d * p
             stack[stack.size - 2].let {
-                it.animate().cancel()
+                still(it)
+                Motion.frost(it, 0f)
                 it.visibility = View.VISIBLE
                 it.alpha = 0.35f + 0.65f * p
                 it.translationX = 0f
@@ -453,15 +521,12 @@ class MainActivity : Activity() {
     private fun settleTop() {
         val top = stack.lastOrNull() ?: return
         if (top.glass) { top.backSettle(); return }
-        val from = top.corner
-        top.animate().translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).setStartDelay(0)
-            .setInterpolator(DecelerateInterpolator(2f))
-            .setUpdateListener { a -> top.corner = from * (1f - a.animatedFraction) }
-            .withEndAction { top.corner = 0f }.start()
+        glide(top, Motion.settle(), Pose())
         if (stack.size >= 2) {
             val b = stack[stack.size - 2]
-            b.animate().alpha(0f).scaleX(1f).scaleY(1f).setDuration(200).setStartDelay(0).setUpdateListener(null).start()
-            hideWhenCovered(b, 220)
+            glide(b, Motion.leave(), behind(top.cameIn)) {
+                if (stack.contains(b) && stack.lastOrNull() !== b) b.visibility = View.INVISIBLE
+            }
         }
     }
 

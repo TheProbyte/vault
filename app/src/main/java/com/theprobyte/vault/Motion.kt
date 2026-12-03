@@ -112,12 +112,22 @@ object Motion {
         val d = v.resources.displayMetrics.density
         val q = k.coerceIn(0f, 1f)
         val r = 24 * d * q
-        v.setRenderEffect(if (r < 0.5f) null else RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP))
+        val was = frosted[v] ?: 0f
+        // A new blur only when it changes: most frames of a screen sliding have none to set.
+        if (q != was) {
+            v.setRenderEffect(if (r < 0.5f) null else RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP))
+        }
+        if (q == 0f) frosted.remove(v) else frosted[v] = q
         v.alpha = 1f - 0.42f * q
         val s = 1f - 0.04f * q
         v.scaleX = s
         v.scaleY = s
     }
+
+    private val frosted = java.util.WeakHashMap<View, Float>()
+
+    /** How frosted [v] is now (0 if it isn't). */
+    fun frostOf(v: View): Float = frosted[v] ?: 0f
 
     private val blurNow = java.util.WeakHashMap<View, Float>()
     private val blurRun = java.util.WeakHashMap<View, android.animation.ValueAnimator>()

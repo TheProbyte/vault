@@ -34,6 +34,8 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
 
     // ---- Glass: the item page turning into this one (declared before init, which uses them) ----
     override val glass: Boolean get() = grow != null
+    /** From the list (the ring's Edit, or +): it rises from the bottom over the frosted list. */
+    override val way: Way get() = Way.RISE
     private var opening = Motion.sheet(0f)
     private var openRun: Motion.Runner? = null
     private var pullRun: Motion.Runner? = null
