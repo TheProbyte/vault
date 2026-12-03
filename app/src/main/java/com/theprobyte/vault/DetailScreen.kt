@@ -721,7 +721,9 @@ class MorphWords(ctx: Context, val title: TextView, val sub: TextView) : LinearL
         this.melted = melted.coerceIn(0f, 1f)
         small = if (scale > 0f) scale else 1f
         title.alpha = this.melted
-        sub.alpha = this.melted
+        // The lines say different things, so they take turns rather than blur together: the row's
+        // goes in the first part of the way, the page's comes in after.
+        sub.alpha = ease((this.flown - 0.36f) / 0.4f)
         // The page's line rides where the row's line is, at its size, until they're one.
         val y = subY()
         sub.pivotX = 0f
@@ -734,6 +736,7 @@ class MorphWords(ctx: Context, val title: TextView, val sub: TextView) : LinearL
     }
 
     private fun lerp(a: Float, b: Float, t: Float) = if (t >= 1f) b else a + (b - a) * t
+    private fun ease(t: Float): Float { val k = t.coerceIn(0f, 1f); return k * k * (3f - 2f * k) }
     /** The row's line is 19dp under its name at the row's size; the page's sits under its title. */
     private fun subY() = lerp(nameBase() + 19 * d / small, subBase(), flown)
     private fun subSize() = lerp(13.5f * d / small, sub.textSize, flown)
@@ -748,17 +751,20 @@ class MorphWords(ctx: Context, val title: TextView, val sub: TextView) : LinearL
         namePaint.color = Retro.withAlpha(Retro.INK, a)
         c.drawText(r.name, x, nameBase(), namePaint)
         if (!r.twoLines) return
+        val sa = 1f - ease((flown - 0.04f) / 0.34f)
+        if (sa <= 0.004f) return
         val size = subSize()
-        val y = subY()
+        // It sinks a little as it goes.
+        val y = subY() + 6 * d / small * (1f - sa)
         var sx = x
         if (r.warn.isNotEmpty()) {
             warnPaint.textSize = size
-            warnPaint.color = Retro.withAlpha(Retro.ORANGE, a)
+            warnPaint.color = Retro.withAlpha(Retro.ORANGE, sa)
             c.drawText(r.warn, sx, y, warnPaint)
             sx += warnPaint.measureText(r.warn)
         }
         subPaint.textSize = size
-        subPaint.color = Retro.withAlpha(Retro.DIM, a)
+        subPaint.color = Retro.withAlpha(Retro.DIM, sa)
         c.drawText(r.sub, sx, y, subPaint)
     }
 }
