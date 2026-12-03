@@ -265,6 +265,8 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         if (glass) {
             fading.addAll(parts)
             fading.add(page.dock)
+            // Each fades as it is, its words and glass together, without an extra layer drawn for every frame of the fade.
+            for (v in fading) v.forceHasOverlappingRendering(false)
             if (!animate) frame()
         } else if (animate) Motion.enter(parts.reversed(), step = 28L)
         if (animate) page.scroll.post { page.scroll.fullScroll(View.FOCUS_DOWN) }
