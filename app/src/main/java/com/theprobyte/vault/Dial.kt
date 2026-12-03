@@ -74,8 +74,7 @@ class Dial(ctx: Context) : View(ctx) {
     /** A padlock in the middle (the lock screen): on [open] its shackle pops up and swings free. */
     var padlock = false
     private val unlock = Motion.pop(0f)
-    private val shackle = Path()
-    private val lockPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val lock = Padlock()
     private val lockGlow = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bolt = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
 
@@ -248,50 +247,62 @@ class Dial(ctx: Context) : View(ctx) {
         if (mode == Mode.TOTP && isShown && !moving) postInvalidateDelayed(250)
     }
 
-    /**
-     * A padlock: a rounded body with a keyhole cut in it, and the shackle over it. Unlocking, the
-     * shackle lifts and swings out on its right leg, and the lock warms to the accent colour.
-     */
+    /** The padlock in the middle, warming to the accent colour as it unlocks. */
     private fun drawPadlock(c: Canvas, cx: Float, cy: Float, trackR: Float) {
         val u = unlock.value
         val warm = u.coerceIn(0f, 1f)
-        val col = Retro.blend(Retro.withAlpha(Retro.INK, 0.88f), accent, warm)
-        val bw = trackR * 0.62f
-        val bh = trackR * 0.48f
-        val top = cy - bh * 0.18f
         if (warm > 0.01f) {
             lockGlow.color = Retro.withAlpha(accent, 0.16f * warm)
             c.drawCircle(cx, cy, trackR * 0.62f, lockGlow)
         }
+        lock.draw(c, cx, cy, trackR, u, Retro.blend(Retro.withAlpha(Retro.INK, 0.88f), accent, warm), Retro.BG)
+    }
+}
+
+/**
+ * A padlock: a rounded body with a keyhole cut in it, and the shackle over it. As it opens the
+ * shackle lifts and swings out on its right leg. The unlock dial draws one, and so does the list
+ * when it's pulled down to lock.
+ */
+class Padlock {
+    private val shackle = Path()
+    private val rf = RectF()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /** [r] sets the size (the dial's track radius), [open] how far the shackle is up (0 = shut), [hole] the keyhole's colour. */
+    fun draw(c: Canvas, cx: Float, cy: Float, r: Float, open: Float, color: Int, hole: Int) {
+        val bw = r * 0.62f
+        val bh = r * 0.48f
+        val top = cy - bh * 0.18f
         // The shackle: an arch whose legs go into the body.
         val lx = cx - bw * 0.3f
         val rx = cx + bw * 0.3f
-        val r = (rx - lx) / 2f
+        val half = (rx - lx) / 2f
         val legTop = top - bh * 0.42f
-        lockPaint.style = Paint.Style.STROKE
-        lockPaint.strokeWidth = trackR * 0.085f
-        lockPaint.strokeCap = Paint.Cap.ROUND
-        lockPaint.color = col
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = r * 0.085f
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = color
         shackle.reset()
         shackle.moveTo(lx, top + bh * 0.1f)
         shackle.lineTo(lx, legTop)
-        rf.set(lx, legTop - r, rx, legTop + r)
+        rf.set(lx, legTop - half, rx, legTop + half)
         shackle.arcTo(rf, 180f, 180f, false)
         shackle.lineTo(rx, top + bh * 0.1f)
         c.save()
-        c.translate(0f, -bh * 0.34f * u)
-        c.rotate(-24f * ((u - 0.35f) / 0.65f).coerceIn(0f, 1.2f), rx, top)
-        c.drawPath(shackle, lockPaint)
+        c.translate(0f, -bh * 0.34f * open)
+        c.rotate(-24f * ((open - 0.35f) / 0.65f).coerceIn(0f, 1.2f), rx, top)
+        c.drawPath(shackle, paint)
         c.restore()
         // The body, over the shackle's legs, with the keyhole cut out of it.
-        lockPaint.style = Paint.Style.FILL
+        paint.style = Paint.Style.FILL
         rf.set(cx - bw / 2f, top, cx + bw / 2f, top + bh)
-        c.drawRoundRect(rf, bh * 0.22f, bh * 0.22f, lockPaint)
-        lockPaint.color = Retro.BG
+        c.drawRoundRect(rf, bh * 0.22f, bh * 0.22f, paint)
+        paint.color = hole
         val k = bh * 0.13f
         val ky = top + bh * 0.42f
-        c.drawCircle(cx, ky, k, lockPaint)
+        c.drawCircle(cx, ky, k, paint)
         rf.set(cx - k * 0.42f, ky, cx + k * 0.42f, ky + bh * 0.3f)
-        c.drawRoundRect(rf, k * 0.3f, k * 0.3f, lockPaint)
+        c.drawRoundRect(rf, k * 0.3f, k * 0.3f, paint)
     }
 }

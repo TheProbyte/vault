@@ -34,7 +34,7 @@ fun centreIn(screen: View, v: View): android.graphics.PointF {
  * opens on its own if fingerprint unlock isn't set up, or the prompt can't be used).
  */
 @SuppressLint("ViewConstructor")
-class UnlockScreen(host: MainActivity) : Screen(host), DoorScreen {
+class UnlockScreen(host: MainActivity, private val gather: Boolean = false) : Screen(host), DoorScreen {
 
     private val d = resources.displayMetrics.density
     private val bio = Session.hasBio(context) && Keys.bioReady(context)
@@ -124,7 +124,8 @@ class UnlockScreen(host: MainActivity) : Screen(host), DoorScreen {
     override fun onShown() {
         if (shown) return
         shown = true
-        Motion.enter(listOf(title, dial, hint, usePassword), step = 50L)
+        // Locked from the list the whole screen gathers in at once (see MainActivity.closeInto).
+        if (!gather) Motion.enter(listOf(title, dial, hint, usePassword), step = 50L)
         val glow = Motion.settle(0f)
         glow.to(1f)
         lightRun = Motion.run(light, glow, { v -> light.level = v })

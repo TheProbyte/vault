@@ -339,7 +339,8 @@ class MainActivity : Activity() {
         if (!Session.unlocked && top !is DoorScreen) {
             undo.dismiss()
             hideKeyboard()
-            showStart()
+            if (lockingHere) closeInto(if (Session.exists(this)) UnlockScreen(this, gather = true) else LockScreen(this, LockScreen.Mode.CREATE))
+            else showStart()
             return
         }
         if (Session.unlocked && top is DoorScreen) {
@@ -406,6 +407,71 @@ class MainActivity : Activity() {
         stage.postDelayed(remove, 800)
     }
 
+
+    /** Set while the list locks itself (pulled down), so the lock screen comes in as the opening played backwards. */
+    private var lockingHere = false
+
+    /** Locks now, from inside Vault (the list pulled down past its padlock). */
+    fun lockNow() {
+        if (!Session.unlocked) return
+        lockingHere = true
+        try { Session.lock(this) } finally { lockingHere = false }
+    }
+
+    /**
+     * Locked from the list: the vault opening played backwards. The list sinks into a blur while the
+     * lock screen gathers in around its padlock, from a little too close.
+     */
+    private fun closeInto(door: Screen) {
+        val old = stack.toList()
+        for (s in old) still(s)
+        stack.clear()
+        stack.add(door)
+        stage.addView(door, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+        door.alpha = 0f
+        door.onShown()
+        val under = old.lastOrNull()
+        val d = resources.displayMetrics.density
+        var pivoted = false
+        var gone = false
+        val remove = {
+            if (!gone) {
+                gone = true
+                for (s in old) stage.removeView(s)
+                door.setRenderEffect(null)
+                door.alpha = 1f
+                door.scaleX = 1f
+                door.scaleY = 1f
+                // Anything the list drew on its way out is forgotten too.
+                AppIcons.forget()
+            }
+        }
+        android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 380
+            interpolator = DecelerateInterpolator(1.6f)
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                if (!pivoted && door.width > 0) {
+                    pivoted = true
+                    door.scaleX = 1f
+                    door.scaleY = 1f
+                    (door as? DoorScreen)?.lockCentre()?.let { p -> door.pivotX = p.x; door.pivotY = p.y }
+                }
+                door.alpha = f
+                val sc = 1.14f - 0.14f * f
+                door.scaleX = sc
+                door.scaleY = sc
+                val r = 16 * d * (1f - f)
+                door.setRenderEffect(if (r < 0.5f) null else android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP))
+                under?.let { s -> Motion.frost(s, f) }
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) = remove()
+            })
+            start()
+        }
+        stage.postDelayed(remove, 900)
+    }
 
     // ---- Screens moving: every one on a house spring, from wherever it is now ----
 

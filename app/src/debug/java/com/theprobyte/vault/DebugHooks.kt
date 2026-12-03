@@ -27,6 +27,9 @@ object DebugHooks {
             "list" -> list()
             // Scrolled to the middle, rows under the dock: its buttons bend them at their edges.
             "dock_glass" -> { val l = list(); l.postDelayed({ l.demoScroll(300) }, 600) }
+            // Pulled down past the top: the padlock part-way closed, and clicked shut (let go to lock).
+            "pull_mid" -> { val l = list(); l.postDelayed({ l.demoPull(0.6f) }, 700) }
+            "pull_lock" -> { val l = list(); l.postDelayed({ l.demoPull(1.15f) }, 700) }
             "list_ring" -> { val l = list(); l.postDelayed({ l.demoRing() }, 900) }
             "ring_hover" -> { val l = list(); l.postDelayed({ l.demoRing(hover = 1) }, 900) }
             "add_ring" -> { val l = list(); l.postDelayed({ l.demoAddRing() }, 900) }

@@ -33,7 +33,8 @@ import kotlin.math.abs
  * then Favorites and Recent (what you copied or filled last) at the end, right above the dock, with a
  * letter rail for long lists (its ★ jumps to Favorites and Recent). Tap a row for its details; swipe it right to copy the password or left for the
  * username; hold it and copies bloom out around your thumb. Hold + for a new card, note or the
- * generator. "Select" (in the hold ring) picks several items to move to a folder or Trash.
+ * generator. "Select" (in the hold ring) picks several items to move to a folder or Trash. Pull the
+ * list down past its top and a padlock closes: let go once it clicks and Vault locks.
  */
 /** The Show sheet's view of logins whose address can't be a website, and the orange words on their rows. */
 private const val NOT_WEB = "Not a website"
@@ -75,6 +76,8 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     /** While you scroll, the section you're in ("B", "Past 7 days") floats at the top; it fades once you stop. */
     private val section = SectionTag(context)
     private var sectionShown = false
+    /** Past the top of the list: pull down to lock. */
+    private val pullLock = PullLock(context)
     private val hideSection = Runnable {
         sectionShown = false
         section.animate().alpha(0f).translationY(-6 * d).setStartDelay(0).setDuration(280).start()
@@ -162,6 +165,8 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
             leftMargin = (18 * d).toInt(); topMargin = (10 * d).toInt()
         })
         page.scroll.setOnScrollChangeListener { _, _, y, _, _ -> scrolled(y) }
+        addView(pullLock, LayoutParams(Ui.MATCH, (pullLock.reach + 60 * d).toInt(), Gravity.TOP))
+        page.scroll.onPull = { over, let -> pulled(over, let) }
 
         // The letter rail along the right edge, in the lower part of the screen where a thumb reaches.
         addView(rail, LayoutParams((30 * d).toInt(), Ui.WRAP, Gravity.END or Gravity.BOTTOM))
@@ -253,6 +258,23 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         }
         removeCallbacks(hideSection)
         postDelayed(hideSection, 900)
+    }
+
+    /** Pulled past the top: the padlock closes as it comes down; let go once it has clicked shut and Vault locks. */
+    private fun pulled(over: Float, let: Boolean) {
+        if (selected.isNotEmpty() || ring != null || show != null) return
+        if (!let) pullLock.pulled(over)
+        else if (pullLock.armed) {
+            pullLock.spent = true
+            host.lockNow()
+        }
+    }
+
+    /** The padlock as if pulled down [k] of the way to locking (for screenshots). */
+    fun demoPull(k: Float) {
+        val over = pullLock.reach * k
+        page.scroll.getChildAt(0)?.translationY = over
+        pullLock.pulled(over)
     }
 
     private fun toBottom() = page.scroll.post { page.scroll.fullScroll(View.FOCUS_DOWN) }
@@ -1714,5 +1736,68 @@ class SectionTag(ctx: Context) : View(ctx) {
         glass.setBounds(0, 0, w.toInt(), height)
         glass.draw(c)
         c.drawText(label, w / 2f, height / 2f - (p.descent() + p.ascent()) / 2f, p)
+    }
+}
+
+/**
+ * Pulled down past the top of the list: a padlock comes down into the gap with its shackle up, and
+ * it closes as you pull. At [reach] it clicks shut and warms; let go then and Vault locks.
+ */
+class PullLock(ctx: Context) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val lock = Padlock()
+    private val words = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Fonts.body
+        textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 13f, resources.displayMetrics)
+        textAlign = Paint.Align.CENTER
+    }
+    private val clock = Motion.Clock()
+    /** 1 once it has clicked shut (it pops a little going there). */
+    private val shut = Motion.pop(0f)
+    private var pull = 0f
+    /** How far past the top it has to be pulled to lock. */
+    val reach = 84 * d
+    /** Shut: letting go now locks. */
+    var armed = false
+        private set
+    /** Let go to lock: the spring back that follows changes nothing. */
+    var spent = false
+
+    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+
+    fun pulled(over: Float) {
+        if (spent) return
+        pull = over
+        val now = over >= reach
+        if (now != armed) {
+            armed = now
+            Buzz.buzz(this, if (now) Buzz.Kind.TICK else Buzz.Kind.SOFT)
+            shut.to(if (now) 1f else 0f)
+            clock.rest()
+        }
+        invalidate()
+    }
+
+    override fun onDraw(c: Canvas) {
+        val moving = shut.step(clock.dt(), clock.nowMs)
+        // It comes in once the pull is clearly a pull, not the list's own little give.
+        val show = ((pull - 14 * d) / (reach * 0.4f)).coerceIn(0f, 1f)
+        if (show > 0f) {
+            val s = shut.value
+            val k = (pull / reach).coerceIn(0f, 1f)
+            val gap = pull + 40 * d
+            val cx = width / 2f
+            val cy = gap * 0.4f
+            val r = 30 * d * (0.86f + 0.14f * s)
+            val col = Retro.blend(Retro.withAlpha(Retro.INK, 0.72f), Retro.MUSTARD, s.coerceIn(0f, 1f))
+            lock.draw(c, cx, cy, r, (1f - k) * (1f - s.coerceIn(0f, 1f)), Retro.withAlpha(col, show), Retro.withAlpha(Retro.BG, show))
+            // "Pull to lock" gives way to "Let go to lock" as it clicks shut.
+            val ty = cy + r * 0.62f + 18 * d
+            words.color = Retro.withAlpha(Retro.DIM, show * (1f - s).coerceIn(0f, 1f))
+            if (s < 0.99f) c.drawText("Pull to lock", cx, ty, words)
+            words.color = Retro.withAlpha(Retro.MUSTARD, show * s.coerceIn(0f, 1f))
+            if (s > 0.01f) c.drawText("Let go to lock", cx, ty, words)
+        }
+        if (moving) postInvalidateOnAnimation() else clock.rest()
     }
 }
