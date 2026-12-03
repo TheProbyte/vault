@@ -41,6 +41,7 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
     private var spacing = baseSpacing
     private val angles = FloatArray(n)
     private val bloom = Array(n) { Motion.pop() }
+    // Reaching a bubble lifts it with a wobble; leaving lets it down without one (a bounce back would blink it).
     private val hover = Array(n) { Motion.hover() }
     private val landAt = LongArray(n)
     private val clock = Motion.Clock()
@@ -163,12 +164,12 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
     private fun setHot(i: Int) {
         if (i == hot) return
         val now = System.nanoTime() / 1_000_000
-        if (hot >= 0) hover[hot].to(0f)
+        if (hot >= 0) hover[hot] = Motion.leave(hover[hot].value).also { it.to(0f) }
         hot = i
         armStart = now
         armedDone = false
         if (i >= 0) {
-            hover[i].to(1f)
+            hover[i] = Motion.hover(hover[i].value).also { it.to(1f) }
             landAt[i] = now
             Buzz.buzz(this, Buzz.Kind.TICK)
         }
@@ -245,7 +246,7 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
     fun close() {
         if (closing) return
         closing = true
-        for (i in 0 until n) { bloom[i] = Motion.leave(bloom[i].value).also { it.to(0f) }; hover[i].to(0f) }
+        for (i in 0 until n) { bloom[i] = Motion.leave(bloom[i].value).also { it.to(0f) }; hover[i] = Motion.leave(hover[i].value).also { it.to(0f) } }
         clock.rest()
         invalidate()
         onClosed()
