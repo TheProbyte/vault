@@ -90,7 +90,8 @@ object SettingsUi {
     fun tile(ctx: Context, glyph: Glyphs.G, color: Int, name: String, blurb: String, onClick: (View) -> Unit): View {
         val d = ctx.resources.displayMetrics.density
         val t = Ui.vbox(ctx)
-        t.background = Glass(24 * d, d)
+        // Lit softly from inside, in its icon's colour, from where the icon sits.
+        t.background = Glass(24 * d, d).apply { glow = color; glowX = 31 * d; glowY = 31 * d }
         t.setPadding((16 * d).toInt(), (16 * d).toInt(), (14 * d).toInt(), (14 * d).toInt())
         t.minimumHeight = (132 * d).toInt()
         t.addView(GlyphView(ctx, glyph, color), LinearLayout.LayoutParams((30 * d).toInt(), (30 * d).toInt()))
@@ -103,10 +104,11 @@ object SettingsUi {
     }
 
     /** A status card at the top of Settings: something big to read ([big]), then what it is and how it's going. */
-    fun card(ctx: Context, big: View, name: String, blurb: String, onClick: (View) -> Unit): View {
+    fun card(ctx: Context, big: View, name: String, blurb: String, glow: Int? = null, onClick: (View) -> Unit): View {
         val d = ctx.resources.displayMetrics.density
         val t = Ui.vbox(ctx)
-        t.background = Glass(24 * d, d, null, Glass.Depth.FLOAT)
+        // With [glow], lit from behind the big number in its colour.
+        t.background = Glass(24 * d, d, null, Glass.Depth.FLOAT).apply { this.glow = glow; glowX = 38 * d; glowY = 36 * d }
         t.setPadding((16 * d).toInt(), (12 * d).toInt(), (14 * d).toInt(), (14 * d).toInt())
         t.addView(big)
         t.addView(Ui.text(ctx, name, 14f, Fonts.bodyMedium, Retro.INK).apply { isSingleLine = true })
@@ -200,7 +202,7 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
         // It counts up as Settings opens.
         score.post { Motion.count(score, (health.score - 30).coerceAtLeast(0), health.score) }
         cards.addView(SettingsUi.card(context, score, "Password health",
-            if (health.toLookAt == 0) "All good" else "${health.toLookAt} to look at") { host.push(HealthScreen(host)) },
+            if (health.toLookAt == 0) "All good" else "${health.toLookAt} to look at", Retro.strengthColor(health.score / 100f)) { host.push(HealthScreen(host)) },
             LinearLayout.LayoutParams(0, Ui.MATCH, 1f).apply { rightMargin = (10 * d).toInt() })
         val ver = Ui.text(context, BuildInfo.version(context), 22f, Fonts.display, Retro.INK).apply { setPadding(0, (8 * d).toInt(), 0, (6 * d).toInt()) }
         val kept = Bloom.state(context).let { it == Bloom.State.ON || it == Bloom.State.READY }

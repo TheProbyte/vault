@@ -329,9 +329,18 @@ class Glass(private val radius: Float, private val density: Float, fill: Int? = 
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = density }
     private val glint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.3f * density }
     private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val light = Paint(Paint.ANTI_ALIAS_FLAG)
     private var builtTop = Int.MIN_VALUE
     private var builtH = -1
+    private var builtLeft = Int.MIN_VALUE
+    private var builtW = -1
     private var fixedRim: Int? = null
+    /** A soft light inside the glass in this colour (a Settings tile's, from its icon), around [glowX], [glowY]. */
+    var glow: Int? = null
+        set(v) { field = v; builtH = -1; invalidateSelf() }
+    /** Where the light sits, in pixels from the top left. */
+    var glowX = 0f
+    var glowY = 0f
     private val r = RectF()
     /** For sheets along the bottom: only the top corners are round. */
     var flatBottom = false
@@ -363,8 +372,16 @@ class Glass(private val radius: Float, private val density: Float, fill: Int? = 
                     intArrayOf(Retro.withAlpha(Color.WHITE, if (strong) 0.20f else 0.12f), clear), null, Shader.TileMode.CLAMP)
             }
         }
+        val g = glow
+        light.shader = if (g == null) null else {
+            val reach = maxOf(bounds.width(), bounds.height()).toFloat() * 0.95f
+            android.graphics.RadialGradient(bounds.left + glowX, top + glowY, reach.coerceAtLeast(1f),
+                intArrayOf(Retro.withAlpha(g, 0.22f), Retro.withAlpha(g, 0.08f), clear), floatArrayOf(0f, 0.42f, 1f), Shader.TileMode.CLAMP)
+        }
         builtTop = bounds.top
         builtH = bounds.height()
+        builtLeft = bounds.left
+        builtW = bounds.width()
     }
 
     override fun draw(c: Canvas) {
@@ -372,8 +389,9 @@ class Glass(private val radius: Float, private val density: Float, fill: Int? = 
         r.inset(density / 2f, density / 2f)
         val rr = if (flatBottom) radius else minOf(radius, r.height() / 2f)
         if (flatBottom) r.bottom += rr
-        if (builtTop != bounds.top || builtH != bounds.height()) build()
+        if (builtTop != bounds.top || builtH != bounds.height() || builtLeft != bounds.left || builtW != bounds.width()) build()
         c.drawRoundRect(r, rr, rr, bg)
+        if (glow != null) c.drawRoundRect(r, rr, rr, light)
         c.drawRoundRect(r, rr, rr, grain)
         if (depth == Depth.WELL) c.drawRoundRect(r, rr, rr, shade)
         c.drawRoundRect(r, rr, rr, rim)
