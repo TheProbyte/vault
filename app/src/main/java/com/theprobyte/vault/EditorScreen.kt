@@ -197,6 +197,9 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         translationX = lean
     }
 
+    /** Made ahead, then swiped up: it waits under your thumb instead of opening by itself. */
+    fun hold() { if (!drawnYet) holding = true }
+
     /** Swiped up from the item page: it turns [k] of the way (0 to 1), right under your thumb. */
     fun follow(k: Float) {
         followed = k

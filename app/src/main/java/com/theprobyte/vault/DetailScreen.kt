@@ -67,6 +67,10 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     /** Swiping up: the editor grows out of this page under your thumb. */
     private var raising: EditorScreen? = null
     private var raisingNow = false
+    /** The editor, made ahead while nothing else is happening, so swiping up or Edit never waits for it. */
+    private var ready: EditorScreen? = null
+    private var readyFor = Long.MIN_VALUE
+    private var readying = false
     private var vt: android.view.VelocityTracker? = null
 
     init {
@@ -261,6 +265,34 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
             if (!animate) frame()
         } else if (animate) Motion.enter(parts.reversed(), step = 28L)
         if (animate) page.scroll.post { page.scroll.fullScroll(View.FOCUS_DOWN) }
+        ready = null
+        // Once it has settled (a glass page, once it has flown in), the editor is made ahead.
+        if (!glass || !animate) readyLater()
+    }
+
+    /** Makes the editor ahead, the next time the phone has nothing else to do. */
+    private fun readyLater() {
+        if (readying) return
+        readying = true
+        postDelayed({
+            android.os.Looper.myQueue().addIdleHandler {
+                readying = false
+                makeReady()
+                false
+            }
+        }, 250)
+    }
+
+    private fun makeReady() {
+        val item = item() ?: return
+        if (leaving || !isAttachedToWindow || host.top() !== this || width == 0) return
+        if (ready != null && readyFor == item.updated) return
+        val ed = EditorScreen(host, id, item.kind, grow = dockRect())
+        // Measured and laid out now too, at this screen's size, so its first frame has less to do.
+        ed.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+        ed.layout(0, 0, width, height)
+        ready = ed
+        readyFor = item.updated
     }
 
     // ---- Glass: in from the row, and back into it ----
@@ -362,7 +394,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         presence.snap(0f)
         frame()
         presence.to(1f)
-        runPresence()
+        runPresence { readyLater() }
     }
 
     override fun leave(done: () -> Unit) {
@@ -425,8 +457,13 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
 
     /** Edit grows the frosted dock up into the editor, over this page ([held]: under your thumb, as you swipe up). */
     private fun edit(held: Boolean = false): EditorScreen? {
-        val kind = Session.data?.byId(id)?.kind ?: return null
-        return EditorScreen(host, id, kind, grow = dockRect(), held = held).also { host.push(it) }
+        val item = Session.data?.byId(id) ?: return null
+        val made = ready?.takeIf { readyFor == item.updated && it.parent == null }
+        ready = null
+        val ed = made ?: EditorScreen(host, id, item.kind, grow = dockRect(), held = held)
+        if (held) ed.hold()
+        host.push(ed)
+        return ed
     }
 
     /** For the screenshots: Edit, as if the pencil were tapped. */
