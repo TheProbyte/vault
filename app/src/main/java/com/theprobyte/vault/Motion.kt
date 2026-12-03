@@ -22,6 +22,27 @@ object Motion {
     fun arrive(v: Float = 0f) = Spring(v, 430f, 0.52f)
     /** Text changing: no overshoot. */
     fun text(v: Float = 0f) = Spring(v, 260f, 1f)
+    /** A sheet rising into place: quick, with only a breath of overshoot. */
+    fun sheet(v: Float = 0f) = Spring(v, 340f, 0.84f)
+
+    /** A spring being run frame by frame on a view; [cancel] stops it where it is. */
+    class Runner { var cancelled = false; fun cancel() { cancelled = true } }
+
+    /** Moves [s] toward its target every frame, handing each value to [frame], then [done] once it settles. */
+    fun run(v: View, s: Spring, frame: (Float) -> Unit, done: () -> Unit = {}): Runner {
+        val r = Runner()
+        val clock = Clock()
+        val tick = object : Runnable {
+            override fun run() {
+                if (r.cancelled) return
+                val moving = s.step(clock.dt(), clock.nowMs)
+                frame(s.value)
+                if (moving) v.postOnAnimation(this) else done()
+            }
+        }
+        v.postOnAnimation(tick)
+        return r
+    }
 
     /** Frame timing for Canvas views: seconds since the last frame, kept sane after a pause. */
     class Clock {

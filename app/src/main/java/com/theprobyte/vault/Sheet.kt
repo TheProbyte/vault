@@ -94,8 +94,9 @@ private class DockFade(private val fade: Float) : android.graphics.drawable.Draw
 }
 
 /**
- * A sheet that slides up from the bottom, like Bloom's picker: a handle at the top, a dark scrim
- * behind. Pull it down to close (past 100dp, or flicked), otherwise it springs back.
+ * A sheet that rises from the bottom on a spring, like Bloom's picker: a handle at the top, and the
+ * screen behind it softly blurred and dimmed, so the sheet reads as a pane of frosted glass. Pull it
+ * down to close (past 100dp, or flicked), otherwise it springs back.
  */
 @SuppressLint("ViewConstructor")
 open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLayout(ctx) {
@@ -104,13 +105,18 @@ open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLay
     val body = Ui.vbox(ctx)
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
     private var closing = false
+    /** How far up the panel is: 0 = below the screen, 1 = in place. */
+    private val rise = Motion.sheet(0f)
+    private var riser: Motion.Runner? = null
+    private var travel = 600 * d
+    private var behind: List<View> = emptyList()
 
     init {
-        setBackgroundColor(Retro.withAlpha(Retro.BG, 0.6f))
+        setBackgroundColor(Retro.withAlpha(Retro.BG, 0.42f))
         isClickable = true
         setOnClickListener { close() }
         panel.isClickable = true
-        panel.background = Glass(28 * d, d).apply { flatBottom = true }
+        panel.background = Glass(28 * d, d, Retro.withAlpha(Retro.SHEET, 0.86f)).apply { flatBottom = true }
         panel.setPadding((20 * d).toInt(), (10 * d).toInt(), (20 * d).toInt(), (20 * d).toInt())
         val handle = View(ctx)
         handle.background = GradientDrawable().apply { cornerRadius = 2 * d; setColor(Retro.withAlpha(Retro.INK, 0.25f)) }
@@ -125,15 +131,48 @@ open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLay
         alpha = 0f
         animate().alpha(1f).setDuration(200).setStartDelay(0).start()
         panel.translationY = 600 * d
-        panel.animate().translationY(0f).setDuration(360).setStartDelay(0).setInterpolator(DecelerateInterpolator(2.4f)).start()
+        rise.snap(0f)
+        springUp()
+        blurBehind(true)
+    }
+
+    /** Up into place on the sheet spring, from wherever the panel is now. */
+    private fun springUp() {
+        riser?.cancel()
+        travel = maxOf(panel.height.toFloat(), 600 * d)
+        rise.snap((1f - panel.translationY / travel).coerceIn(0f, 1f))
+        rise.to(1f)
+        riser = Motion.run(panel, rise, { v -> panel.translationY = (1f - v) * travel })
     }
 
     fun close() {
         if (closing) return
         closing = true
+        riser?.cancel()
         onClosed()
+        blurBehind(false)
         panel.animate().translationY(panel.height.toFloat() + 40 * d).setDuration(240).setStartDelay(0).start()
         animate().alpha(0f).setDuration(240).setStartDelay(0).withEndAction { (parent as? ViewGroup)?.removeView(this) }.start()
+    }
+
+    /** The screen under the sheet goes soft as it rises, and sharp again as it leaves. */
+    private fun blurBehind(on: Boolean) {
+        val p = parent as? ViewGroup ?: return
+        if (on) behind = (0 until p.childCount).map { p.getChildAt(it) }.filter { it !== this && it !is Sheet && it.visibility == View.VISIBLE }
+        val views = behind
+        if (views.isEmpty()) return
+        val a = android.animation.ValueAnimator.ofFloat(if (on) 0f else 1f, if (on) 1f else 0f)
+        a.duration = if (on) 320L else 220L
+        a.interpolator = DecelerateInterpolator(1.6f)
+        a.addUpdateListener {
+            val r = 14f * d * (it.animatedValue as Float)
+            val fx = if (r < 0.5f) null else android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP)
+            for (v in views) v.setRenderEffect(fx)
+        }
+        if (!on) a.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) { for (v in views) v.setRenderEffect(null) }
+        })
+        a.start()
     }
 
     // ---- Pull down to close ----
@@ -176,6 +215,7 @@ open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLay
         vt?.addMovement(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
+                riser?.cancel()
                 val dy = (e.rawY - downY).coerceAtLeast(0f)
                 panel.translationY = dy
                 background?.alpha = (255 * (1f - dy / (panel.height.coerceAtLeast(1)))).toInt().coerceIn(0, 255)
@@ -187,7 +227,7 @@ open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLay
                 dragging = false
                 if (panel.translationY > 100 * d || v > 900) close()
                 else {
-                    panel.animate().translationY(0f).setDuration(220).setStartDelay(0).setInterpolator(DecelerateInterpolator(2f)).start()
+                    springUp()
                     background?.alpha = 255
                 }
             }
