@@ -55,6 +55,8 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     private val normalDock = Ui.vbox(context)
     private val selectDock = Ui.hbox(context)
     private val selectCount = Ui.text(context, "", 15f, Fonts.bodyMedium)
+    /** Under the count while selecting: picks everything showing (or nothing, once all are picked). */
+    private val pickAll = Ui.text(context, "", 13f, Fonts.bodyMedium, Retro.MUSTARD)
     private var shown = "All"
     private var sort = VaultApp.prefs(host).listSort.coerceIn(0, ListOrder.CHOICES.size - 1)
     /** Logins with an address that can't be a website (worked out once per change to the vault). */
@@ -124,7 +126,14 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
 
         // The dock while selecting: how many, move, Trash.
         selectDock.addView(RoundButton(context, Glyphs.G.CLOSE) { endSelect() })
-        selectDock.addView(selectCount, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (12 * d).toInt(); rightMargin = (12 * d).toInt() })
+        val counts = Ui.vbox(context)
+        counts.addView(selectCount)
+        pickAll.setPadding(0, (2 * d).toInt(), 0, (2 * d).toInt())
+        pickAll.isClickable = true
+        Ui.pressable(pickAll, 0.94f)
+        pickAll.setOnClickListener { Buzz.buzz(it, Buzz.Kind.SOFT); pickAllShowing() }
+        counts.addView(pickAll)
+        selectDock.addView(counts, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (12 * d).toInt(); rightMargin = (12 * d).toInt() })
         selectDock.addView(Ui.button(context, "Move", filled = true) { moveSelected() }.apply { minHeight = (52 * d).toInt() },
             LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = (10 * d).toInt() })
         selectDock.addView(HoldPill(context, "Trash", Retro.BRICK, 600L, { host.note("Hold to move them to Trash") }) { trashSelected() },
@@ -455,8 +464,18 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
 
     private fun updateSelect() {
         selectCount.text = "${selected.size} picked"
+        val showing = rows.items().map { it.id }
+        pickAll.text = if (showing.isNotEmpty() && selected.containsAll(showing)) "Pick none" else "Pick all ${showing.size}"
         rows.selected = selected
         rows.invalidate()
+    }
+
+    /** "Pick all 12": everything the list is showing now (this view, this search), or back to none. */
+    private fun pickAllShowing() {
+        val showing = rows.items().map { it.id }
+        if (selected.containsAll(showing)) { endSelect(); return }
+        selected.addAll(showing)
+        updateSelect()
     }
 
     private fun endSelect() {
@@ -828,6 +847,14 @@ class RowsView(ctx: Context) : View(ctx) {
 
     var icon: (Item) -> android.graphics.drawable.Drawable? = { null }
     var selected: Set<String> = emptySet()
+    /** How far each picked tile has turned into its check (0 = the picture, 1 = the check), as springs. */
+    private val picks = HashMap<String, Spring>()
+    private val checkPath = Path()
+    private val checkPart = Path()
+    private val checkMeasure = android.graphics.PathMeasure()
+    private val checkInk = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
     /** Items whose address can't be a website: their second line starts with an orange "Not a website". */
     var flagged: Set<String> = emptySet()
     private val warnPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textSize = 13.5f * d; color = Retro.ORANGE }
@@ -863,6 +890,9 @@ class RowsView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
+    /** The items showing now, each once (Favorites and Recent repeat some). */
+    fun items(): List<Item> = entries.mapNotNull { it.item }.distinctBy { it.id }
+
     /** Where a letter's header starts, or -1. */
     fun topOf(letter: String): Int {
         for ((i, e) in entries.withIndex()) if (e.header == letter) return tops[i]
@@ -896,7 +926,16 @@ class RowsView(ctx: Context) : View(ctx) {
         if (!c.getClipBounds(clip)) return
         if (cachedWidth != width) { cachedWidth = width; names.fill(null); subs.fill(null) }
         val dt = clock.dt()
-        val moving = spring.step(dt, clock.nowMs)
+        var moving = spring.step(dt, clock.nowMs)
+        // Picked tiles turn into checks, unpicked ones turn back; each on its own spring.
+        for (id in selected) picks.getOrPut(id) { Motion.arrive(0f) }
+        val done = ArrayList<String>()
+        for ((id, s) in picks) {
+            s.to(if (id in selected) 1f else 0f)
+            if (s.step(dt, clock.nowMs)) moving = true
+            else if (s.value == 0f) done.add(id)
+        }
+        for (id in done) picks.remove(id)
         val start = indexAt(clip.top.toFloat()).coerceAtLeast(0)
         val last = indexAt(clip.bottom.toFloat()).coerceAtLeast(start)
         val sinceCascade = clock.nowMs - cascadeAt
@@ -942,17 +981,8 @@ class RowsView(ctx: Context) : View(ctx) {
         val tile = 44 * d
         val ty = top + (rowH - tile) / 2
         rf.set(6 * d, ty, 6 * d + tile, ty + tile)
-        if (selected.isNotEmpty()) {
-            val on = it.id in selected
-            tilePaint.color = if (on) Retro.MUSTARD else Retro.CHIP
-            c.drawRoundRect(rf, 13 * d, 13 * d, tilePaint)
-            tileRim.color = if (on) Retro.MUSTARD else Retro.withAlpha(Retro.INK, 0.3f)
-            c.drawRoundRect(rf, 13 * d, 13 * d, tileRim)
-            if (on) {
-                swipeInk.color = Retro.BG; swipeInk.strokeWidth = 2.4f * d
-                Glyphs.draw(c, Glyphs.G.CHECK, rf.centerX(), rf.centerY(), 22 * d, swipeInk)
-            }
-        } else TileArt.draw(c, rf, it, icon(it), d)
+        val k = picks[it.id]?.value ?: 0f
+        if (k <= 0.001f) TileArt.draw(c, rf, it, icon(it), d) else drawPicked(c, it, k)
         val tx = rf.right + 14 * d
         val avail = width - tx - 24 * d
         val name = names[i] ?: TextUtils.ellipsize(it.name.ifEmpty { "Untitled" }, namePaint, avail, TextUtils.TruncateAt.END).also { n -> names[i] = n }
@@ -968,6 +998,44 @@ class RowsView(ctx: Context) : View(ctx) {
             c.drawText(sub, 0, sub.length, tx + warnW, top + rowH / 2f + 17 * d, subPaint)
         }
         if (it.favorite) Glyphs.draw(c, Glyphs.G.STAR_FILLED, width - 12 * d, top + rowH / 2f, 12 * d, starPaint)
+    }
+
+    /**
+     * A tile part-way to picked ([k] 0 to 1): its picture shrinks a little and fades as the mustard
+     * tile grows in over it, then the check draws itself in one stroke. Unpicking plays it backwards.
+     */
+    private fun drawPicked(c: Canvas, it: Item, k: Float) {
+        val cx = rf.centerX()
+        val cy = rf.centerY()
+        val f = k.coerceIn(0f, 1f)
+        if (f < 1f) {
+            c.saveLayerAlpha(rf.left - 2 * d, rf.top - 2 * d, rf.right + 2 * d, rf.bottom + 2 * d, (255 * (1f - f)).toInt())
+            c.scale(1f - 0.14f * f, 1f - 0.14f * f, cx, cy)
+            TileArt.draw(c, rf, it, icon(it), d)
+            c.restore()
+        }
+        // The check tile springs in from a little smaller (it may overshoot a touch, then settle).
+        val s = 0.72f + 0.28f * k
+        c.save()
+        c.scale(s, s, cx, cy)
+        tilePaint.color = Retro.withAlpha(Retro.MUSTARD, f)
+        val radius = rf.width() * 0.295f
+        c.drawRoundRect(rf, radius, radius, tilePaint)
+        val p = ((f - 0.3f) / 0.7f).coerceIn(0f, 1f)
+        if (p > 0f) {
+            val w = rf.width()
+            checkPath.reset()
+            checkPath.moveTo(rf.left + w * 0.29f, rf.top + w * 0.52f)
+            checkPath.lineTo(rf.left + w * 0.44f, rf.top + w * 0.66f)
+            checkPath.lineTo(rf.left + w * 0.72f, rf.top + w * 0.37f)
+            checkMeasure.setPath(checkPath, false)
+            checkPart.reset()
+            checkMeasure.getSegment(0f, checkMeasure.length * p, checkPart, true)
+            checkInk.color = Retro.BG
+            checkInk.strokeWidth = 2.6f * d
+            c.drawPath(checkPart, checkInk)
+        }
+        c.restore()
     }
 
     /** What's behind a row as it's swiped: what letting go will copy, lit up once it counts. */
