@@ -21,12 +21,13 @@ import android.widget.TextView
  * new item the kind (login, card, note) is picked in the dock too. The password's dice open the
  * generator. Leaving without saving can be undone.
  *
- * Opened from an item page ([grow] is that page's dock), it doesn't cover the page: it becomes it. In
- * the same places, over the same blurred list and the same glow, the values gain the line you type on,
- * and what the page didn't show (empty fields, Add website, Add field) grows open. Leaving folds it
- * back into the item page. Opened from the list (the ring's Edit, or +), it rises in the same way over
- * the list, which frosts behind it. Growing open is only moving and clipping, never a layout pass
- * ([Growing], [restackAll]), so it stays smooth.
+ * Opened from an item page ([grow] is that page's dock), it doesn't cover the page: it becomes it. It
+ * comes up whole, never stretched or cut: from where the page's tile and name are, it rises into place
+ * over the same blurred list and the same glow as the page fades, the values gain the line you type
+ * on, and what the page didn't show (empty fields, Add website, Add field) fades in a beat later.
+ * Leaving takes it back down into the item page. Opened from the list (the ring's Edit, or +), it
+ * rises in the same way over the list, which frosts behind it. Rows you add or remove later open and
+ * shut by moving and clipping, never a layout pass ([Growing], [restackAll]).
  */
 @SuppressLint("ViewConstructor")
 class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind, private val restored: Item? = null,
@@ -39,7 +40,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     // +, Health) it rises in place over the screen below, which frosts behind it, the same blurred look.
     override val glass: Boolean get() = true
     override val way: Way get() = Way.RISE
-    private var opening = Motion.sheet(0f)
+    private var opening = Motion.settle(0f)
     private var openRun: Motion.Runner? = null
     private var pullRun: Motion.Runner? = null
     private var pull = 0f
@@ -68,7 +69,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private var sheet: Sheet? = null
     /** The rows you type in, for their lines to draw in as it opens. */
     private val rows = ArrayList<EditRow>()
-    /** What the item page didn't show, which grows open as it turns into the editor. */
+    /** What the item page didn't show, which fades in a beat after the rest as it turns into the editor. */
     private val growing = ArrayList<Growing>()
     private var lines = 1f
     /** How far the page sits below where it belongs, at the start: where the item page had its header. */
@@ -191,8 +192,8 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
 
     private fun smooth(x: Float): Float { val k = x.coerceIn(0f, 1f); return k * k * (3f - 2f * k) }
 
-    /** How open what the item page didn't show is, for how far it has turned into the editor. */
-    private fun growK(): Float = smooth((opening.value - 0.1f) / 0.6f)
+    /** How much what the item page didn't show has faded in, for how far it has turned into the editor. */
+    private fun freshK(): Float = smooth((opening.value - 0.3f) / 0.5f)
 
     /** Puts everything where it is for how far it has turned, and how far a back gesture pulls it. */
     private fun frame() {
@@ -211,9 +212,9 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
             // Over the list (or Health): it frosts as this comes up, and clears as it goes.
             under?.let { Motion.frost(it, q * (1f - 0.55f * pull)) }
         }
-        // What the item page didn't have grows open, and the lines you type on draw in.
-        val g = growK()
-        for (v in growing) v.open = g
+        // What the item page didn't have fades in, whole and in its place, and the lines you type on draw in.
+        val g = freshK()
+        for (v in growing) v.alpha = g
         lines = smooth((q - 0.2f) / 0.6f)
         for (r in rows) r.k = lines
         // A back gesture: it shrinks a little toward the dock and leans with your thumb.
@@ -244,7 +245,8 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         if (leaving) return
         if (!open) { if (host.top() === this) host.pop(); return }
         openRun?.cancel()
-        opening = Motion.sheet(0f)
+        // The rest of the way without overshooting: it settles into place.
+        opening = Motion.settle(0f)
         opening.snap(followed, speed.coerceIn(-8f, 8f))
         opening.to(1f)
         openRun = Motion.run(this, opening, { frame() })
@@ -300,7 +302,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     }
 
     private fun sinkBack() {
-        opening = Motion.sheet(opening.value)
+        opening = Motion.settle(opening.value)
         opening.to(1f)
         openRun = Motion.run(this, opening, { frame() })
     }
@@ -393,9 +395,9 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         favChip.textSize = 13.5f
     }
 
-    /** Marks [v] as something the item page didn't show, so it grows open with the editor. */
+    /** Marks [v] as something the item page didn't show, so it fades in a beat after the rest of the editor. */
     private fun <T : Growing> fresh(v: T, isNew: Boolean = true): T {
-        if (isNew) { v.open = growK(); growing.add(v) }
+        if (isNew) { v.alpha = freshK(); growing.add(v) }
         return v
     }
 
