@@ -43,8 +43,20 @@ class FoldersScreen(host: MainActivity) : Screen(host) {
             col.addView(Ui.text(context, "No folders yet. Pick one when adding or editing an item, or hold items in the list and Move them.", 15f, Fonts.body, Retro.DIM), Ui.lp(bottom = (12 * d).toInt()))
             return
         }
-        val rows = fs.map { (f, n) -> SettingsUi.link(context, f, if (n == 1) "1 item" else "$n items") { edit(f) } }
+        val live = Session.data?.live().orEmpty()
+        val stacks = ArrayList<FolderStack>()
+        val rows = fs.map { (f, n) ->
+            SettingsUi.link(context, f, if (n == 1) "1 item" else "$n items") { edit(f) }.also { r ->
+                // Its first 3 tiles, fanned like a little stack of cards.
+                val inside = live.filter { it.folder == f }.sortedBy { it.name.lowercase() }.take(3)
+                val stack = FolderStack(context, inside)
+                stacks.add(stack)
+                r.addView(stack, 0, LinearLayout.LayoutParams((62 * d).toInt(), (50 * d).toInt()).apply { rightMargin = (12 * d).toInt() })
+            }
+        }
         col.addView(SettingsUi.group(context, rows), Ui.lp())
+        // They fan out one after another as the page comes in.
+        for ((i, s) in stacks.withIndex()) s.fan(i * 40L)
     }
 
     private fun edit(folder: String) {
@@ -83,5 +95,63 @@ class FoldersScreen(host: MainActivity) : Screen(host) {
         sheet.body.addView(row, Ui.lp())
         addView(sheet, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
         sheet.open()
+    }
+}
+
+/**
+ * A folder's first tiles (up to 3), fanned like cards: the first in front and upright, the next two
+ * leaning out behind it. An empty folder shows one faint, empty card.
+ */
+@SuppressLint("ViewConstructor")
+class FolderStack(ctx: android.content.Context, private val items: List<Item>) : android.view.View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val r = android.graphics.RectF()
+    private val gap = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val empty = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val open = Motion.pop(0f)
+    private var run: Motion.Runner? = null
+
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        if (!Motion.on) open.snap(1f)
+    }
+
+    /** Spreads the cards out from one pile, after [delayMs]. */
+    fun fan(delayMs: Long) {
+        if (!Motion.on) { open.snap(1f); invalidate(); return }
+        run?.cancel()
+        open.to(1f, delayMs, System.nanoTime() / 1_000_000)
+        run = Motion.run(this, open, { invalidate() })
+    }
+
+    override fun onDetachedFromWindow() { run?.cancel(); super.onDetachedFromWindow() }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val s = 36 * d
+        val cx = width / 2f
+        val cy = height / 2f
+        val k = open.value
+        val radius = IconShape.radius(s)
+        if (items.isEmpty()) {
+            r.set(cx - s / 2f, cy - s / 2f, cx + s / 2f, cy + s / 2f)
+            empty.color = Retro.withAlpha(Retro.INK, 0.07f)
+            c.drawRoundRect(r, radius, radius, empty)
+            return
+        }
+        gap.color = Retro.SHEET
+        // Back to front: the third leans right, the second left, the first sits upright on top.
+        for (i in items.indices.reversed()) {
+            val lean = when (i) { 1 -> -1f; 2 -> 1f; else -> 0f }
+            c.save()
+            c.translate(cx + lean * 11 * d * k, cy + (if (i == 0) 0f else 2 * d) * k)
+            c.rotate(lean * 13f * k)
+            val sc = 1f - (if (i == 0) 0f else 0.1f)
+            r.set(-s / 2f * sc, -s / 2f * sc, s / 2f * sc, s / 2f * sc)
+            // A thin edge of the panel's colour round each card, so the ones behind read as behind.
+            val e = 1.6f * d
+            c.drawRoundRect(r.left - e, r.top - e, r.right + e, r.bottom + e, radius * sc + e, radius * sc + e, gap)
+            TileArt.draw(c, r, items[i], AppIcons.forItem(context, items[i], this), d)
+            c.restore()
+        }
     }
 }
