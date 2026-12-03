@@ -171,6 +171,11 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
                     else -> field(if (problem != null) "Address · not a website" else "Address", u.value, sensitive = false, note = problem)
                 })
             }
+            // No website yet, but one was found on the phone: say where from, and add it with a tap.
+            SiteHints.forItem(context, it)?.let { h ->
+                row(field("Website · found on this phone", h.site, sensitive = false, copy = false, note = h.why, noteColor = Retro.DIM,
+                    extra = Ui.link(context, "Add", Retro.MUSTARD) { SiteHints.add(host, listOf(h)) }))
+            }
         }
         it.card?.let { c ->
             if (c.holder.isNotEmpty()) row(field("Cardholder", c.holder, sensitive = false))
@@ -620,7 +625,8 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     private fun divider() = View(context).apply { setBackgroundColor(Retro.withAlpha(Retro.INK, 0.07f)) }
 
     /** One field in a pane: its caption, the value under it (and a note), something on the right. */
-    private fun rowView(caption: String, content: View, extra: View? = null, note: String? = null, h: Int = Ui.WRAP): Pair<LinearLayout, TextView> {
+    private fun rowView(caption: String, content: View, extra: View? = null, note: String? = null, h: Int = Ui.WRAP,
+                        noteColor: Int = Retro.ORANGE): Pair<LinearLayout, TextView> {
         val r = Ui.hbox(context)
         r.setPadding((18 * d).toInt(), (11 * d).toInt(), (10 * d).toInt(), (11 * d).toInt())
         r.minimumHeight = (62 * d).toInt()
@@ -628,7 +634,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         val cap = Ui.label(context, caption)
         words.addView(cap)
         words.addView(content, Ui.lp(h = h, top = (2 * d).toInt()))
-        if (note != null) words.addView(Ui.text(context, note, 13f, Fonts.body, Retro.ORANGE), Ui.lp(top = (4 * d).toInt()))
+        if (note != null) words.addView(Ui.text(context, note, 13f, Fonts.body, noteColor), Ui.lp(top = (4 * d).toInt()))
         r.addView(words, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
         if (extra != null) { Ui.detach(extra); r.addView(extra) }
         // Pressing a row lights it softly (the pane keeps the light inside its corners).
@@ -658,10 +664,10 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     }
 
     private fun field(caption: String, value: String, sensitive: Boolean = true, copy: Boolean = true, multiline: Boolean = false,
-                      extra: View? = null, note: String? = null): View {
+                      extra: View? = null, note: String? = null, noteColor: Int = Retro.ORANGE): View {
         val t = Ui.text(context, value, 16.5f, Fonts.body)
         if (!multiline) { t.isSingleLine = true; t.ellipsize = android.text.TextUtils.TruncateAt.END }
-        val (r, cap) = rowView(caption, t, extra, note)
+        val (r, cap) = rowView(caption, t, extra, note, noteColor = noteColor)
         if (copy) {
             r.isClickable = true
             r.setOnClickListener { v ->

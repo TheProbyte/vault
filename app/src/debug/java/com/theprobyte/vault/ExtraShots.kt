@@ -6,6 +6,8 @@ object ExtraShots {
         fun list(): ListScreen { if (!Session.demo) Session.openDemo(a); val l = ListScreen(a); a.replaceAll(l); return l }
         when (shot) {
             "health" -> { list(); a.push(HealthScreen(a)) }
+            // A login with no website, and the one found in its notes, ready to add.
+            "site_hint" -> { list(); a.push(DetailScreen(a, Session.data!!.live().first { it.name == "Library" }.id)) }
             "folders" -> { list(); a.push(FoldersScreen(a)) }
             "chrome" -> { list(); a.push(ChromeSetupScreen(a)) }
             // Two rows part-way through a swipe: one just started, one far enough to copy.

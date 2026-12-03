@@ -85,7 +85,7 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
 | `Sheet.kt` | `Page` (content + bottom dock, frosted unless Settings › Frosted dock is off), `Sheet` (frosted, springs open, pull-down-to-close), `HoldPill` (hold to confirm) |
 | `Glyphs.kt` | Hand-drawn line icons and `RoundButton` |
 | `Tile.kt` | An item's tile (picture, logo, app icon or letter), the same in the list, detail header and editor; `Tone` (an icon's own colour), `Glow` (the item page's header light), `IconStyle` (Settings › Icon colours) |
-| `Search.kt`, `Health.kt` | Forgiving search; password health (reused, weak, old) |
+| `Search.kt`, `Health.kt`, `SiteHints.kt` | Forgiving search; password health (reused, weak, old); websites found on the phone for logins with none (a passkey's site, an address in its notes, its app's verified links), added only when you say |
 | `AutoBackup.kt`, `AppIcons.kt` | Backups to a picked folder (and `Backups.saveCopy`); what a tile shows (`AppIcons.forItem`) |
 | `HealthScreen.kt`, `FoldersScreen.kt`, `UnlockScreen.kt` | Password health; folders; the locked dial |
 | `WebAuthn.kt`, `PasskeyService.kt` | Passkeys: keys, signatures, the Credential Manager provider |

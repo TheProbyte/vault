@@ -16,12 +16,18 @@ class HealthScreen(host: MainActivity) : Screen(host) {
     private val d = resources.displayMetrics.density
     private val page = Page(context, bottomAlign = true)
     private var seen = -1
+    private val dockNote = Ui.text(context, "Checked on this phone, nothing sent anywhere", 13f, Fonts.body, Retro.DIM)
+    /** The websites found for logins with none, and which of them are ticked to add. */
+    private var hints: List<SiteHints.Hint> = emptyList()
+    private val picked = HashSet<String>()
+    private val addSites = Ui.button(context, "", filled = true, glyph = Glyphs.G.GLOBE) { addPicked() }
 
     init {
         val bar = Ui.hbox(context)
         bar.addView(RoundButton(context, Glyphs.G.BACK) { host.pop() })
-        bar.addView(Ui.text(context, "Checked on this phone, nothing sent anywhere", 13f, Fonts.body, Retro.DIM),
-            LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (14 * d).toInt() })
+        bar.addView(dockNote, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (14 * d).toInt() })
+        addSites.minHeight = (52 * d).toInt()
+        bar.addView(addSites, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt() })
         page.dock.addView(bar, Ui.lp())
         addView(page, LayoutParams(Ui.MATCH, Ui.MATCH))
     }
@@ -72,7 +78,38 @@ class HealthScreen(host: MainActivity) : Screen(host) {
         val why = r.addresses.toMap()
         section("Address isn't a website", "Autofill can't find a site for these. Fix the address, or remove it if there's none.",
             r.addresses.map { it.first }, onTap = { fixAddress(it) }) { why[it].orEmpty() }
+
+        // Websites found on the phone for logins with none: ticked to add, untick any that look wrong.
+        hints = SiteHints.find(context, Session.data?.items.orEmpty())
+        picked.clear()
+        hints.forEach { h -> picked.add(h.item.id) }
+        if (hints.isNotEmpty()) {
+            col.addView(Ui.label(context, "Websites found · ${hints.size}"), Ui.lp(top = (12 * d).toInt(), bottom = (2 * d).toInt()))
+            col.addView(Ui.text(context, "Autofill offers a login only on its website, and these have none. Found on this phone; untick any that look wrong.",
+                13f, Fonts.body, Retro.DIM), Ui.lp(bottom = (8 * d).toInt()))
+            val rows = hints.map { h ->
+                Ui.row(context, h.item.name.ifEmpty { "Untitled" }, "${h.site} · ${h.why.replaceFirstChar { c -> c.lowercase() }}",
+                    Toggle(context, true) { on -> if (on) picked.add(h.item.id) else picked.remove(h.item.id); paintDock() })
+            }
+            val g = SettingsUi.group(context, rows)
+            col.addView(g, Ui.lp()); parts.add(g)
+        }
+        paintDock()
         if (animate) Motion.enter(parts, step = 40L)
+    }
+
+    /** The dock says what's checked here, or offers to add the ticked websites. */
+    private fun paintDock() {
+        val n = picked.size
+        addSites.visibility = if (hints.isEmpty()) View.GONE else View.VISIBLE
+        dockNote.visibility = if (hints.isEmpty()) View.VISIBLE else View.GONE
+        addSites.text = if (n == 1) "Add 1 website" else "Add $n websites"
+        addSites.isEnabled = n > 0
+        addSites.alpha = if (n > 0) 1f else 0.5f
+    }
+
+    private fun addPicked() {
+        SiteHints.add(host, hints.filter { it.item.id in picked })
     }
 
     private fun fixAddress(it: Item) {

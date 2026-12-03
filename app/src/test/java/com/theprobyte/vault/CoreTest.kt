@@ -655,4 +655,24 @@ class CoreTest {
         val letter = Item(name = "L").apply { logo = Item.NO_LOGO }
         assertEquals(Item.NO_LOGO, Item.fromJson(letter.toJson()).logo)
     }
+
+    @Test fun websitesFoundOnThePhone() {
+        // The site a passkey was made for, then a web address in the notes (www. and a full stop dropped).
+        val pk = Item(name = "Shop", login = Login("sam", "pw")).apply { login!!.passkeys.add(org.json.JSONObject().put("rpId", "shop.example.com")) }
+        assertEquals("shop.example.com", SiteHints.own(pk)?.first)
+        val notes = Item(name = "Library", login = Login("s", "p"), notes = "Renew at https://www.library.example.com/account.")
+        assertEquals("library.example.com", SiteHints.own(notes)?.first)
+        // Only real web addresses: not mailto:, not a made-up ending; a later good one still counts.
+        assertNull(SiteHints.own(Item(name = "X", login = Login(), notes = "mailto:a@b.com or https://thing.con")))
+        assertEquals("good.example.org", SiteHints.own(Item(name = "Y", login = Login(), notes = "https://thing.con then https://good.example.org/x"))?.first)
+        // An app's proved sites: the one named like the login (the shortest of several)...
+        assertEquals("chase.com", SiteHints.fromApp("Chase", "Chase", listOf("www.chase.com", "secure.chase.com", "chase.co.uk", "jpmorgan.com"), false))
+        // ...never one named otherwise, unless the login was saved from that app and it has just one.
+        assertNull(SiteHints.fromApp("Bank", "Mobile Banking", listOf("evil.example.com"), false))
+        assertEquals("example.com", SiteHints.fromApp("Bank", "Mobile Banking", listOf("app.example.com"), true))
+        assertNull(SiteHints.fromApp("Bank", "Mobile Banking", listOf("one.com", "two.com"), true))
+        // A login that has a website needs none; one with only an app does.
+        assertFalse(SiteHints.needsSite(Item(name = "A", login = Login().apply { uris.add(LoginUri("https://a.com")) })))
+        assertTrue(SiteHints.needsSite(Item(name = "B", login = Login().apply { uris.add(LoginUri("androidapp://com.b.app")) })))
+    }
 }

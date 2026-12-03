@@ -75,6 +75,12 @@ object AppIcons {
         }.start()
     }
 
+    /** The installed app an item goes with (its saved app, or one named like it), as (package, name). */
+    fun appOf(item: Item): Pair<String, String>? {
+        val pkg = packageFor(item) ?: return null
+        return pkg to (apps.firstOrNull { it.first == pkg }?.second ?: pkg)
+    }
+
     private fun packageFor(item: Item): String? {
         val uris = item.login?.uris.orEmpty().map { it.value }
         uris.firstNotNullOfOrNull { Domains.appPackage(it) }?.let { return it }
