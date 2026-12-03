@@ -410,6 +410,14 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     fun demoAt(p: Float) { presenceRun?.cancel(); presence.snap(p); frame() }
 
     /** Where the dock is on screen (the editor grows out of it). */
+    /** Where the tile's top is on screen (the editor grows its own header from here). */
+    fun tileTop(): Float? {
+        val t = heroTile ?: return null
+        val a = IntArray(2)
+        t.getLocationOnScreen(a)
+        return a[1].toFloat()
+    }
+
     fun dockRect(): android.graphics.RectF {
         val a = IntArray(2)
         page.dock.getLocationOnScreen(a)

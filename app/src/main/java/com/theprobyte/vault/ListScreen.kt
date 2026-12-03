@@ -748,27 +748,29 @@ class ChromeSetupScreen(host: MainActivity) : Screen(host) {
     }
 }
 
-/** Picking a folder for "Move": the folders you have as pills, or a new one. */
+/** Picking a folder (for "Move", or the editor's folder chip): the folders you have as pills, or a new one. */
 object FolderSheet {
-    fun open(host: MainActivity, screen: Screen, current: String, onPick: (String) -> Unit) {
-        val data = Session.data ?: return
-        val folders = (data.live().map { it.folder } + data.folders).filter { it.isNotEmpty() }.distinct().sorted()
+    fun open(host: MainActivity, screen: Screen, current: String, title: String = "Move to", action: String = "Move here",
+             onClosed: () -> Unit = {}, onPick: (String) -> Unit): Sheet? {
+        val data = Session.data ?: return null
+        val folders = (data.live().map { it.folder } + data.folders + listOf(current)).filter { it.isNotEmpty() }.distinct().sorted()
         lateinit var sheet: Sheet
-        sheet = Sheet(host) {}
+        sheet = Sheet(host, onClosed)
         val d = host.resources.displayMetrics.density
-        sheet.body.addView(Ui.title(host, "Move to", 24f), Ui.lp(bottom = (8 * d).toInt()))
+        sheet.body.addView(Ui.title(host, title, 24f), Ui.lp(bottom = (8 * d).toInt()))
         val options = listOf("No folder") + folders
         var pick = if (current.isEmpty()) 0 else options.indexOf(current).coerceAtLeast(0)
         sheet.body.addView(Ui.pills(host, options, pick) { pick = it }, Ui.lp(bottom = (12 * d).toInt()))
         val name = Ui.input(host, "Or a new folder")
         sheet.body.addView(Ui.pill(host, null, name), Ui.lp(bottom = (14 * d).toInt()))
-        sheet.body.addView(Ui.button(host, "Move here", filled = true) {
+        sheet.body.addView(Ui.button(host, action, filled = true) {
             val typed = name.text.toString().trim()
             onPick(if (typed.isNotEmpty()) typed else if (pick == 0) "" else options[pick])
             sheet.close()
         }.apply { minHeight = (52 * d).toInt() }, Ui.lp())
         screen.addView(sheet, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
         sheet.open()
+        return sheet
     }
 }
 

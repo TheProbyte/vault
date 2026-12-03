@@ -14,13 +14,17 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * Adding or changing an item. The fields read top to bottom; Cancel and Save ride in the dock just
- * above the keyboard, so you never reach up to finish. For a new item the kind (login, card, note)
- * is picked in the dock too. The password field opens the generator as a sheet. Leaving without
- * saving can be undone.
+ * Adding or changing an item, on one page laid out like the item page: the tile and name on top (tap
+ * the tile for a picture; folder and favorite are the small chips under the name), then one pane of
+ * glass with a row per field, each one typed into where it sits. Cancel and Save ride in the dock
+ * just above the keyboard, so you never reach up to finish. For a new item the kind (login, card,
+ * note) is picked in the dock too. The password's dice open the generator. Leaving without saving
+ * can be undone.
  *
- * Opened from an item page ([grow], that page's dock on screen), it's that frosted dock growing up
- * into the editor, the page behind blurring as it does, and it shrinks back down into it to leave.
+ * Opened from an item page ([grow], that page's dock on screen), frosted glass rises out of that dock
+ * and melts up over the page: under it the page has already become the editor, in the same places,
+ * each value gaining the line you type on; then it all settles where it belongs. It sinks back into
+ * the dock to leave.
  */
 @SuppressLint("ViewConstructor")
 class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind, private val restored: Item? = null,
@@ -43,10 +47,14 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private val original: Item? = id?.let { Session.data?.byId(it) }
     private val draft: Item = restored ?: original?.copy() ?: Item(kind = startKind, login = if (startKind == Kind.LOGIN) Login() else null)
     private val originalJson = (original ?: Item(id = draft.id, kind = startKind, created = draft.created, login = if (startKind == Kind.LOGIN) Login() else null)).toJson().toString()
-    private val page = Page(context, bottomAlign = false)
+    private val page = Page(context, bottomAlign = true)
     private val form = Ui.vbox(context)
-    private val title = Ui.title(context, "", 30f)
     private var sheet: Sheet? = null
+    /** The rows you type in, for their lines to draw in as it opens. */
+    private val rows = ArrayList<EditRow>()
+    private var lines = 1f
+    /** How far the page sits below where it belongs, at the start: where the item page had its header. */
+    private var shift = 0f
     private var saved = false
 
     // Fields, by kind (only the ones on screen are used).
@@ -61,24 +69,21 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private val month = Ui.input(context, "MM", mono = true)
     private val year = Ui.input(context, "YYYY", mono = true)
     private val code = Ui.input(context, "CVC", secret = true, mono = true)
-    private val strength = Ui.text(context, "", 13f, Fonts.bodyMedium, Retro.DIM)
+    private var passCaption: TextView? = null
     private val uriRows = ArrayList<Pair<EditText, LoginUri?>>()
-    private val uriBox = Ui.vbox(context)
+    private var mainPane: LinearLayout? = null
+    private var notesRow: View? = null
     private val fieldRows = ArrayList<Triple<EditText, EditText, CustomField>>()
-    private val fieldBox = Ui.vbox(context)
+    private val fieldPane = Ui.vbox(context)
     private val identityInputs = LinkedHashMap<String, EditText>()
     private var folder = draft.folder
-    private val newFolder = Ui.input(context, "New folder name")
-    private var newFolderPill: View? = null
-    private val fav = Toggle(context, draft.favorite) {}
-    private val pictureSub = Ui.text(context, "", 13f, Fonts.body, Retro.DIM)
-    private var pictureTile: TileView? = null
+    private var favOn = draft.favorite
+    private var tileView: TileView? = null
+    private val folderChip = chip("") { pickFolder() }
+    private val favChip = chip("") { favOn = !favOn; Buzz.buzz(it, Buzz.Kind.SOFT); paintChips() }
 
     init {
-        title.setPadding((4 * d).toInt(), (28 * d).toInt(), 0, (14 * d).toInt())
-        page.content.addView(title, Ui.lp())
         page.content.addView(form, Ui.lp())
-        page.content.setPadding((16 * d).toInt(), 0, (16 * d).toInt(), (24 * d).toInt())
 
         // ---- The dock: kind (when new), then Cancel · Save ----
         if (original == null && restored == null) {
@@ -117,6 +122,14 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
             viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw(): Boolean {
                     viewTreeObserver.removeOnPreDrawListener(this)
+                    // From where the item page's tile is to where this one is.
+                    val from = (under as? DetailScreen)?.tileTop()
+                    val t = tileView
+                    if (from != null && t != null) {
+                        val at = IntArray(2)
+                        t.getLocationOnScreen(at)
+                        shift = from - at[1]
+                    }
                     opening.snap(0f)
                     frame()
                     opening.to(1f)
@@ -156,10 +169,13 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         face.alpha = (255 * 0.86f * (q * 3f).coerceAtMost(1f)).toInt()
         invalidate()
         under?.let { Motion.frost(it, q * (1f - 0.5f * pull)) }
-        // The editor rises into the glass as it grows (and sinks back as it shrinks).
-        val a = ((q - 0.22f) / 0.6f).coerceIn(0f, 1f)
-        page.alpha = a
-        page.translationY = 28 * d * (1f - a)
+        // Under the rising glass the item page has already become the editor, where it was; the lines
+        // you type on draw in, and then everything settles into place (and back, to leave).
+        page.alpha = ((q - 0.02f) / 0.22f).coerceIn(0f, 1f)
+        page.scroll.translationY = shift * (1f - p)
+        val k = ((q - 0.2f) / 0.6f).coerceIn(0f, 1f)
+        lines = k * k * (3f - 2f * k)
+        for (r in rows) r.k = lines
         // A back gesture: it shrinks a little toward the dock and leans with your thumb.
         val s = 1f - 0.06f * pull
         pivotX = width / 2f
@@ -220,67 +236,126 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     }
 
     private fun gap() = (10 * d).toInt()
-    private fun add(v: View) = form.addView(v, Ui.lp(bottom = gap()))
+
+    /** A small glass chip (folder, favorite, add). */
+    private fun chip(text: String, onClick: (View) -> Unit): TextView {
+        val t = Ui.text(context, text, 13.5f, Fonts.body, Retro.withAlpha(Retro.INK, 0.86f))
+        t.isSingleLine = true
+        t.setPadding((13 * d).toInt(), (6 * d).toInt(), (13 * d).toInt(), (6 * d).toInt())
+        t.background = Lens(d)
+        Ui.pressable(t)
+        t.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); onClick(it) }
+        return t
+    }
+
+    private fun paintChips() {
+        folderChip.text = (if (folder.isEmpty()) "No folder" else folder) + "  ▾"
+        Ui.paintPill(favChip, favOn)
+        favChip.text = if (favOn) "★ Favorite" else "☆ Favorite"
+        favChip.textSize = 13.5f
+    }
+
+    /** A pane of glass, as on the item page (a touch clearer over it). */
+    private fun pane(): LinearLayout = Ui.vbox(context).apply {
+        background = if (glass) Glass(22 * d, d, Retro.withAlpha(Retro.SHEET, 0.8f)) else Glass(22 * d, d)
+    }
+
+    /** One row of a pane: [caption] over [input], what's on the right after, and an orange [note] under it. */
+    private fun row(caption: String, input: EditText, vararg extra: View, note: TextView? = null): EditRow {
+        Ui.detach(input)
+        val cap = Ui.label(context, caption)
+        val r = EditRow(context, cap, input)
+        r.setPadding((18 * d).toInt(), (11 * d).toInt(), (10 * d).toInt(), (11 * d).toInt())
+        r.minimumHeight = (62 * d).toInt()
+        val words = Ui.vbox(context)
+        words.addView(cap)
+        input.setPadding(0, (3 * d).toInt(), 0, (5 * d).toInt())
+        words.addView(input, Ui.lp(top = (1 * d).toInt()))
+        if (note != null) words.addView(note, Ui.lp())
+        r.addView(words, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        for (x in extra) { Ui.detach(x); r.addView(x, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (6 * d).toInt() }) }
+        r.k = lines
+        rows.add(r)
+        return r
+    }
 
     private fun buildForm() {
         form.removeAllViews()
-        title.text = if (original != null) "Edit" else "New ${draft.kind.name.lowercase()}"
+        rows.clear()
+
+        // ---- The header, as on the item page: the tile, the name, then folder and favorite ----
+        val head = Ui.hbox(context)
+        head.setPadding((4 * d).toInt(), (36 * d).toInt(), 0, (18 * d).toInt())
+        head.gravity = Gravity.TOP
+        val tile = TileView(context, draft)
+        tileView = tile
+        tile.isClickable = true
+        Ui.pressable(tile, 0.92f)
+        tile.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); openPicture() }
+        tile.contentDescription = "Picture"
+        head.addView(tile, LinearLayout.LayoutParams((56 * d).toInt(), (56 * d).toInt()).apply { rightMargin = (16 * d).toInt() })
+        val words = Ui.vbox(context)
         name.setText(draft.name)
-        add(Ui.pill(context, "Name", name))
+        name.hint = if (original != null) "Name" else "New ${draft.kind.name.lowercase()}"
+        name.typeface = Fonts.display
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
+        name.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        name.setPadding(0, 0, 0, (2 * d).toInt())
+        Ui.detach(name)
+        words.addView(name, Ui.lp())
+        val chips = Ui.hbox(context)
+        Ui.detach(folderChip); Ui.detach(favChip)
+        chips.addView(folderChip, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = (8 * d).toInt() })
+        chips.addView(favChip)
+        paintChips()
+        words.addView(chips, Ui.lp(top = (6 * d).toInt()))
+        head.addView(words, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        form.addView(head, Ui.lp())
+
+        // ---- One pane: a row per field ----
+        val main = pane()
+        mainPane = main
+        form.addView(main, Ui.lp(bottom = gap()))
         when (draft.kind) {
-            Kind.LOGIN -> loginForm()
-            Kind.CARD -> cardForm()
+            Kind.LOGIN -> loginForm(main)
+            Kind.CARD -> cardForm(main)
             Kind.NOTE -> {}
-            Kind.IDENTITY -> identityForm()
+            Kind.IDENTITY -> identityForm(main)
         }
         notes.setText(draft.notes)
-        notes.minLines = if (draft.kind == Kind.NOTE) 6 else 2
+        notes.minLines = if (draft.kind == Kind.NOTE) 6 else 1
+        notes.maxLines = if (draft.kind == Kind.NOTE) 14 else 4
         notes.gravity = Gravity.TOP
-        add(Ui.pill(context, "Notes", notes))
+        val nr = row("Notes", notes)
+        notesRow = nr
+        main.addView(nr, Ui.lp())
 
+        // Your own fields, in a pane of their own (once there are any).
         fieldRows.clear()
-        fieldBox.removeAllViews()
+        fieldPane.removeAllViews()
+        fieldPane.background = pane().background
+        Ui.detach(fieldPane)
+        form.addView(fieldPane, Ui.lp(bottom = gap()))
         for (f in draft.fields) addFieldRow(f)
-        Ui.detach(fieldBox)
-        form.addView(fieldBox, Ui.lp())
-        form.addView(Ui.link(context, "+ Add a field", Retro.MUSTARD) { addFieldRow(CustomField("", "")) }, Ui.lp(Ui.WRAP, bottom = gap()))
+        fieldPane.visibility = if (fieldRows.isEmpty()) View.GONE else View.VISIBLE
 
-        val folders = (Session.data?.live()?.map { it.folder }.orEmpty() + Session.data?.folders.orEmpty() + listOf(draft.folder))
-            .filter { it.isNotEmpty() }.distinct().sorted()
-        val options = listOf("None") + folders + listOf("New…")
-        val nfPill = Ui.pill(context, null, newFolder)
-        nfPill.visibility = View.GONE
-        newFolderPill = nfPill
-        form.addView(Ui.pillsRow(context, "Folder", options, if (folder.isEmpty()) 0 else options.indexOf(folder).coerceAtLeast(0)) { i ->
-            val isNew = i == options.size - 1
-            nfPill.visibility = if (isNew) View.VISIBLE else View.GONE
-            folder = when (i) { 0 -> ""; options.size - 1 -> ""; else -> options[i] }
-            if (isNew) host.showKeyboard(newFolder)
-        }, Ui.lp())
-        form.addView(nfPill, Ui.lp(top = gap()))
-        form.addView(Ui.row(context, "Favorite", "Shows at the top of the list", fav), Ui.lp(top = gap()))
-        form.addView(pictureRow(), Ui.lp())
+        // ---- Adding more, low and small ----
+        val adds = Ui.hbox(context)
+        adds.setPadding((4 * d).toInt(), (2 * d).toInt(), 0, (4 * d).toInt())
+        if (draft.kind == Kind.LOGIN) adds.addView(chip("+ Website") { addUriRow(null, focus = true) },
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = (8 * d).toInt() })
+        adds.addView(chip("+ Field") { addFieldRow(CustomField("", ""), focus = true) })
+        form.addView(adds, Ui.lp())
     }
 
-    // ---- Picture: a logo, your own photo, or the letter ----
-
-    private fun pictureRow(): View {
-        val r = Ui.hbox(context)
-        r.setPadding(0, (10 * d).toInt(), 0, (10 * d).toInt())
-        val col = Ui.vbox(context)
-        col.addView(Ui.text(context, "Picture", 16f))
-        Ui.detach(pictureSub)
-        col.addView(pictureSub, Ui.lp(top = (2 * d).toInt()))
-        r.addView(col, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        val tile = TileView(context, draft)
-        pictureTile = tile
-        r.addView(tile, LinearLayout.LayoutParams((46 * d).toInt(), (46 * d).toInt()).apply { leftMargin = (12 * d).toInt() })
-        r.isClickable = true
-        Ui.pressable(r, 0.97f)
-        r.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); openPicture() }
-        pictureSub.text = PictureSheet.describe(context, draft)
-        return r
+    /** Folder: the folders you have, or a new one, in a sheet. */
+    private fun pickFolder() {
+        host.hideKeyboard()
+        if (sheet != null) return
+        sheet = FolderSheet.open(host, this, folder, title = "Folder", action = "Done", onClosed = { sheet = null }) { f -> folder = f; paintChips() }
     }
+
+    // ---- Picture: a logo, your own photo, or the letter (the header's tile) ----
 
     /** For the screenshots: the picture sheet, with something searched. */
     fun showPicture(q: String) { openPicture(); (sheet as? PictureSheet)?.search(q) }
@@ -294,8 +369,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     }
 
     private fun pictureChanged() {
-        pictureSub.text = PictureSheet.describe(context, draft)
-        pictureTile?.invalidate()
+        tileView?.invalidate()
     }
 
     /** "Make an icon": letters, colour and look, for things with no logo. */
@@ -307,10 +381,10 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     /** For the screenshots: the icon maker, with the whole name. */
     fun showBadge() { readInto(draft); openBadge(); (sheet as? BadgeSheet)?.demo() }
 
-    private fun loginForm() {
+    private fun loginForm(main: LinearLayout) {
         val l = draft.login ?: Login().also { draft.login = it }
         user.setText(l.username)
-        add(Ui.pill(context, "Username", user))
+        main.addView(row("Username", user), Ui.lp())
         pass.setText(l.password)
         var showing = false
         val show = Ui.link(context, "Show", Retro.DIM) { v ->
@@ -319,45 +393,37 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
             (v as TextView).text = if (showing) "Hide" else "Show"
         }
         val gen = RoundButton(context, Glyphs.G.DICE) { openGenerator() }
-        gen.size = 42
-        val pp = Ui.pill(context, "Password", pass, show, gen)
-        form.addView(pp, Ui.lp())
-        Ui.detach(strength)
-        form.addView(strength, Ui.lp(top = (4 * d).toInt(), bottom = gap()))
-        strength.setPadding((18 * d).toInt(), 0, 0, 0)
+        gen.size = 40
+        val pr = row("Password", pass, show, gen)
+        passCaption = pr.caption
+        main.addView(pr, Ui.lp())
         showStrength()
         totp.setText(l.totp)
         // A screenshot of the site's QR code fills this in, so there's nothing to type.
-        val scan = RoundButton(context, Glyphs.G.QR) { scanQr() }.apply { size = 42 }
-        add(Ui.pill(context, "2FA setup key (optional)", totp, scan))
-
-        form.addView(Ui.label(context, "Websites and apps"), Ui.lp(top = (6 * d).toInt(), bottom = (8 * d).toInt()))
+        val scan = RoundButton(context, Glyphs.G.QR) { scanQr() }.apply { size = 40 }
+        main.addView(row("2FA setup key", totp, scan), Ui.lp())
         uriRows.clear()
-        uriBox.removeAllViews()
         for (u in l.uris) addUriRow(u)
         if (l.uris.isEmpty()) addUriRow(null)
-        Ui.detach(uriBox)
-        form.addView(uriBox, Ui.lp())
-        form.addView(Ui.link(context, "+ Add another", Retro.MUSTARD) { addUriRow(null) }, Ui.lp(Ui.WRAP, bottom = gap()))
     }
 
-    private fun addUriRow(u: LoginUri?) {
+    private fun addUriRow(u: LoginUri?, focus: Boolean = false) {
+        val main = mainPane ?: return
         val e = Ui.input(context, "example.com")
         e.setText(u?.value.orEmpty())
         e.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
         val pair = e to u
-        lateinit var row: View
-        val remove = RoundButton(context, Glyphs.G.CLOSE) { uriRows.remove(pair); uriBox.removeView(row) }.apply { size = 36 }
+        lateinit var row: EditRow
         val caption = when {
             u?.value?.startsWith(Domains.APP_SCHEME) == true -> if (u.certPin != null) "App · signature checked" else "App"
             u?.match == Match.HOST -> "Website · exact host"
             u?.match == Match.NEVER -> "Website · never fill"
             u?.match == Match.EXACT || u?.match == Match.STARTS -> "Website · exact address"
-            else -> null
+            else -> "Website"
         }
-        // Under the pill, a quiet orange note when the address can't be a real website (".con", no ending).
+        // Under it, a quiet orange note when the address can't be a real website (".con", no ending).
         val note = Ui.text(context, "", 13f, Fonts.body, Retro.ORANGE)
-        note.setPadding((18 * d).toInt(), (6 * d).toInt(), (18 * d).toInt(), 0)
+        note.setPadding(0, (2 * d).toInt(), 0, 0)
         val check = Runnable {
             val why = Domains.addressProblem(e.text.toString())
             note.text = why.orEmpty()
@@ -373,12 +439,17 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
                 note.postDelayed(check, 900)
             }
         })
-        val box = Ui.vbox(context)
-        box.addView(Ui.pill(context, caption, e, remove), Ui.lp())
-        box.addView(note, Ui.lp())
-        row = box
+        val remove = RoundButton(context, Glyphs.G.CLOSE) {
+            uriRows.remove(pair)
+            rows.remove(row)
+            main.removeView(row)
+        }.apply { size = 34; tint = Retro.DIM }
+        row = row(caption, e, remove, note = note)
         uriRows.add(pair)
-        uriBox.addView(row, Ui.lp(bottom = (8 * d).toInt()))
+        // Websites sit after the other fields, before the notes.
+        val at = notesRow?.let { main.indexOfChild(it) }?.takeIf { it >= 0 } ?: main.childCount
+        main.addView(row, at, Ui.lp())
+        if (focus) { e.requestFocus(); host.showKeyboard(e) }
     }
 
     /** From Password health: straight to the first address that isn't a website, ready to fix. */
@@ -389,21 +460,36 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         host.showKeyboard(e)
     }
 
-    private fun addFieldRow(f: CustomField) {
+    private fun addFieldRow(f: CustomField, focus: Boolean = false) {
         val n = Ui.input(context, "Field name")
         val v = Ui.input(context, "Value", secret = f.type == FieldType.HIDDEN, mono = f.type == FieldType.HIDDEN)
         n.setText(f.name); v.setText(f.value)
-        val box = Ui.vbox(context)
-        box.addView(n); box.addView(v)
+        // The field's name is typed where a caption would be.
+        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        n.typeface = Fonts.bodyMedium
+        n.letterSpacing = 0.08f
+        n.setTextColor(Retro.DIM)
+        n.setPadding(0, 0, 0, 0)
         val t = Triple(n, v, f)
-        lateinit var row: View
-        val remove = RoundButton(context, Glyphs.G.CLOSE) { fieldRows.remove(t); fieldBox.removeView(row) }.apply { size = 36 }
-        row = Ui.pill(context, if (f.type == FieldType.HIDDEN) "Hidden field" else "Field", box, remove)
+        lateinit var row: EditRow
+        val remove = RoundButton(context, Glyphs.G.CLOSE) {
+            fieldRows.remove(t)
+            rows.remove(row)
+            fieldPane.removeView(row)
+            if (fieldRows.isEmpty()) fieldPane.visibility = View.GONE
+        }.apply { size = 34; tint = Retro.DIM }
+        row = row(if (f.type == FieldType.HIDDEN) "Hidden field" else "Field", v, remove)
+        // Its own name in place of the caption.
+        val words = row.caption.parent as LinearLayout
+        words.removeView(row.caption)
+        words.addView(n, 0, Ui.lp())
         fieldRows.add(t)
-        fieldBox.addView(row, Ui.lp(bottom = (8 * d).toInt()))
+        fieldPane.addView(row, Ui.lp())
+        fieldPane.visibility = View.VISIBLE
+        if (focus) { n.requestFocus(); host.showKeyboard(n) }
     }
 
-    private fun cardForm() {
+    private fun cardForm(main: LinearLayout) {
         val c = draft.card ?: Card().also { draft.card = it }
         holder.setText(c.holder); number.setText(c.number); brand.setText(c.brand)
         month.setText(c.expMonth); year.setText(c.expYear); code.setText(c.code)
@@ -411,33 +497,45 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         month.inputType = android.text.InputType.TYPE_CLASS_NUMBER
         year.inputType = android.text.InputType.TYPE_CLASS_NUMBER
         code.inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
-        add(Ui.pill(context, "Cardholder", holder))
-        add(Ui.pill(context, "Number", number))
-        val exp = Ui.hbox(context)
-        exp.addView(Ui.pill(context, "Month", month), LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = gap() })
-        exp.addView(Ui.pill(context, "Year", year), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        add(exp)
-        add(Ui.pill(context, "Security code", code))
-        add(Ui.pill(context, "Brand", brand))
+        main.addView(row("Cardholder", holder), Ui.lp())
+        main.addView(row("Number", number), Ui.lp())
+        // Expiry and the code side by side, so the card fits on one page.
+        val pair = Ui.hbox(context)
+        month.minEms = 2; year.minEms = 3
+        val exp = row("Expires", month)
+        val words = month.parent as LinearLayout
+        val both = Ui.hbox(context)
+        words.removeView(month)
+        both.addView(month, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
+        both.addView(Ui.text(context, "/", 16.5f, Fonts.body, Retro.DIM), LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (6 * d).toInt(); rightMargin = (6 * d).toInt() })
+        Ui.detach(year)
+        both.addView(year, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
+        words.addView(both, Ui.lp(top = (1 * d).toInt()))
+        pair.addView(exp, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        pair.addView(row("Security code", code), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        main.addView(pair, Ui.lp())
+        main.addView(row("Brand", brand), Ui.lp())
     }
 
-    private fun identityForm() {
+    private fun identityForm(main: LinearLayout) {
         val o = draft.identity ?: org.json.JSONObject().also { draft.identity = it }
         identityInputs.clear()
         for (k in o.keys()) {
             val e = Ui.input(context, k)
             e.setText(o.optString(k))
             identityInputs[k] = e
-            add(Ui.pill(context, k.replace(Regex("([a-z])([A-Z])"), "$1 $2"), e))
+            main.addView(row(k.replace(Regex("([a-z])([A-Z])"), "$1 $2"), e), Ui.lp())
         }
     }
 
+    /** The password's caption says how strong it is, in the strength's colour. */
     private fun showStrength() {
+        val cap = passCaption ?: return
         val p = pass.text.toString()
-        if (p.isEmpty()) { strength.text = ""; return }
+        if (p.isEmpty()) { cap.text = "PASSWORD"; cap.setTextColor(Retro.DIM); return }
         val bits = Generator.estimateBits(p)
-        strength.text = "${Generator.strengthWord(bits)} · about ${bits.toInt()} bits"
-        strength.setTextColor(Retro.strengthColor(Generator.strength(bits)))
+        cap.text = "Password · ${Generator.strengthWord(bits).lowercase()}".uppercase()
+        cap.setTextColor(Retro.strengthColor(Generator.strength(bits)))
     }
 
     /** Picks a screenshot with the 2FA QR code in it and reads the setup key from it. */
@@ -475,8 +573,8 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private fun readInto(it: Item) {
         it.name = name.text.toString().trim()
         it.notes = notes.text.toString()
-        it.favorite = fav.on
-        it.folder = if (newFolderPill?.visibility == View.VISIBLE) newFolder.text.toString().trim() else folder
+        it.favorite = favOn
+        it.folder = folder
         it.fields.clear()
         for ((n, v, f) in fieldRows) {
             if (n.text.isBlank() && v.text.isEmpty()) continue
@@ -726,4 +824,49 @@ class Stepper(ctx: Context, name: String, private val min: Int, private val max:
         }
         return b
     }
+}
+
+/**
+ * A row of the editor's pane, like a row of the item page's: a [caption], and the [field] under it
+ * with the line you type on. The line draws itself in from the left ([k], as the item page turns
+ * into the editor) and goes mustard while you're typing there, the caption with it. A hairline sits
+ * between rows, as on the item page.
+ */
+@SuppressLint("ViewConstructor")
+class EditRow(ctx: Context, val caption: TextView, val field: EditText) : LinearLayout(ctx) {
+    private val d = resources.displayMetrics.density
+    private val line = android.graphics.Paint()
+    private val hair = android.graphics.Paint().apply { color = Retro.withAlpha(Retro.INK, 0.07f) }
+    private var lit = false
+    private var was: Int = caption.currentTextColor
+    var k = 1f
+        set(v) { if (v != field) { field = v; invalidate() } }
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setWillNotDraw(false)
+        field.setOnFocusChangeListener { _, has ->
+            lit = has
+            if (has) { was = caption.currentTextColor; caption.setTextColor(Retro.MUSTARD) } else caption.setTextColor(was)
+            invalidate()
+        }
+    }
+
+    override fun dispatchDraw(c: android.graphics.Canvas) {
+        super.dispatchDraw(c)
+        val p = parent as? android.view.ViewGroup
+        if (p != null && p.indexOfChild(this) > 0 && p.orientation() == VERTICAL) c.drawRect(18 * d, 0f, width - 18 * d, 1f, hair)
+        if (k <= 0.004f) return
+        // Where the field is, inside its column.
+        var x = field.left.toFloat()
+        var y = field.bottom.toFloat()
+        var v = field.parent as? View
+        while (v != null && v !== this) { x += v.left; y += v.top; v = v.parent as? View }
+        val w = (width - 10 * d - x).coerceAtLeast(0f)
+        line.color = if (lit) Retro.withAlpha(Retro.MUSTARD, 0.8f) else Retro.withAlpha(Retro.INK, 0.13f)
+        c.drawRect(x, y - (if (lit) 1.5f else 1f) * d, x + w * k, y, line)
+    }
+
+    private fun android.view.ViewGroup.orientation() = (this as? LinearLayout)?.orientation ?: VERTICAL
 }
