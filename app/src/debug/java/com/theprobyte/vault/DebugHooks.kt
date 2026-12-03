@@ -20,7 +20,7 @@ object DebugHooks {
         when (shot) {
             "create" -> { Session.lock(a); a.replaceAll(LockScreen(a, LockScreen.Mode.CREATE)) }
             "unlock" -> { Session.lock(a); a.replaceAll(UnlockScreen(a)) }
-            "unlock_password" -> { Session.lock(a); val u = UnlockScreen(a); a.replaceAll(u); u.postDelayed({ u.showPassword() }, 600) }
+            "unlock_password" -> { Session.lock(a); val u = UnlockScreen(a); a.replaceAll(u); u.postDelayed({ u.showPassword(); u.demoType("not a real password") }, 600) }
             "list" -> list()
             "list_ring" -> { val l = list(); l.postDelayed({ l.demoRing() }, 900) }
             "add_ring" -> { val l = list(); l.postDelayed({ l.demoAddRing() }, 900) }
