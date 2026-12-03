@@ -14,6 +14,17 @@ import android.widget.TextView
 /** A screen the vault opens from: it plays the dial's flourish before the list comes in. */
 interface DoorScreen {
     fun opened(after: () -> Unit)
+    /** Where the lock is on screen, for the way in to open out from. */
+    fun lockCentre(): android.graphics.PointF? = null
+}
+
+/** The middle of [v], in [screen]'s own coordinates. */
+fun centreIn(screen: View, v: View): android.graphics.PointF {
+    val a = IntArray(2)
+    val b = IntArray(2)
+    v.getLocationInWindow(a)
+    screen.getLocationInWindow(b)
+    return android.graphics.PointF(a[0] - b[0] + v.width / 2f, a[1] - b[1] + v.height / 2f)
 }
 
 /**
@@ -54,7 +65,7 @@ class UnlockScreen(host: MainActivity) : Screen(host), DoorScreen {
         error.gravity = Gravity.CENTER
         low.addView(error, Ui.lp(Ui.WRAP, bottom = (10 * d).toInt()))
 
-        dial.keyhole = true
+        dial.padlock = true
         dial.bolts = true
         dial.tickCount = 60
         dial.isClickable = true
@@ -238,6 +249,8 @@ class UnlockScreen(host: MainActivity) : Screen(host), DoorScreen {
             }
         }.start()
     }
+
+    override fun lockCentre() = centreIn(this, dial)
 
     override fun opened(after: () -> Unit) {
         host.hideKeyboard()

@@ -45,7 +45,7 @@ class LockScreen(host: MainActivity, private val mode: Mode, private val backup:
             Mode.RESTORE -> "Type the master password this backup was made with."
         }, 15f, Fonts.body, Retro.DIM).apply { gravity = Gravity.CENTER }
         top.addView(sub, Ui.lp(Ui.WRAP, top = (4 * d).toInt(), bottom = (22 * d).toInt()))
-        dial.keyhole = mode != Mode.CREATE
+        dial.padlock = mode != Mode.CREATE
         top.addView(dial, LinearLayout.LayoutParams((200 * d).toInt(), (200 * d).toInt()).apply { gravity = Gravity.CENTER_HORIZONTAL })
 
         // ---- At thumb height: the controls ----
@@ -133,6 +133,8 @@ class LockScreen(host: MainActivity, private val mode: Mode, private val backup:
             host.showKeyboard(pw)
         }
     }
+
+    override fun lockCentre() = centreIn(this, dial)
 
     /** Called when the vault has just opened: the dial's flourish, then [after]. */
     override fun opened(after: () -> Unit) {

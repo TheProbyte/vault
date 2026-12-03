@@ -50,22 +50,32 @@ class Dial(ctx: Context) : View(ctx) {
     /** A vault door's bolts, sticking out of the dial while locked; they slide back in on [open]. */
     var bolts = false
     private val boltOut = Motion.arrive(1f)
+    /** A padlock in the middle (the lock screen): on [open] its shackle pops up and swings free. */
+    var padlock = false
+    private val unlock = Motion.pop(0f)
+    private val shackle = Path()
+    private val lockPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val lockGlow = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bolt = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
 
     fun level(f: Float) { mode = Mode.LEVEL; levelSpring.to(f.coerceIn(0f, 1f)); clock.rest(); invalidate() }
 
-    /** The unlock flourish: a quick quarter turn, ticks flashing outward, a run of buzzes. Then [after]. */
+    /**
+     * The unlock flourish: the bolts slide back with a clunk, the padlock's shackle pops free, the dial
+     * turns and light runs round the ticks. [after] comes while it's still settling, so the way in
+     * carries straight on into the list.
+     */
     fun open(after: () -> Unit) {
         mode = Mode.IDLE
         val now = System.nanoTime() / 1_000_000
-        // The bolts slide back first, with a heavier clunk, then the dial turns and the ticks flash.
-        val lead = if (bolts) 160L else 0L
+        val lead = if (bolts) 120L else 0L
         if (bolts) { boltOut.to(0f); Buzz.buzz(this, Buzz.Kind.LONG) }
+        unlock.to(1f, delayMs = lead / 2, now = now)
         turn.to(turn.target + 120f, delayMs = lead, now = now)
-        postDelayed({ flash = 0f; flashAt = System.nanoTime(); Motion.ripple(this, 4, 40) }, lead)
+        postDelayed({ flash = 0f; flashAt = System.nanoTime(); Motion.ripple(this, 3, 40) }, lead)
         clock.rest()
-        postDelayed({ Buzz.buzz(this, Buzz.Kind.CONFIRM) }, 170 + lead)
-        postDelayed(after, 420 + lead)
+        postDelayed({ Buzz.buzz(this, Buzz.Kind.CONFIRM) }, 140 + lead)
+        postDelayed(after, 300 + lead)
         invalidate()
     }
 
@@ -75,6 +85,7 @@ class Dial(ctx: Context) : View(ctx) {
         var moving = turn.step(dt, now / 1_000_000)
         moving = levelSpring.step(dt, now / 1_000_000) || moving
         moving = boltOut.step(dt, now / 1_000_000) || moving
+        moving = unlock.step(dt, now / 1_000_000) || moving
 
         val cx = width / 2f
         val cy = height / 2f
@@ -187,6 +198,7 @@ class Dial(ctx: Context) : View(ctx) {
             notchPath.close()
             c.drawPath(notchPath, center)
         }
+        if (padlock) drawPadlock(c, cx, cy, trackR)
         glyph?.let { g ->
             center.color = Retro.INK
             center.style = Paint.Style.STROKE
@@ -205,5 +217,52 @@ class Dial(ctx: Context) : View(ctx) {
         }
         if (moving && isShown) postInvalidateOnAnimation() else clock.rest()
         if (mode == Mode.TOTP && isShown && !moving) postInvalidateDelayed(250)
+    }
+
+    /**
+     * A padlock: a rounded body with a keyhole cut in it, and the shackle over it. Unlocking, the
+     * shackle lifts and swings out on its right leg, and the lock warms to the accent colour.
+     */
+    private fun drawPadlock(c: Canvas, cx: Float, cy: Float, trackR: Float) {
+        val u = unlock.value
+        val warm = u.coerceIn(0f, 1f)
+        val col = Retro.blend(Retro.withAlpha(Retro.INK, 0.88f), accent, warm)
+        val bw = trackR * 0.62f
+        val bh = trackR * 0.48f
+        val top = cy - bh * 0.18f
+        if (warm > 0.01f) {
+            lockGlow.color = Retro.withAlpha(accent, 0.16f * warm)
+            c.drawCircle(cx, cy, trackR * 0.62f, lockGlow)
+        }
+        // The shackle: an arch whose legs go into the body.
+        val lx = cx - bw * 0.3f
+        val rx = cx + bw * 0.3f
+        val r = (rx - lx) / 2f
+        val legTop = top - bh * 0.42f
+        lockPaint.style = Paint.Style.STROKE
+        lockPaint.strokeWidth = trackR * 0.085f
+        lockPaint.strokeCap = Paint.Cap.ROUND
+        lockPaint.color = col
+        shackle.reset()
+        shackle.moveTo(lx, top + bh * 0.1f)
+        shackle.lineTo(lx, legTop)
+        rf.set(lx, legTop - r, rx, legTop + r)
+        shackle.arcTo(rf, 180f, 180f, false)
+        shackle.lineTo(rx, top + bh * 0.1f)
+        c.save()
+        c.translate(0f, -bh * 0.34f * u)
+        c.rotate(-24f * ((u - 0.35f) / 0.65f).coerceIn(0f, 1.2f), rx, top)
+        c.drawPath(shackle, lockPaint)
+        c.restore()
+        // The body, over the shackle's legs, with the keyhole cut out of it.
+        lockPaint.style = Paint.Style.FILL
+        rf.set(cx - bw / 2f, top, cx + bw / 2f, top + bh)
+        c.drawRoundRect(rf, bh * 0.22f, bh * 0.22f, lockPaint)
+        lockPaint.color = Retro.BG
+        val k = bh * 0.13f
+        val ky = top + bh * 0.42f
+        c.drawCircle(cx, ky, k, lockPaint)
+        rf.set(cx - k * 0.42f, ky, cx + k * 0.42f, ky + bh * 0.3f)
+        c.drawRoundRect(rf, k * 0.3f, k * 0.3f, lockPaint)
     }
 }

@@ -262,7 +262,7 @@ class MainActivity : Activity() {
                 top.opened {
                     opening = false
                     // Only if the dial is still what's on screen (something else may have opened meanwhile).
-                    if (Session.unlocked && stack.lastOrNull() === top) replaceAll(ListScreen(this, reveal = true))
+                    if (Session.unlocked && stack.lastOrNull() === top) openInto(ListScreen(this, reveal = true), top)
                 }
             }
             return
@@ -283,6 +283,40 @@ class MainActivity : Activity() {
     }
 
     private val w get() = resources.displayMetrics.widthPixels.toFloat()
+
+    /**
+     * The vault opening: the list comes in underneath (sharpening from a blur) while the lock screen
+     * dissolves toward you, opening out from the padlock as if you'd stepped through it.
+     */
+    private fun openInto(s: Screen, door: Screen) {
+        stack.clear()
+        stack.add(s)
+        stage.addView(s, 0, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+        s.onShown()
+        door.isEnabled = false
+        (door as? DoorScreen)?.lockCentre()?.let { p -> door.pivotX = p.x; door.pivotY = p.y }
+        val d = resources.displayMetrics.density
+        var gone = false
+        val remove = { if (!gone) { gone = true; stage.removeView(door) } }
+        android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 440
+            interpolator = DecelerateInterpolator(1.5f)
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                door.alpha = 1f - f
+                val sc = 1f + 0.14f * f
+                door.scaleX = sc
+                door.scaleY = sc
+                val r = 16 * d * f
+                door.setRenderEffect(if (r < 0.5f) null else android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP))
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) = remove()
+            })
+            start()
+        }
+        stage.postDelayed(remove, 800)
+    }
 
     /** Hides a screen that's covered, once the one on top has finished sliding in. */
     private fun hideWhenCovered(v: Screen, ms: Long) {
