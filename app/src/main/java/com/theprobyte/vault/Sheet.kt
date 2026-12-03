@@ -105,8 +105,8 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
         // Liquid glass: each button bends the frost at its edges (see [LiquidGlass]).
         LiquidGlass.shader()?.let { sh ->
             for (i in 0 until LiquidGlass.MAX) sh.setFloatUniform("rect$i", shapes[i * 4], shapes[i * 4 + 1], shapes[i * 4 + 2], shapes[i * 4 + 3])
-            sh.setFloatUniform("band", 8 * d)
-            sh.setFloatUniform("bend", 11 * d)
+            sh.setFloatUniform("band", 11 * d)
+            sh.setFloatUniform("bend", 16 * d)
             glass = android.graphics.RenderEffect.createChainEffect(android.graphics.RenderEffect.createRuntimeShaderEffect(sh, "content"), glass)
         }
         val mask = android.graphics.RenderEffect.createShaderEffect(android.graphics.LinearGradient(0f, 0f, 0f, fade,
@@ -826,8 +826,11 @@ object LiquidGlass {
     const val MAX = 6
     private var made = false
     private var shader: android.graphics.RuntimeShader? = null
+    /** Off only for a measurement in CI (a build's debug hooks), to compare with it on. */
+    var enabled = true
 
     fun shader(): android.graphics.RuntimeShader? {
+        if (!enabled) return null
         if (!made) {
             made = true
             shader = try { android.graphics.RuntimeShader(AGSL) } catch (e: RuntimeException) {
@@ -876,7 +879,7 @@ object LiquidGlass {
             half r = content.eval(p + off * 1.35).r;
             half b = content.eval(p + off * 0.65).b;
             float k = length(off) / bend;
-            half3 lit = half3(r, g.g, b) * half(1.0 + 0.35 * k) + half3(0.1 * k);
+            half3 lit = half3(r, g.g, b) * half(1.0 + 0.5 * k) + half3(0.13 * k * k);
             return half4(min(lit, half3(g.a)), g.a);
         }
     """.trimIndent()
