@@ -16,15 +16,28 @@ import android.view.View
  */
 object TileArt {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val letter = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val clip = Path()
-    // Light catching the top of the glass: one gradient in a 0..1 square, stretched onto each tile.
-    private val glint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val glintShader = android.graphics.LinearGradient(0f, 0f, 0f, 1f,
-        intArrayOf(Retro.withAlpha(android.graphics.Color.WHITE, 0.10f), android.graphics.Color.TRANSPARENT), floatArrayOf(0f, 0.6f),
-        android.graphics.Shader.TileMode.CLAMP)
-    private val glintMatrix = android.graphics.Matrix()
+    // Frosted glass, each layer drawn in a 0..1 square and stretched onto the tile: a pale veil
+    // (brighter at the top), a soft light in the top corner, fine grain, and a bright rim where light
+    // catches the edge.
+    private const val WHITE = android.graphics.Color.WHITE
+    private val veil = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = android.graphics.LinearGradient(0f, 0f, 0f, 1f, Retro.withAlpha(WHITE, 0.13f), Retro.withAlpha(WHITE, 0.035f),
+            android.graphics.Shader.TileMode.CLAMP)
+    }
+    private val light = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = android.graphics.RadialGradient(0.26f, 0.08f, 0.95f, Retro.withAlpha(WHITE, 0.16f), android.graphics.Color.TRANSPARENT,
+            android.graphics.Shader.TileMode.CLAMP)
+    }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        shader = android.graphics.LinearGradient(0f, 0f, 0f, 1f, Retro.withAlpha(WHITE, 0.30f), Retro.withAlpha(WHITE, 0.05f),
+            android.graphics.Shader.TileMode.CLAMP)
+    }
+    private val grain = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = Glass.noise(); alpha = 20 }
+    private val unit = android.graphics.Matrix()
+    private val rimRect = RectF()
 
     fun draw(c: Canvas, r: RectF, item: Item, icon: android.graphics.drawable.Drawable?, density: Float) {
         val radius = r.width() * 0.295f
@@ -42,18 +55,23 @@ object TileArt {
             c.restore()
             return
         }
-        // Plain glass: a soft light along the top, a faint edge, and the letter in warm ink.
-        glintMatrix.setScale(r.width(), r.height())
-        glintMatrix.postTranslate(r.left, r.top)
-        glintShader.setLocalMatrix(glintMatrix)
-        glint.shader = glintShader
-        c.drawRoundRect(r, radius, radius, glint)
-        rim.strokeWidth = density
-        rim.color = Retro.withAlpha(Retro.INK, 0.10f)
-        c.drawRoundRect(r, radius, radius, rim)
+        // Frosted glass, and the letter in warm ink.
+        unit.setScale(r.width(), r.height())
+        unit.postTranslate(r.left, r.top)
+        veil.shader.setLocalMatrix(unit)
+        light.shader.setLocalMatrix(unit)
+        edge.shader.setLocalMatrix(unit)
+        c.drawRoundRect(r, radius, radius, veil)
+        c.drawRoundRect(r, radius, radius, light)
+        c.drawRoundRect(r, radius, radius, grain)
+        edge.strokeWidth = density
+        val inset = density / 2f
+        rimRect.set(r)
+        rimRect.inset(inset, inset)
+        c.drawRoundRect(rimRect, radius - inset, radius - inset, edge)
         letter.typeface = Fonts.display
         letter.textSize = r.width() * 0.44f
-        letter.color = Retro.withAlpha(Retro.INK, 0.86f)
+        letter.color = Retro.withAlpha(Retro.INK, 0.92f)
         val ch = (item.name.firstOrNull { it.isLetterOrDigit() } ?: '•').uppercaseChar().toString()
         c.drawText(ch, r.centerX(), r.centerY() + letter.textSize * 0.35f, letter)
     }
@@ -196,8 +214,8 @@ class Glow(private val density: Float) : android.graphics.drawable.Drawable() {
         if (color == 0 || at.first.isNaN()) return
         if (cx.isNaN()) {
             cx = at.first; cy = at.second
-            p.shader = android.graphics.RadialGradient(cx, cy, 240f * density,
-                intArrayOf(Retro.withAlpha(color, 0.22f), Retro.withAlpha(color, 0.07f), android.graphics.Color.TRANSPARENT),
+            p.shader = android.graphics.RadialGradient(cx, cy, 270f * density,
+                intArrayOf(Retro.withAlpha(color, 0.36f), Retro.withAlpha(color, 0.13f), android.graphics.Color.TRANSPARENT),
                 floatArrayOf(0f, 0.45f, 1f), android.graphics.Shader.TileMode.CLAMP)
         }
         p.alpha = (255 * level).toInt()
