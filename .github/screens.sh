@@ -86,5 +86,5 @@ cat "$OUT/frames.txt"
 
 # Any crash in Vault, for reading without a phone.
 "$A" logcat -d | grep -B2 -A40 "FATAL EXCEPTION" > "$OUT/crashes.txt" || true
-"$A" logcat -d -s AndroidRuntime:E > "$OUT/runtime.txt" || true
+"$A" logcat -d -s AndroidRuntime:E VaultGlass:W > "$OUT/runtime.txt" || true
 ls -la "$OUT"
