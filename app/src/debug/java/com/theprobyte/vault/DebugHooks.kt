@@ -30,7 +30,22 @@ object DebugHooks {
             "show" -> { val l = list(); l.postDelayed({ l.demoShow() }, 900) }
             "detail" -> { list(); a.push(DetailScreen(a, loginWithCode().id)) }
             // The item page as glass over the list, opened from its row.
-            "glass", "glass_mid" -> { val l = list(); l.postDelayed({ l.demoOpen("Bike Share") }, 900) }
+            "glass" -> { val l = list(); l.postDelayed({ l.demoOpen("Bike Share") }, 900) }
+            // Held part-way: the tile and name between the row and the page, the name crossfading.
+            "glass_mid" -> {
+                val l = list()
+                l.postDelayed({ l.demoOpen("Bike Share") }, 900)
+                l.postDelayed({ (a.top() as? DetailScreen)?.demoAt(0.4f) }, 1500)
+            }
+            // Edit from the item page: its dock grown into the editor, and held part-way.
+            "edit_glass" -> { list(); val dt = DetailScreen(a, loginWithCode().id); a.push(dt); dt.postDelayed({ dt.demoEdit() }, 900) }
+            "edit_mid" -> {
+                list()
+                val dt = DetailScreen(a, loginWithCode().id)
+                a.push(dt)
+                dt.postDelayed({ dt.demoEdit() }, 900)
+                dt.postDelayed({ (a.top() as? EditorScreen)?.demoAt(0.45f) }, 1500)
+            }
             "copied" -> {
                 list()
                 val dt = DetailScreen(a, Session.data!!.live().first { it.name == "Bike Share" }.id)

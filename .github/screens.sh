@@ -31,7 +31,7 @@ shot() {
 
 "$A" shell am start -n com.theprobyte.vault/.MainActivity > /dev/null
 sleep 6
-for s in create unlock unlock_password list list_ring add_ring show sorted not_web search select detail glass copied address editor generator picture badge settings settings_feel icons_theme icons_soft icons_mono settings_security backup health folders chrome updates trash; do
+for s in create unlock unlock_password list list_ring add_ring show sorted not_web search select detail glass glass_mid copied address editor edit_glass edit_mid generator picture badge settings settings_feel icons_theme icons_soft icons_mono settings_security backup health folders chrome updates trash; do
   shot "$s"
 done
 for s in ${EXTRA_SHOTS:-}; do shot "$s"; done
@@ -41,8 +41,6 @@ shot list 3
 "$A" shell settings put global animator_duration_scale 10
 sleep 1
 shot reflow 1
-# The item page part-way through opening as glass over the list.
-shot glass_mid 4
 "$A" shell settings put global animator_duration_scale 0
 
 # What the phone was doing, in case the pictures come out blank.
