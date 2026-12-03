@@ -32,7 +32,7 @@ shot() {
 
 "$A" shell am start -n com.theprobyte.vault/.MainActivity > /dev/null
 sleep 6
-for s in create unlock unlock_password list pull_mid pull_lock trash_fold dock_glass list_ring ring_hover add_ring show swipe sorted not_web search search_empty select detail reveal_mid revealed more hold glass glass_mid copied clip_pill pressed address editor ring_edit edit_glass edit_mid edit_swipe edit_sink generator generator_roll picture badge settings settings_feel settings_look wall_list wall_detail wall_settings font_retro font_thin icons_original icons_theme icons_glass icons_mono icons_duotone icons_letters icons_round settings_icons settings_security backup health site_hint folders chrome updates trash; do
+for s in create unlock unlock_password list pull_mid pull_lock trash_fold dock_glass list_ring ring_hover add_ring show swipe sorted not_web search search_empty select detail reveal_mid revealed more hold glass glass_mid copied clip_pill pressed address editor ring_edit edit_glass edit_mid edit_swipe edit_at_15 edit_at_30 edit_at_60 edit_at_85 edit_sink generator generator_roll picture badge settings settings_feel settings_look wall_list wall_detail wall_settings font_retro font_thin icons_original icons_theme icons_glass icons_mono icons_duotone icons_letters icons_round settings_icons settings_security backup health site_hint folders chrome updates trash; do
   shot "$s"
 done
 for s in ${EXTRA_SHOTS:-}; do shot "$s"; done

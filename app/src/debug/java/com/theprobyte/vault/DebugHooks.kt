@@ -102,6 +102,14 @@ object DebugHooks {
                 a.push(dt)
                 dt.postDelayed({ dt.demoRaise(0.35f) }, 900)
             }
+            // The same swipe caught at several points (edit_at_15 is 15% of the way), to see it as it goes.
+            "edit_at_15", "edit_at_30", "edit_at_60", "edit_at_85" -> {
+                list()
+                val dt = DetailScreen(a, loginWithCode().id)
+                a.push(dt)
+                val k = shot.removePrefix("edit_at_").toInt() / 100f
+                dt.postDelayed({ dt.demoRaise(k) }, 900)
+            }
             "edit_sink" -> {
                 list()
                 val dt = DetailScreen(a, loginWithCode().id)
