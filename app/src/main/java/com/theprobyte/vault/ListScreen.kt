@@ -68,7 +68,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     private val selected = LinkedHashSet<String>()
     private lateinit var plus: View
     /** While you scroll, the section you're in ("B", "Past 7 days") floats at the top; it fades once you stop. */
-    private val section = Ui.text(context, "", 12f, Fonts.bodyMedium)
+    private val section = SectionTag(context)
     private var sectionShown = false
     private val hideSection = Runnable {
         sectionShown = false
@@ -149,14 +149,9 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         page.dock.addView(selectDock, Ui.lp())
         addView(page, LayoutParams(Ui.MATCH, Ui.MATCH))
 
-        section.gravity = Gravity.CENTER
-        section.letterSpacing = 0.14f
-        section.minWidth = (40 * d).toInt()
-        section.setPadding((14 * d).toInt(), (8 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
-        section.background = Glass(40f * d, d, null, Glass.Depth.FLOAT)
         section.alpha = 0f
         section.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        addView(section, LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.TOP or Gravity.START).apply {
+        addView(section, LayoutParams((240 * d).toInt(), (34 * d).toInt(), Gravity.TOP or Gravity.START).apply {
             leftMargin = (18 * d).toInt(); topMargin = (10 * d).toInt()
         })
         page.scroll.setOnScrollChangeListener { _, _, y, _, _ -> scrolled(y) }
@@ -164,11 +159,25 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         // The letter rail along the right edge, in the lower part of the screen where a thumb reaches.
         addView(rail, LayoutParams((30 * d).toInt(), Ui.WRAP, Gravity.END or Gravity.BOTTOM))
         page.dock.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ -> placeRail(bottom - top) }
-        rail.onLetter = { l ->
-            // smoothScrollTo takes over from a fling that's still coasting (a plain scrollTo would be
-            // overridden by it until it stopped), so the rail works mid-scroll too.
-            val at = if (l == STAR) rows.topOf("Favorites").takeIf { it >= 0 } ?: rows.topOf("Recent") else rows.topOf(l)
-            if (at >= 0) page.scroll.smoothScrollTo(0, rows.top + page.content.top + at - (8 * d).toInt())
+        rail.onStart = {
+            // Where each letter's section starts, as a place to scroll to (one not in the list keeps the last).
+            val range = maxOf(0, (page.scroll.getChildAt(0)?.height ?: 0) - (page.scroll.height - page.scroll.paddingTop - page.scroll.paddingBottom))
+            var last = 0
+            marks = IntArray(rail.count) { i ->
+                val l = rail.letter(i)
+                val at = if (l == STAR) rows.topOf("Favorites").takeIf { it >= 0 } ?: rows.topOf("Recent") else rows.topOf(l)
+                if (at >= 0) last = (rows.top + page.content.top + at - (8 * d).toInt()).coerceIn(0, range)
+                last
+            }
+            // A fling still coasting stops here; a glide already under way carries on from where it is.
+            page.scroll.fling(0)
+            if (glideRun == null) glide = Motion.settle(page.scroll.scrollY.toFloat())
+        }
+        rail.onSlide = { f -> glideTo(f) }
+        // Touching the list itself takes over from a glide.
+        page.scroll.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) { glideRun?.cancel(); glideRun = null }
+            false
         }
 
         rows.icon = { AppIcons.forItem(context, it, rows) }
@@ -185,14 +194,31 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         rows.onSwipe = { item, right -> swiped(item, right) }
     }
 
+    private var marks = IntArray(0)
+    private var glide = Motion.settle()
+    private var glideRun: Motion.Runner? = null
+
+    /**
+     * The list glides to [f] letters down the rail (between two letters, between their places), on a
+     * spring that's quick over a long way and gentle over a short one, and never overshoots.
+     */
+    private fun glideTo(f: Float) {
+        if (marks.isEmpty()) return
+        val i = f.toInt().coerceIn(0, marks.size - 1)
+        val j = (i + 1).coerceAtMost(marks.size - 1)
+        glide.to(marks[i] + (marks[j] - marks[i]) * (f - i))
+        if (glideRun == null) glideRun = Motion.run(this, glide, { v -> page.scroll.scrollTo(0, Math.round(v)) }) { glideRun = null }
+    }
+
     /** Shows which section is under the top of the screen, while the list moves. */
     private fun scrolled(y: Int) {
+        rows.scrolled()
         // Just under the soft fade at the top, in the rows' own coordinates.
         val at = y + (44 * d).toInt() - page.content.top - rows.top
         val s = if (at > 0 && search.text.isEmpty() && selected.isEmpty()) rows.sectionAt(at) else null
         if (s == null) { if (sectionShown) { removeCallbacks(hideSection); hideSection.run() }; return }
         val label = s.uppercase()
-        if (section.text.toString() != label) section.text = label
+        section.label = label
         if (!sectionShown) {
             sectionShown = true
             section.animate().alpha(1f).translationY(0f).setStartDelay(0).setDuration(180).start()
@@ -819,14 +845,25 @@ object QuickActions {
 
 /**
  * The letter rail: the letters in the list, top to bottom, down the right edge. Slide a thumb along it
- * to jump; a big letter shows beside your thumb and each new letter ticks.
+ * and the list glides after it: anywhere along the rail, between letters too, quickly when it's far and
+ * gently when it's close. The letters near your thumb swell, and a big letter shows beside it.
  */
 class AlphaRail(ctx: Context) : View(ctx) {
     private val d = resources.displayMetrics.density
     private var letters: List<String> = emptyList()
     private val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textSize = 11f * d; textAlign = Paint.Align.CENTER }
-    private var active = -1
-    var onLetter: (String) -> Unit = {}
+    /** Where the thumb is, counted in letters (0 is the first), between them too. */
+    private var at = 0f
+    private val touch = Motion.settle()
+    private val clock = Motion.Clock()
+    private val dim = Retro.withAlpha(Retro.INK, 0.5f)
+    /** A thumb came down on the rail. */
+    var onStart: () -> Unit = {}
+    /** The thumb is at [at] letters down the rail. */
+    var onSlide: (Float) -> Unit = {}
+
+    val count get() = letters.size
+    fun letter(i: Int) = letters[i]
 
     fun set(l: List<String>) {
         letters = l
@@ -836,12 +873,16 @@ class AlphaRail(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         if (letters.isEmpty()) return
+        val moving = touch.step(clock.dt(), clock.nowMs)
+        val t = touch.value.coerceIn(0f, 1f)
         val step = height / letters.size.toFloat()
         for ((i, l) in letters.withIndex()) {
-            p.color = if (i == active) Retro.MUSTARD else Retro.withAlpha(Retro.INK, 0.5f)
-            p.textSize = (if (i == active) 14f else 11f) * d
+            val e = (1f - abs(i - at) / 1.3f).coerceIn(0f, 1f) * t
+            p.color = Retro.blend(dim, Retro.MUSTARD, e)
+            p.textSize = (11f + 3.5f * e) * d
             c.drawText(l, width / 2f, step * i + step / 2 + p.textSize * 0.36f, p)
         }
+        if (moving) postInvalidateOnAnimation() else clock.rest()
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -850,17 +891,14 @@ class AlphaRail(ctx: Context) : View(ctx) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
-                val i = ((e.y / height) * letters.size).toInt().coerceIn(0, letters.size - 1)
-                if (i != active) {
-                    active = i
-                    Buzz.buzz(this, Buzz.Kind.SOFT)
-                    onLetter(letters[i])
-                    (parent as? ListScreen)?.let { bubble(it, letters[i], e.rawY) }
-                    invalidate()
-                }
+                at = ((e.y / height) * letters.size - 0.5f).coerceIn(0f, letters.size - 1f)
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) { touch.to(1f); onStart() }
+                onSlide(at)
+                (parent as? ListScreen)?.let { bubble(it, letters[Math.round(at).coerceIn(0, letters.size - 1)], e.rawY) }
+                invalidate()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                active = -1
+                touch.to(0f)
                 invalidate()
                 bubbleView?.animate()?.alpha(0f)?.setDuration(220)?.setStartDelay(150)?.start()
             }
@@ -878,7 +916,7 @@ class AlphaRail(ctx: Context) : View(ctx) {
             bubbleView = this
             parent.addView(this, FrameLayout.LayoutParams((72 * d).toInt(), (72 * d).toInt()))
         }
-        b.text = l
+        if (b.text.toString() != l) b.text = l
         val loc = IntArray(2)
         parent.getLocationOnScreen(loc)
         b.x = parent.width - 120 * d
@@ -1059,6 +1097,32 @@ class RowsView(ctx: Context) : View(ctx) {
         return -1
     }
 
+    private val vis = IntArray(2)
+    private val atWin = IntArray(2)
+    private val portWin = IntArray(2)
+    private var bandTop = 0
+    private var bandBottom = 0
+    private var port: View? = null
+
+    /** The part of the rows the screen shows now (top and bottom, in the rows' own coordinates). */
+    private fun seen(out: IntArray): Boolean {
+        val sv = port ?: (generateSequence(parent) { it.parent }.firstOrNull { it is android.widget.ScrollView } as? View)?.also { port = it }
+            ?: return false
+        if (sv.height == 0 || !isAttachedToWindow) return false
+        getLocationInWindow(atWin)
+        sv.getLocationInWindow(portWin)
+        out[0] = portWin[1] - atWin[1]
+        out[1] = out[0] + sv.height
+        return true
+    }
+
+    /** The list moved: once the screen nears the edge of what's drawn, the rows around it are drawn afresh. */
+    fun scrolled() {
+        if (!seen(vis)) return
+        val margin = (vis[1] - vis[0]) / 3
+        if ((vis[0] < bandTop + margin && bandTop > 0) || (vis[1] > bandBottom - margin && bandBottom < height)) invalidate()
+    }
+
     override fun onMeasure(w: Int, h: Int) {
         val total = if (tops.isEmpty()) 0 else tops.last() + (if (entries.last().header != null) headerH else rowH)
         setMeasuredDimension(MeasureSpec.getSize(w), total)
@@ -1084,6 +1148,16 @@ class RowsView(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         if (!c.getClipBounds(clip)) return
+        // Only the rows near the screen are drawn (a screen's worth either side), so redrawing (a press,
+        // a swipe, a picture arriving) costs the same with 20 items or 2,000.
+        val onScreen = seen(vis)
+        if (onScreen) {
+            val h = vis[1] - vis[0]
+            bandTop = (vis[0] - h).coerceAtLeast(0)
+            bandBottom = (vis[1] + h).coerceAtMost(height)
+            if (clip.top < bandTop) clip.top = bandTop
+            if (clip.bottom > bandBottom) clip.bottom = bandBottom
+        } else { bandTop = 0; bandBottom = height }
         if (cachedWidth != width) { cachedWidth = width; names.fill(null); subs.fill(null) }
         val dt = clock.dt()
         var moving = spring.step(dt, clock.nowMs)
@@ -1129,7 +1203,9 @@ class RowsView(ctx: Context) : View(ctx) {
             return
         }
         val start = indexAt(clip.top.toFloat()).coerceAtLeast(0)
-        val last = indexAt(clip.bottom.toFloat()).coerceAtLeast(start)
+        // The cascade counts from the first row on screen, not the first one drawn above it.
+        val first = indexAt(if (onScreen) maxOf(clip.top, vis[0]).toFloat() else clip.top.toFloat()).coerceAtLeast(start)
+        val last = indexAt(if (onScreen) minOf(clip.bottom, vis[1]).toFloat() else clip.bottom.toFloat()).coerceAtLeast(first)
         val sinceCascade = clock.nowMs - cascadeAt
         val cascading = cascadeAt > 0 && sinceCascade < 900
         var i = start
@@ -1138,7 +1214,7 @@ class RowsView(ctx: Context) : View(ctx) {
             var a = 1f
             if (cascading) {
                 // Rows come in from the top down, the way the list reads.
-                val k = ((sinceCascade - (i - start).coerceAtMost(last - start) * 26L) / 260f).coerceIn(0f, 1f)
+                val k = ((sinceCascade - (i - first).coerceIn(0, last - first) * 26L) / 260f).coerceIn(0f, 1f)
                 a = 1f - (1f - k) * (1f - k) * (1f - k)
                 top += 18 * d * (1f - a)
             }
@@ -1276,11 +1352,12 @@ class RowsView(ctx: Context) : View(ctx) {
     private var downY = 0f
 
     private val gd = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(e: MotionEvent): Boolean {
+        override fun onDown(e: MotionEvent): Boolean = true
+        // The row lights up once the finger has rested on it a moment, so a drag doesn't flash it.
+        override fun onShowPress(e: MotionEvent) {
             val i = indexAt(e.y)
             pressed = if (i >= 0 && entries[i].item != null) i else -1
-            invalidate()
-            return true
+            if (pressed >= 0) invalidate()
         }
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             val i = indexAt(e.y)
@@ -1431,5 +1508,31 @@ object ListOrder {
             t >= daysBack(29) -> "Past 30 days"
             else -> java.text.SimpleDateFormat("MMMM yyyy", Locale.getDefault()).apply { timeZone = zone }.format(java.util.Date(t))
         }
+    }
+}
+
+/**
+ * The section name floating at the top while the list moves ("B", "Past 7 days"), in a small glass
+ * pill. Drawn here rather than as text in a layout, so changing it mid-fling never re-lays out the screen.
+ */
+class SectionTag(ctx: Context) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val glass = Glass(40f * d, d, null, Glass.Depth.FLOAT)
+    private val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Fonts.bodyMedium
+        textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics)
+        letterSpacing = 0.14f
+        color = Retro.INK
+        textAlign = Paint.Align.CENTER
+    }
+    var label = ""
+        set(v) { if (v != field) { field = v; invalidate() } }
+
+    override fun onDraw(c: Canvas) {
+        if (label.isEmpty()) return
+        val w = maxOf(40 * d, p.measureText(label) + 28 * d).coerceAtMost(width.toFloat())
+        glass.setBounds(0, 0, w.toInt(), height)
+        glass.draw(c)
+        c.drawText(label, w / 2f, height / 2f - (p.descent() + p.ascent()) / 2f, p)
     }
 }
