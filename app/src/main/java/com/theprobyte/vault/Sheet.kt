@@ -155,10 +155,37 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
         invalidate()
     }
 
+    /** With nothing scrolled under the dock, its glass covers only the screen's colour: no blur needed. */
+    private val plain = Paint()
+    private var plainTop = Int.MIN_VALUE
+    private var plainBg = 0
+
+    /** Is any of what scrolls under the dock right now (rows past its top edge)? */
+    private fun anythingUnder(top: Int): Boolean {
+        val h = scroll.getChildAt(0) ?: return false
+        val bottom = scroll.top + scroll.translationY + h.bottom + h.translationY - scroll.scrollY
+        return bottom > top + 1
+    }
+
     override fun dispatchDraw(c: Canvas) {
         val top = (dock.top + dock.translationY).toInt()
         if (!frosted || !c.isHardwareAccelerated || dock.visibility != View.VISIBLE || top >= height || width == 0) {
             super.dispatchDraw(c)
+            return
+        }
+        if (!anythingUnder(top)) {
+            // The same as the frost would look over nothing: the screen's colour, coming in over the dock's top edge.
+            drawChild(c, scroll, drawingTime)
+            if (plainTop != top || plainBg != Retro.BG) {
+                plainTop = top
+                plainBg = Retro.BG
+                plain.shader = android.graphics.LinearGradient(0f, top.toFloat(), 0f, top + fade,
+                    Retro.withAlpha(Retro.BG, 0f), Retro.BG, android.graphics.Shader.TileMode.CLAMP)
+            }
+            plain.alpha = (255 * frostNode.alpha).toInt()
+            c.drawRect(0f, top.toFloat(), width.toFloat(), height.toFloat(), plain)
+            for (i in 0 until childCount) getChildAt(i).let { v -> if (v !== scroll && v !== dock) drawChild(c, v, drawingTime) }
+            drawChild(c, dock, drawingTime)
             return
         }
         contentNode.setPosition(0, 0, width, height)
