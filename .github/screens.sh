@@ -18,6 +18,7 @@ wake() {
 }
 wake
 "$A" logcat -c
+"$A" logcat -G 16M || true
 
 shot() {
   wake
@@ -49,6 +50,7 @@ for k in window_animation_scale transition_animation_scale animator_duration_sca
 : > "$OUT/frames.txt"
 measure() {
   local name="$1"; shift
+  "$A" shell log -t VaultPerf -p w "== $name" || true
   "$A" shell dumpsys gfxinfo com.theprobyte.vault reset > /dev/null
   "$@"
   sleep 1
@@ -88,4 +90,6 @@ cat "$OUT/frames.txt"
 # Any crash in Vault, for reading without a phone.
 "$A" logcat -d | grep -B2 -A40 "FATAL EXCEPTION" > "$OUT/crashes.txt" || true
 "$A" logcat -d -s AndroidRuntime:E VaultGlass:W > "$OUT/runtime.txt" || true
+# Main-thread work that took 4ms or more (debug builds log it), with a line where each timing starts.
+"$A" logcat -d -s VaultPerf:W > "$OUT/slow.txt" || true
 ls -la "$OUT"
