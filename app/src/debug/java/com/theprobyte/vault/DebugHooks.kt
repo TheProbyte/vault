@@ -23,6 +23,7 @@ object DebugHooks {
             "list_ring" -> { val l = list(); l.postDelayed({ l.demoRing() }, 900) }
             "add_ring" -> { val l = list(); l.postDelayed({ l.demoAddRing() }, 900) }
             "sorted" -> { val l = list(); l.postDelayed({ l.demoSort(ListOrder.ADDED) }, 600) }
+            "not_web" -> { val l = list(); l.postDelayed({ l.demoView("Not a website") }, 600) }
             "show" -> { val l = list(); l.postDelayed({ l.demoShow() }, 900) }
             "detail" -> { list(); a.push(DetailScreen(a, loginWithCode().id)) }
             "address" -> { list(); a.push(DetailScreen(a, Session.data!!.live().first { it.name == "Forum" }.id)) }

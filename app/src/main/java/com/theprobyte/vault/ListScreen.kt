@@ -275,6 +275,9 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     /** For the screenshots: the Show sheet. */
     fun demoShow() = openShow()
 
+    /** For the screenshots: the list narrowed to one view (as if picked in Show). */
+    fun demoView(v: String) { if (views.any { it.name == v }) { shown = v; paintLens(); refill(); toTop() } }
+
     /** For the screenshots: the list sorted another way (not remembered, unlike choosing it in Show). */
     fun demoSort(o: Int) { sort = o; paintLens(); refill(); toTop() }
 

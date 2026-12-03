@@ -41,12 +41,15 @@ class ShowSheet(host: MainActivity, options: List<Option>, current: String, sort
             folders.forEach { add(it) }
         }
         // Long folder lists scroll, so Sort and Manage folders always stay in reach.
-        val cap = (host.resources.displayMetrics.heightPixels * 0.5f).toInt()
+        val cap = (host.resources.displayMetrics.heightPixels * 0.56f).toInt()
         val scroll = object : ScrollView(host) {
             override fun onMeasure(w: Int, h: Int) =
                 super.onMeasure(w, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST))
         }
         scroll.isVerticalScrollBarEnabled = false
+        // The last rows fade out when there's more below, so it's clear the list goes on.
+        scroll.isVerticalFadingEdgeEnabled = true
+        scroll.setFadingEdgeLength((40 * d).toInt())
         scroll.overScrollMode = OVER_SCROLL_IF_CONTENT_SCROLLS
         scroll.addView(col, LayoutParams(Ui.MATCH, Ui.WRAP))
         body.addView(scroll, Ui.lp())
