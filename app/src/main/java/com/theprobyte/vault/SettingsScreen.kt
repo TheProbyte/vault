@@ -197,6 +197,8 @@ class SettingsScreen(host: MainActivity) : Screen(host) {
         val cards = Ui.hbox(context)
         cards.gravity = Gravity.TOP
         val score = Ui.text(context, "${health.score}", 34f, Fonts.display, Retro.strengthColor(health.score / 100f))
+        // It counts up as Settings opens.
+        score.post { Motion.count(score, (health.score - 30).coerceAtLeast(0), health.score) }
         cards.addView(SettingsUi.card(context, score, "Password health",
             if (health.toLookAt == 0) "All good" else "${health.toLookAt} to look at") { host.push(HealthScreen(host)) },
             LinearLayout.LayoutParams(0, Ui.MATCH, 1f).apply { rightMargin = (10 * d).toInt() })

@@ -49,7 +49,7 @@ class HealthScreen(host: MainActivity) : Screen(host) {
         head.gravity = Gravity.CENTER_HORIZONTAL
         head.setPadding(0, (24 * d).toInt(), 0, (18 * d).toInt())
         val f = r.score / 100f
-        val dial = Dial(context).apply { accent = Retro.strengthColor(f); caption = "${r.score} of 100"; level(f) }
+        val dial = Dial(context).apply { accent = Retro.strengthColor(f); caption = "${r.score} of 100"; counting = true; level(f) }
         head.addView(dial, LinearLayout.LayoutParams((168 * d).toInt(), (168 * d).toInt()))
         head.addView(Ui.text(context, when {
             r.total == 0 -> "No passwords to check yet"

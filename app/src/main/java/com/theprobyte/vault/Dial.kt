@@ -63,6 +63,8 @@ class Dial(ctx: Context) : View(ctx) {
     var totp: Totp? = null
     /** Text under the middle (seconds left, a strength word). */
     var caption: String? = null
+    /** With a level: the caption counts up with the ring as it fills ("88 of 100"), instead of [caption]. */
+    var counting = false
     var accent = Retro.MUSTARD
     var tickCount = 60
     var stroke = 3f
@@ -227,7 +229,8 @@ class Dial(ctx: Context) : View(ctx) {
             center.strokeWidth = 2.2f * d
             Glyphs.draw(c, g, cx, cy, trackR * 0.8f, center)
         }
-        caption?.let { s ->
+        val counted = if (counting && mode == Mode.LEVEL) "${(levelSpring.value * 100f).toInt().coerceIn(0, 100)} of 100" else caption
+        counted?.let { s ->
             label.textSize = (trackR * 0.26f).coerceIn(10 * d, 14 * d)
             c.drawText(s, cx, cy + trackR * 0.62f, label)
         }

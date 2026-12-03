@@ -74,6 +74,18 @@ object Motion {
         val nowMs get() = System.nanoTime() / 1_000_000
     }
 
+    /** [t] counts from [from] up (or down) to [to] on the text spring, written by [format]. */
+    fun count(t: android.widget.TextView, from: Int, to: Int, format: (Int) -> String = { it.toString() }) {
+        t.text = format(from)
+        val s = text(from.toFloat())
+        s.to(to.toFloat())
+        var last = from
+        run(t, s, { v ->
+            val n = kotlin.math.round(v).toInt()
+            if (n != last) { last = n; t.text = format(n) }
+        }, { t.text = format(to) })
+    }
+
     /** New content rises into place: each view comes up 18dp and fades in on the sheet spring, 34ms after the one before. */
     fun enter(views: List<View>, step: Long = 34L, startDelay: Long = 0L) {
         val now = System.nanoTime() / 1_000_000
