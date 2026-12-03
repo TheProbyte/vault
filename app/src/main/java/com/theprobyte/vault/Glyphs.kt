@@ -145,3 +145,46 @@ class RoundButton(ctx: Context, var glyph: Glyphs.G, private val filled: Boolean
         Glyphs.draw(c, glyph, cx, cy, 22 * d, ink)
     }
 }
+
+/**
+ * A line drawing you tap, with no glass of its own: a field's show, dice, QR code or remove, all the
+ * same size in the same column. Pressing it lights a soft round spot under it. [slash] crosses it
+ * out (the eye, while a password is showing).
+ */
+class GlyphTap(ctx: Context, var glyph: Glyphs.G, private val color: Int = Retro.withAlpha(Retro.INK, 0.74f),
+               onTap: (View) -> Unit) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val spot = Paint(Paint.ANTI_ALIAS_FLAG)
+    var slash = false
+        set(v) { field = v; invalidate() }
+
+    init {
+        Ui.pressable(this, 0.86f)
+        setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); onTap(it) }
+    }
+
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension((40 * d).toInt(), (40 * d).toInt())
+
+    override fun drawableStateChanged() {
+        super.drawableStateChanged()
+        invalidate()
+    }
+
+    override fun onDraw(c: Canvas) {
+        val cx = width / 2f
+        val cy = height / 2f
+        if (isPressed) {
+            spot.color = Retro.withAlpha(Retro.INK, 0.09f)
+            c.drawCircle(cx, cy, 19 * d, spot)
+        }
+        ink.color = color
+        ink.strokeWidth = 1.8f * d
+        Glyphs.draw(c, glyph, cx, cy, 19 * d, ink)
+        if (slash) {
+            ink.style = Paint.Style.STROKE
+            ink.strokeCap = Paint.Cap.ROUND
+            c.drawLine(cx - 8 * d, cy - 8 * d, cx + 8 * d, cy + 8 * d, ink)
+        }
+    }
+}

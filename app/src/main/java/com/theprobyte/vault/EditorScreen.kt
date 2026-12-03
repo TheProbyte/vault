@@ -14,17 +14,17 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * Adding or changing an item, on one page laid out like the item page: the tile and name on top (tap
- * the tile for a picture; folder and favorite are the small chips under the name), then one pane of
- * glass with a row per field, each one typed into where it sits. Cancel and Save ride in the dock
- * just above the keyboard, so you never reach up to finish. For a new item the kind (login, card,
- * note) is picked in the dock too. The password's dice open the generator. Leaving without saving
- * can be undone.
+ * Adding or changing an item, on one page laid out exactly like the item page: the tile and name on top
+ * (tap the tile for a picture; folder and favorite are the small chips under the name), then the same
+ * panes of glass with a row per field, each one typed into where it sits, and notes in a pane of their
+ * own. Close and Save ride in the dock just above the keyboard, so you never reach up to finish. For a
+ * new item the kind (login, card, note) is picked in the dock too. The password's dice open the
+ * generator. Leaving without saving can be undone.
  *
- * Opened from an item page ([grow], that page's dock on screen), frosted glass rises out of that dock
- * and melts up over the page: under it the page has already become the editor, in the same places,
- * each value gaining the line you type on; then it all settles where it belongs. It sinks back into
- * the dock to leave.
+ * Opened from an item page ([grow] is that page's dock), it doesn't cover the page: it becomes it. In
+ * the same places, over the same blurred list and the same glow, the values gain the line you type on,
+ * and what the page didn't show (empty fields, Add website, Add field) grows open. Leaving folds it
+ * back into the item page.
  */
 @SuppressLint("ViewConstructor")
 class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind, private val restored: Item? = null,
@@ -32,7 +32,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
 
     private val d = resources.displayMetrics.density
 
-    // ---- Glass: grown out of the item page's dock (declared before init, which uses them) ----
+    // ---- Glass: the item page turning into this one (declared before init, which uses them) ----
     override val glass: Boolean get() = grow != null
     private var opening = Motion.sheet(0f)
     private var openRun: Motion.Runner? = null
@@ -40,10 +40,6 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private var pull = 0f
     private var lean = 0f
     private var leaving = false
-    private val shape = android.graphics.RectF()
-    private var round = 0f
-    private val here = IntArray(2)
-    private val face = android.graphics.Paint().apply { color = Retro.withAlpha(Retro.BG, 0.86f) }
     private val original: Item? = id?.let { Session.data?.byId(it) }
     private val draft: Item = restored ?: original?.copy() ?: Item(kind = startKind, login = if (startKind == Kind.LOGIN) Login() else null)
     private val originalJson = (original ?: Item(id = draft.id, kind = startKind, created = draft.created, login = if (startKind == Kind.LOGIN) Login() else null)).toJson().toString()
@@ -52,10 +48,13 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private var sheet: Sheet? = null
     /** The rows you type in, for their lines to draw in as it opens. */
     private val rows = ArrayList<EditRow>()
+    /** What the item page didn't show, which grows open as it turns into the editor. */
+    private val growing = ArrayList<Growing>()
     private var lines = 1f
     /** How far the page sits below where it belongs, at the start: where the item page had its header. */
     private var shift = 0f
     private var saved = false
+    private var glowFollow: View.OnLayoutChangeListener? = null
 
     // Fields, by kind (only the ones on screen are used).
     private val name = Ui.input(context, "Name")
@@ -72,9 +71,10 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private var passCaption: TextView? = null
     private val uriRows = ArrayList<Pair<EditText, LoginUri?>>()
     private var mainPane: LinearLayout? = null
-    private var notesRow: View? = null
+    private var addSite: View? = null
     private val fieldRows = ArrayList<Triple<EditText, EditText, CustomField>>()
-    private val fieldPane = Ui.vbox(context)
+    private var fieldPane: Growing? = null
+    private var addField: View? = null
     private val identityInputs = LinkedHashMap<String, EditText>()
     private var folder = draft.folder
     private var favOn = draft.favorite
@@ -85,7 +85,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     init {
         page.content.addView(form, Ui.lp())
 
-        // ---- The dock: kind (when new), then Cancel · Save ----
+        // ---- The dock: kind (when new), then Close · Save ----
         if (original == null && restored == null) {
             val kinds = listOf(Kind.LOGIN, Kind.CARD, Kind.NOTE)
             page.dock.addView(Ui.pills(context, listOf("Login", "Card", "Note"), kinds.indexOf(draft.kind).coerceAtLeast(0)) { k ->
@@ -98,7 +98,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         }
         val bar = Ui.hbox(context)
         bar.addView(RoundButton(context, Glyphs.G.CLOSE) { host.pop() })
-        val saveBtn = Ui.button(context, "Save", filled = true) { save() }
+        val saveBtn = Ui.button(context, "Save", filled = true, glyph = Glyphs.G.CHECK) { save() }
         saveBtn.minHeight = (52 * d).toInt()
         bar.addView(saveBtn, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt() })
         page.dock.addView(bar, Ui.lp())
@@ -107,18 +107,13 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         if (draft.kind == Kind.CARD && draft.card == null) draft.card = Card()
         buildForm()
         if (glass) {
-            // Frosted glass rather than the solid screen: the item page shows behind it, blurred.
+            // The item page's glass, not a screen of its own: the blurred list shows through.
             background = null
-            setWillNotDraw(false)
-            outlineProvider = object : android.view.ViewOutlineProvider() {
-                override fun getOutline(v: View, o: android.graphics.Outline) =
-                    o.setRoundRect(shape.left.toInt(), shape.top.toInt(), shape.right.toInt(), shape.bottom.toInt(), round)
-            }
-            clipToOutline = true
-            // The keyboard coming and going changes the height: the glass keeps filling the screen.
+            isClickable = true
+            // The keyboard coming and going changes the height: everything stays where it belongs.
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> if (!leaving) frame() }
             page.alpha = 0f
-            // Just before the first frame (once sizes are known), it starts as the dock and grows.
+            // Just before the first frame (once sizes are known), it starts as the item page and opens.
             viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw(): Boolean {
                     viewTreeObserver.removeOnPreDrawListener(this)
@@ -149,32 +144,25 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         if (original == null && restored == null && name.text.isEmpty()) host.showKeyboard(name)
     }
 
-    /** Puts everything where it is for how far it has grown, and how far a back gesture pulls it. */
+    private fun smooth(x: Float): Float { val k = x.coerceIn(0f, 1f); return k * k * (3f - 2f * k) }
+
+    /** How open what the item page didn't show is, for how far it has turned into the editor. */
+    private fun growK(): Float = if (!glass) 1f else smooth((opening.value - 0.1f) / 0.6f)
+
+    /** Puts everything where it is for how far it has turned, and how far a back gesture pulls it. */
     private fun frame() {
-        val g = grow ?: return
+        if (!glass) return
         val p = opening.value
         val q = p.coerceIn(0f, 1f)
-        // Where this screen sits, untouched by its own lean and shrink.
-        (parent as? View)?.getLocationOnScreen(here)
-        here[0] += left
-        here[1] += top
-        // From the dock (just below its soft top edge) to the whole screen.
-        val l = g.left - here[0]
-        val t = g.top + 14 * d - here[1]
-        val r = g.right - here[0]
-        val b = g.bottom - here[1]
-        shape.set(l * (1f - p), t * (1f - p), r + (width - r) * p, b + (height - b) * p)
-        round = 28 * d * (1f - q) + 30 * d * pull
-        invalidateOutline()
-        face.alpha = (255 * 0.86f * (q * 3f).coerceAtMost(1f)).toInt()
-        invalidate()
-        under?.let { Motion.frost(it, q * (1f - 0.5f * pull)) }
-        // Under the rising glass the item page has already become the editor, where it was; the lines
-        // you type on draw in, and then everything settles into place (and back, to leave).
-        page.alpha = ((q - 0.02f) / 0.22f).coerceIn(0f, 1f)
+        // The item page gives way as this one, in the same places, comes up in its stead.
+        val k = smooth((q - 0.02f) / 0.3f)
+        page.alpha = k
+        under?.alpha = 1f - k
         page.scroll.translationY = shift * (1f - p)
-        val k = ((q - 0.2f) / 0.6f).coerceIn(0f, 1f)
-        lines = k * k * (3f - 2f * k)
+        // What the item page didn't have grows open, and the lines you type on draw in.
+        val g = growK()
+        for (v in growing) v.open = g
+        lines = smooth((q - 0.2f) / 0.6f)
         for (r in rows) r.k = lines
         // A back gesture: it shrinks a little toward the dock and leans with your thumb.
         val s = 1f - 0.06f * pull
@@ -185,20 +173,15 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         translationX = lean
     }
 
-    /** For the screenshots: held part-way grown ([p] 0 to 1). */
+    /** For the screenshots: held part-way turned ([p] 0 to 1). */
     fun demoAt(p: Float) { openRun?.cancel(); opening.snap(p); frame() }
-
-    override fun onDraw(c: android.graphics.Canvas) {
-        if (glass) c.drawRect(shape, face)
-        super.onDraw(c)
-    }
 
     override fun leave(done: () -> Unit) {
         leaving = true
         sheet?.close()
         pullRun?.cancel()
         openRun?.cancel()
-        // Back down into the dock, without a bounce; any pull lets go on the way.
+        // Back into the item page, without a bounce; any pull lets go on the way.
         val p0 = opening.value.coerceAtLeast(0.001f)
         val pull0 = pull
         val lean0 = lean
@@ -209,7 +192,12 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
             pull = pull0 * k
             lean = lean0 * k
             frame()
-        }, done)
+        }, { under?.alpha = 1f; done() })
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        if (glass) under?.alpha = 1f
     }
 
     override fun backPull(p: Float, fromLeft: Boolean) {
@@ -237,11 +225,11 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
 
     private fun gap() = (10 * d).toInt()
 
-    /** A small glass chip (folder, favorite, add). */
+    /** A small glass chip (folder, favorite). */
     private fun chip(text: String, onClick: (View) -> Unit): TextView {
         val t = Ui.text(context, text, 13.5f, Fonts.body, Retro.withAlpha(Retro.INK, 0.86f))
         t.isSingleLine = true
-        t.setPadding((13 * d).toInt(), (6 * d).toInt(), (13 * d).toInt(), (6 * d).toInt())
+        t.setPadding((12 * d).toInt(), (5 * d).toInt(), (12 * d).toInt(), (5 * d).toInt())
         t.background = Lens(d)
         Ui.pressable(t)
         t.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); onClick(it) }
@@ -255,33 +243,79 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         favChip.textSize = 13.5f
     }
 
-    /** A pane of glass, as on the item page (a touch clearer over it). */
-    private fun pane(): LinearLayout = Ui.vbox(context).apply {
-        background = if (glass) Glass(22 * d, d, Retro.withAlpha(Retro.SHEET, 0.8f)) else Glass(22 * d, d)
+    /** Marks [v] as something the item page didn't show, so it grows open with the editor. */
+    private fun <T : Growing> fresh(v: T, isNew: Boolean = true): T {
+        if (isNew && glass) { v.open = growK(); growing.add(v) }
+        return v
     }
 
-    /** One row of a pane: [caption] over [input], what's on the right after, and an orange [note] under it. */
-    private fun row(caption: String, input: EditText, vararg extra: View, note: TextView? = null): EditRow {
+    /** A pane of glass, exactly as on the item page. */
+    private fun pane(isNew: Boolean = false): Growing = fresh(Growing(context).apply {
+        orientation = LinearLayout.VERTICAL
+        background = if (glass) Glass(22 * d, d, Retro.withAlpha(Retro.SHEET, 0.8f)) else Glass(22 * d, d)
+    }, isNew)
+
+    /**
+     * One row of a pane, the item page's row with a line to type on: [caption] over [input], what's on
+     * the right after it (each the same size, in one column), and an orange [note] under it.
+     */
+    private fun row(caption: String, input: EditText, vararg extra: View, note: TextView? = null, isNew: Boolean = false): EditRow {
         Ui.detach(input)
         val cap = Ui.label(context, caption)
         val r = EditRow(context, cap, input)
-        r.setPadding((18 * d).toInt(), (11 * d).toInt(), (10 * d).toInt(), (11 * d).toInt())
+        r.setPadding((18 * d).toInt(), (11 * d).toInt(), (8 * d).toInt(), (11 * d).toInt())
         r.minimumHeight = (62 * d).toInt()
         val words = Ui.vbox(context)
         words.addView(cap)
-        input.setPadding(0, (3 * d).toInt(), 0, (5 * d).toInt())
-        words.addView(input, Ui.lp(top = (1 * d).toInt()))
+        input.setPadding(0, 0, 0, (5 * d).toInt())
+        words.addView(input, Ui.lp(top = (2 * d).toInt()))
         if (note != null) words.addView(note, Ui.lp())
         r.addView(words, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        for (x in extra) { Ui.detach(x); r.addView(x, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (6 * d).toInt() }) }
+        for (x in extra) { Ui.detach(x); r.addView(x, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP)) }
         r.k = lines
         rows.add(r)
-        return r
+        return fresh(r, isNew)
+    }
+
+    /** "Add website", "Add field": a quiet last row of a pane, a plus in the accent and the words. */
+    private fun addRow(words: String, onClick: () -> Unit): Growing {
+        val r = Growing(context)
+        r.orientation = LinearLayout.HORIZONTAL
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.setPadding((18 * d).toInt(), 0, (18 * d).toInt(), 0)
+        r.minimumHeight = (50 * d).toInt()
+        val plus = GlyphView(context, Glyphs.G.PLUS, Retro.MUSTARD)
+        r.addView(plus, LinearLayout.LayoutParams((18 * d).toInt(), (18 * d).toInt()).apply { rightMargin = (12 * d).toInt() })
+        r.addView(Ui.text(context, words, 15f, Fonts.body, Retro.withAlpha(Retro.INK, 0.8f)))
+        r.isClickable = true
+        r.background = android.graphics.drawable.StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), android.graphics.drawable.ColorDrawable(Retro.withAlpha(Retro.INK, 0.06f)))
+            setExitFadeDuration(240)
+        }
+        r.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); onClick() }
+        return fresh(r)
+    }
+
+    /** A row you just added springs open where it is. */
+    private fun growIn(v: Growing) {
+        v.open = 0f
+        val s = Motion.sheet(0f)
+        s.to(1f)
+        Motion.run(v, s, { x -> v.open = x.coerceAtLeast(0f) })
+    }
+
+    /** A row you removed folds shut, then goes. */
+    private fun foldAway(v: Growing, gone: () -> Unit) {
+        growing.remove(v)
+        val s = Motion.settle(v.open)
+        s.to(0f)
+        Motion.run(v, s, { x -> v.open = x.coerceAtLeast(0f) }, gone)
     }
 
     private fun buildForm() {
         form.removeAllViews()
         rows.clear()
+        growing.clear()
 
         // ---- The header, as on the item page: the tile, the name, then folder and favorite ----
         val head = Ui.hbox(context)
@@ -308,44 +342,53 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         chips.addView(folderChip, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = (8 * d).toInt() })
         chips.addView(favChip)
         paintChips()
-        words.addView(chips, Ui.lp(top = (6 * d).toInt()))
+        words.addView(chips, Ui.lp(top = (4 * d).toInt()))
         head.addView(words, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
         form.addView(head, Ui.lp())
+        // The item page's glow, the tile's own colour, behind the header (it moves with the tile).
+        val tone = AppIcons.tone(context, draft)
+        glowFollow?.let { l -> form.removeOnLayoutChangeListener(l) }
+        glowFollow = null
+        if (tone != null) {
+            val glow = (page.backdrop as? Glow) ?: Glow(d).also { g -> page.backdrop = g }
+            glow.color = tone
+            glowFollow = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> val (x, y) = page.centreOf(tile); glow.centre(x, y) }
+                .also { l -> form.addOnLayoutChangeListener(l) }
+        } else page.backdrop = null
 
-        // ---- One pane: a row per field ----
-        val main = pane()
-        mainPane = main
-        form.addView(main, Ui.lp(bottom = gap()))
-        when (draft.kind) {
-            Kind.LOGIN -> loginForm(main)
-            Kind.CARD -> cardForm(main)
-            Kind.NOTE -> {}
-            Kind.IDENTITY -> identityForm(main)
+        // ---- The fields, in the item page's panes ----
+        mainPane = null
+        addSite = null
+        if (draft.kind != Kind.NOTE) {
+            val main = pane()
+            mainPane = main
+            form.addView(main, Ui.lp(bottom = gap()))
+            when (draft.kind) {
+                Kind.LOGIN -> loginForm(main)
+                Kind.CARD -> cardForm(main)
+                Kind.IDENTITY -> identityForm(main)
+                Kind.NOTE -> {}
+            }
         }
+
+        // Your own fields, with Add field last.
+        fieldRows.clear()
+        val fp = pane(isNew = draft.fields.isEmpty())
+        fieldPane = fp
+        form.addView(fp, Ui.lp(bottom = gap()))
+        for (f in draft.fields) addFieldRow(f)
+        val af = addRow("Add field") { addFieldRow(CustomField("", ""), focus = true) }
+        addField = af
+        fp.addView(af, Ui.lp())
+
+        // Notes, in a pane of their own.
         notes.setText(draft.notes)
         notes.minLines = if (draft.kind == Kind.NOTE) 6 else 1
         notes.maxLines = if (draft.kind == Kind.NOTE) 14 else 4
         notes.gravity = Gravity.TOP
-        val nr = row("Notes", notes)
-        notesRow = nr
-        main.addView(nr, Ui.lp())
-
-        // Your own fields, in a pane of their own (once there are any).
-        fieldRows.clear()
-        fieldPane.removeAllViews()
-        fieldPane.background = pane().background
-        Ui.detach(fieldPane)
-        form.addView(fieldPane, Ui.lp(bottom = gap()))
-        for (f in draft.fields) addFieldRow(f)
-        fieldPane.visibility = if (fieldRows.isEmpty()) View.GONE else View.VISIBLE
-
-        // ---- Adding more, low and small ----
-        val adds = Ui.hbox(context)
-        adds.setPadding((4 * d).toInt(), (2 * d).toInt(), 0, (4 * d).toInt())
-        if (draft.kind == Kind.LOGIN) adds.addView(chip("+ Website") { addUriRow(null, focus = true) },
-            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = (8 * d).toInt() })
-        adds.addView(chip("+ Field") { addFieldRow(CustomField("", ""), focus = true) })
-        form.addView(adds, Ui.lp())
+        val np = pane(isNew = draft.notes.isEmpty())
+        np.addView(row("Notes", notes), Ui.lp())
+        form.addView(np, Ui.lp(bottom = gap()))
     }
 
     /** Folder: the folders you have, or a new one, in a sheet. */
@@ -384,27 +427,28 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private fun loginForm(main: LinearLayout) {
         val l = draft.login ?: Login().also { draft.login = it }
         user.setText(l.username)
-        main.addView(row("Username", user), Ui.lp())
+        main.addView(row("Username", user, isNew = l.username.isEmpty()), Ui.lp())
         pass.setText(l.password)
-        var showing = false
-        val show = Ui.link(context, "Show", Retro.DIM) { v ->
-            showing = !showing
-            Ui.reveal(pass, showing)
-            (v as TextView).text = if (showing) "Hide" else "Show"
+        lateinit var eye: GlyphTap
+        eye = GlyphTap(context, Glyphs.G.EYE) {
+            eye.slash = !eye.slash
+            Ui.reveal(pass, eye.slash)
         }
-        val gen = RoundButton(context, Glyphs.G.DICE) { openGenerator() }
-        gen.size = 40
-        val pr = row("Password", pass, show, gen)
+        val gen = GlyphTap(context, Glyphs.G.DICE) { openGenerator() }
+        val pr = row("Password", pass, eye, gen, isNew = l.password.isEmpty())
         passCaption = pr.caption
         main.addView(pr, Ui.lp())
         showStrength()
         totp.setText(l.totp)
         // A screenshot of the site's QR code fills this in, so there's nothing to type.
-        val scan = RoundButton(context, Glyphs.G.QR) { scanQr() }.apply { size = 40 }
-        main.addView(row("2FA setup key", totp, scan), Ui.lp())
+        val scan = GlyphTap(context, Glyphs.G.QR) { scanQr() }
+        main.addView(row("2FA setup key", totp, scan, isNew = l.totp.isEmpty()), Ui.lp())
         uriRows.clear()
         for (u in l.uris) addUriRow(u)
         if (l.uris.isEmpty()) addUriRow(null)
+        val add = addRow("Add website") { addUriRow(null, focus = true) }
+        addSite = add
+        main.addView(add, Ui.lp())
     }
 
     private fun addUriRow(u: LoginUri?, focus: Boolean = false) {
@@ -439,17 +483,17 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
                 note.postDelayed(check, 900)
             }
         })
-        val remove = RoundButton(context, Glyphs.G.CLOSE) {
+        val remove = GlyphTap(context, Glyphs.G.CLOSE, Retro.DIM) {
             uriRows.remove(pair)
             rows.remove(row)
-            main.removeView(row)
-        }.apply { size = 34; tint = Retro.DIM }
-        row = row(caption, e, remove, note = note)
+            foldAway(row) { main.removeView(row) }
+        }
+        row = row(caption, e, remove, note = note, isNew = u == null)
         uriRows.add(pair)
-        // Websites sit after the other fields, before the notes.
-        val at = notesRow?.let { main.indexOfChild(it) }?.takeIf { it >= 0 } ?: main.childCount
+        // Websites sit after the other fields, before Add website.
+        val at = addSite?.let { main.indexOfChild(it) }?.takeIf { it >= 0 } ?: main.childCount
         main.addView(row, at, Ui.lp())
-        if (focus) { e.requestFocus(); host.showKeyboard(e) }
+        if (focus) { growIn(row); e.requestFocus(); host.showKeyboard(e) }
     }
 
     /** From Password health: straight to the first address that isn't a website, ready to fix. */
@@ -461,32 +505,32 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     }
 
     private fun addFieldRow(f: CustomField, focus: Boolean = false) {
+        val pane = fieldPane ?: return
         val n = Ui.input(context, "Field name")
         val v = Ui.input(context, "Value", secret = f.type == FieldType.HIDDEN, mono = f.type == FieldType.HIDDEN)
         n.setText(f.name); v.setText(f.value)
         // The field's name is typed where a caption would be.
-        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         n.typeface = Fonts.bodyMedium
-        n.letterSpacing = 0.08f
+        n.letterSpacing = 0.16f
         n.setTextColor(Retro.DIM)
         n.setPadding(0, 0, 0, 0)
         val t = Triple(n, v, f)
         lateinit var row: EditRow
-        val remove = RoundButton(context, Glyphs.G.CLOSE) {
+        val remove = GlyphTap(context, Glyphs.G.CLOSE, Retro.DIM) {
             fieldRows.remove(t)
             rows.remove(row)
-            fieldPane.removeView(row)
-            if (fieldRows.isEmpty()) fieldPane.visibility = View.GONE
-        }.apply { size = 34; tint = Retro.DIM }
-        row = row(if (f.type == FieldType.HIDDEN) "Hidden field" else "Field", v, remove)
+            foldAway(row) { pane.removeView(row) }
+        }
+        row = row(if (f.type == FieldType.HIDDEN) "Hidden field" else "Field", v, remove, isNew = focus)
         // Its own name in place of the caption.
         val words = row.caption.parent as LinearLayout
         words.removeView(row.caption)
         words.addView(n, 0, Ui.lp())
         fieldRows.add(t)
-        fieldPane.addView(row, Ui.lp())
-        fieldPane.visibility = View.VISIBLE
-        if (focus) { n.requestFocus(); host.showKeyboard(n) }
+        val at = addField?.let { pane.indexOfChild(it) }?.takeIf { it >= 0 } ?: pane.childCount
+        pane.addView(row, at, Ui.lp())
+        if (focus) { growIn(row); n.requestFocus(); host.showKeyboard(n) }
     }
 
     private fun cardForm(main: LinearLayout) {
@@ -497,10 +541,10 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         month.inputType = android.text.InputType.TYPE_CLASS_NUMBER
         year.inputType = android.text.InputType.TYPE_CLASS_NUMBER
         code.inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
-        main.addView(row("Cardholder", holder), Ui.lp())
-        main.addView(row("Number", number), Ui.lp())
+        main.addView(row("Cardholder", holder, isNew = c.holder.isEmpty()), Ui.lp())
+        main.addView(row("Number", number, isNew = c.number.isEmpty()), Ui.lp())
         // Expiry and the code side by side, so the card fits on one page.
-        val pair = Ui.hbox(context)
+        val pair = fresh(Growing(context).apply { orientation = LinearLayout.HORIZONTAL }, c.expMonth.isEmpty() && c.code.isEmpty())
         month.minEms = 2; year.minEms = 3
         val exp = row("Expires", month)
         val words = month.parent as LinearLayout
@@ -510,11 +554,14 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         both.addView(Ui.text(context, "/", 16.5f, Fonts.body, Retro.DIM), LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (6 * d).toInt(); rightMargin = (6 * d).toInt() })
         Ui.detach(year)
         both.addView(year, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
-        words.addView(both, Ui.lp(top = (1 * d).toInt()))
+        words.addView(both, Ui.lp(top = (2 * d).toInt()))
+        exp.hair = false
+        val sec = row("Security code", code)
+        sec.hair = false
         pair.addView(exp, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        pair.addView(row("Security code", code), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        pair.addView(sec, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
         main.addView(pair, Ui.lp())
-        main.addView(row("Brand", brand), Ui.lp())
+        main.addView(row("Brand", brand, isNew = c.brand.isEmpty()), Ui.lp())
     }
 
     private fun identityForm(main: LinearLayout) {
@@ -524,7 +571,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
             val e = Ui.input(context, k)
             e.setText(o.optString(k))
             identityInputs[k] = e
-            main.addView(row(k.replace(Regex("([a-z])([A-Z])"), "$1 $2"), e), Ui.lp())
+            main.addView(row(k.replace(Regex("([a-z])([A-Z])"), "$1 $2"), e, isNew = o.optString(k).isEmpty()), Ui.lp())
         }
     }
 
@@ -827,16 +874,44 @@ class Stepper(ctx: Context, name: String, private val min: Int, private val max:
 }
 
 /**
- * A row of the editor's pane, like a row of the item page's: a [caption], and the [field] under it
- * with the line you type on. The line draws itself in from the left ([k], as the item page turns
- * into the editor) and goes mustard while you're typing there, the caption with it. A hairline sits
- * between rows, as on the item page.
+ * Something on the editor that the item page didn't show (an empty field, Add website, a pane): it
+ * takes [open] of its height (0 to 1) and fades with it, so it grows open in place. A fine line sits
+ * above it when it isn't the first in its pane, as between the item page's rows.
+ */
+open class Growing(ctx: Context) : LinearLayout(ctx) {
+    protected val d = resources.displayMetrics.density
+    private val hairPaint = android.graphics.Paint().apply { color = Retro.withAlpha(Retro.INK, 0.07f) }
+    var hair = true
+    var open = 1f
+        set(v) {
+            if (v == field) return
+            field = v
+            alpha = (v * 1.4f - 0.2f).coerceIn(0f, 1f)
+            requestLayout()
+        }
+
+    init { setWillNotDraw(false) }
+
+    override fun onMeasure(w: Int, h: Int) {
+        super.onMeasure(w, h)
+        if (open < 1f) setMeasuredDimension(measuredWidth, (measuredHeight * open.coerceAtLeast(0f)).toInt())
+    }
+
+    override fun dispatchDraw(c: android.graphics.Canvas) {
+        super.dispatchDraw(c)
+        val p = parent as? LinearLayout ?: return
+        if (hair && p.orientation == VERTICAL && p.indexOfChild(this) > 0) c.drawRect(18 * d, 0f, width - 18 * d, 1f, hairPaint)
+    }
+}
+
+/**
+ * A row of the editor's pane, a row of the item page's with a line to type on: a [caption], and the
+ * [field] under it. The line draws itself in from the left ([k], as the item page turns into the
+ * editor) and goes mustard while you're typing there, the caption with it.
  */
 @SuppressLint("ViewConstructor")
-class EditRow(ctx: Context, val caption: TextView, val field: EditText) : LinearLayout(ctx) {
-    private val d = resources.displayMetrics.density
+class EditRow(ctx: Context, val caption: TextView, val field: EditText) : Growing(ctx) {
     private val line = android.graphics.Paint()
-    private val hair = android.graphics.Paint().apply { color = Retro.withAlpha(Retro.INK, 0.07f) }
     private var lit = false
     private var was: Int = caption.currentTextColor
     var k = 1f
@@ -845,7 +920,6 @@ class EditRow(ctx: Context, val caption: TextView, val field: EditText) : Linear
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setWillNotDraw(false)
         field.setOnFocusChangeListener { _, has ->
             lit = has
             if (has) { was = caption.currentTextColor; caption.setTextColor(Retro.MUSTARD) } else caption.setTextColor(was)
@@ -855,18 +929,14 @@ class EditRow(ctx: Context, val caption: TextView, val field: EditText) : Linear
 
     override fun dispatchDraw(c: android.graphics.Canvas) {
         super.dispatchDraw(c)
-        val p = parent as? android.view.ViewGroup
-        if (p != null && p.indexOfChild(this) > 0 && p.orientation() == VERTICAL) c.drawRect(18 * d, 0f, width - 18 * d, 1f, hair)
         if (k <= 0.004f) return
         // Where the field is, inside its column.
         var x = field.left.toFloat()
         var y = field.bottom.toFloat()
         var v = field.parent as? View
         while (v != null && v !== this) { x += v.left; y += v.top; v = v.parent as? View }
-        val w = (width - 10 * d - x).coerceAtLeast(0f)
+        val w = (field.width.toFloat()).coerceAtLeast(0f)
         line.color = if (lit) Retro.withAlpha(Retro.MUSTARD, 0.8f) else Retro.withAlpha(Retro.INK, 0.13f)
         c.drawRect(x, y - (if (lit) 1.5f else 1f) * d, x + w * k, y, line)
     }
-
-    private fun android.view.ViewGroup.orientation() = (this as? LinearLayout)?.orientation ?: VERTICAL
 }
