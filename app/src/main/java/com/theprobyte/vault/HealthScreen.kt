@@ -50,6 +50,8 @@ class HealthScreen(host: MainActivity) : Screen(host) {
         head.setPadding(0, (24 * d).toInt(), 0, (18 * d).toInt())
         val f = r.score / 100f
         val dial = Dial(context).apply { accent = Retro.strengthColor(f); caption = "${r.score} of 100"; countTo = r.score; level(f) }
+        // Everything in order: once the ring has filled, a light runs round it.
+        if (r.score >= 100) dial.postDelayed({ dial.sweep() }, 900)
         head.addView(dial, LinearLayout.LayoutParams((168 * d).toInt(), (168 * d).toInt()))
         head.addView(Ui.text(context, when {
             r.total == 0 -> "No passwords to check yet"

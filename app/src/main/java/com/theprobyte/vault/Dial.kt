@@ -99,6 +99,16 @@ class Dial(ctx: Context) : View(ctx) {
     private val rattle = Spring(0f, 900f, 0.16f)
     private val tug = Spring(0f, 700f, 0.3f)
     private var refusedAt = 0L
+    /** A full score: one slow light runs round the ring (seconds into it, or -1). */
+    private var sweepT = -1f
+
+    /** A perfect score: once round, a light runs along the full ring, lighting the ticks it passes. */
+    fun sweep() {
+        if (!Motion.on) return
+        sweepT = 0f
+        clock.rest()
+        invalidate()
+    }
 
     private var levelTarget = 0f
     fun level(f: Float) { mode = Mode.LEVEL; levelTarget = f.coerceIn(0f, 1f); levelSpring.to(levelTarget); clock.rest(); invalidate() }
@@ -241,6 +251,19 @@ class Dial(ctx: Context) : View(ctx) {
             }
         }
         val handK = handGlow.value.coerceIn(0f, 1f)
+        // The perfect-score light: its head goes once round from the top, easing in and out.
+        var head = Float.NaN
+        var sweepA = 0f
+        if (sweepT >= 0f) {
+            sweepT += dt
+            val k = (sweepT / 1.7f).coerceIn(0f, 1f)
+            if (k >= 1f) { sweepT = -1f; Buzz.buzz(this, Buzz.Kind.CONFIRM) }
+            else {
+                head = 360f * (k * k * (3f - 2f * k))
+                sweepA = minOf(1f, k * 8f, (1f - k) * 5f)
+                moving = true
+            }
+        }
         val red = if (refusedAt == 0L) 0f else (1f - ((now - refusedAt) / 1e9f) / 0.6f).coerceIn(0f, 1f)
         if (red > 0f) moving = true
         if (mode == Mode.BUSY) {
@@ -276,6 +299,13 @@ class Dial(ctx: Context) : View(ctx) {
             val lit = maxOf(glowK, handK)
             if (lit > 0.005f && (mode == Mode.BUSY || mode == Mode.IDLE)) col = Retro.blend(col, accent, near * lit)
             if (red > 0f) col = Retro.blend(col, Retro.BRICK, red * (0.35f + 0.65f * near))
+            if (!head.isNaN()) {
+                // Ticks just behind the light glow and fade after it.
+                val at = ((i * 360f / tickCount + angle) % 360f + 360f) % 360f
+                val behind = ((head - at) % 360f + 360f) % 360f
+                val k = (1f - behind / 70f).coerceIn(0f, 1f)
+                if (k > 0f) col = Retro.blend(col, Retro.blend(accent, android.graphics.Color.WHITE, 0.35f), k * sweepA)
+            }
             if (flash >= 0f) {
                 // A wave of light running out from the notch round both sides.
                 val wave = kotlin.math.abs(deg) / 180f
@@ -310,6 +340,11 @@ class Dial(ctx: Context) : View(ctx) {
             Mode.LEVEL -> {
                 track.color = accent
                 c.drawArc(rf, -90f, 360f * levelSpring.value.coerceIn(0f, 1.02f), false, track)
+                if (!head.isNaN()) {
+                    // The light itself: a bright tail along the track behind its head.
+                    track.color = Retro.withAlpha(Retro.blend(accent, android.graphics.Color.WHITE, 0.55f), 0.85f * sweepA)
+                    c.drawArc(rf, head - 90f - 46f, 46f, false, track)
+                }
             }
             Mode.TOTP -> if (t != null) {
                 val left = t.remaining()
