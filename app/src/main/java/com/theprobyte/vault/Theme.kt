@@ -113,44 +113,77 @@ object Fonts {
 }
 
 /**
- * Vault's glass: Bloom's no-photo fallback (the sheet color at 97% with a 14% ink hairline), with the
- * same fine film grain. [radius] in pixels; [fill] lets a pill be tinted (a pressed or chosen state).
+ * Vault's glass, at three depths, all with the same fine film grain and no hard outlines: edges come
+ * from light instead.
+ * - [Depth.WELL]: sunk into the surface, for fields you type in (a soft shadow inside the top edge,
+ *   light catching the lower lip).
+ * - [Depth.PANEL]: raised panes and sheets (a faint edge, light along the top).
+ * - [Depth.FLOAT]: things that float and are pressed: buttons, the undo pill (brighter light on top).
+ * [radius] in pixels; [fill] tints it (a chosen or pressed state, or an accent button).
  */
-class Glass(private val radius: Float, private val density: Float, fill: Int = Retro.withAlpha(Retro.SHEET, 0.97f)) : Drawable() {
-    private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fill }
-    private val grain = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = noise(); alpha = 16 }
-    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = density
-        color = Retro.withAlpha(Retro.INK, 0.14f)
+class Glass(private val radius: Float, private val density: Float, fill: Int? = null, private val depth: Depth = Depth.PANEL) : Drawable() {
+    enum class Depth { WELL, PANEL, FLOAT }
+
+    private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = fill ?: when (depth) {
+            Depth.WELL -> Retro.withAlpha(Color.BLACK, 0.30f)
+            Depth.PANEL -> Retro.withAlpha(Retro.SHEET, 0.94f)
+            Depth.FLOAT -> Retro.withAlpha(Retro.CHIP, 0.96f)
+        }
     }
+    private val grain = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = noise(); alpha = if (depth == Depth.WELL) 10 else 16 }
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = density }
     private val glint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.3f * density }
-    private var glintTop = Int.MIN_VALUE
+    private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var builtTop = Int.MIN_VALUE
+    private var builtH = -1
+    private var fixedRim: Int? = null
     private val r = RectF()
     /** For sheets along the bottom: only the top corners are round. */
     var flatBottom = false
     var fill: Int
         get() = bg.color
         set(v) { bg.color = v; invalidateSelf() }
+    /** A plain edge colour of its own (an accent, or 0 for none), instead of the light. */
     var rimColor: Int
-        get() = rim.color
-        set(v) { rim.color = v; invalidateSelf() }
+        get() = fixedRim ?: rim.color
+        set(v) { fixedRim = v; rim.shader = null; rim.color = v; invalidateSelf() }
+
+    private fun build() {
+        val top = bounds.top.toFloat()
+        val h = bounds.height().toFloat().coerceAtLeast(1f)
+        val clear = Color.TRANSPARENT
+        when (depth) {
+            Depth.WELL -> {
+                if (fixedRim == null) rim.shader = android.graphics.LinearGradient(0f, top, 0f, top + h,
+                    intArrayOf(Retro.withAlpha(Color.BLACK, 0.45f), Retro.withAlpha(Color.WHITE, 0.07f)), null, Shader.TileMode.CLAMP)
+                shade.shader = android.graphics.LinearGradient(0f, top, 0f, top + minOf(12f * density, h),
+                    intArrayOf(Retro.withAlpha(Color.BLACK, 0.30f), clear), null, Shader.TileMode.CLAMP)
+            }
+            else -> {
+                val strong = depth == Depth.FLOAT
+                if (fixedRim == null) rim.shader = android.graphics.LinearGradient(0f, top, 0f, top + h,
+                    intArrayOf(Retro.withAlpha(Retro.INK, if (strong) 0.16f else 0.10f), Retro.withAlpha(Retro.INK, 0.04f)), null, Shader.TileMode.CLAMP)
+                // Bloom's glint: a little light catching the top edge, fading down.
+                glint.shader = android.graphics.LinearGradient(0f, top, 0f, top + minOf((if (strong) 34f else 60f) * density, h),
+                    intArrayOf(Retro.withAlpha(Color.WHITE, if (strong) 0.20f else 0.12f), clear), null, Shader.TileMode.CLAMP)
+            }
+        }
+        builtTop = bounds.top
+        builtH = bounds.height()
+    }
 
     override fun draw(c: Canvas) {
         r.set(bounds)
         r.inset(density / 2f, density / 2f)
         val rr = if (flatBottom) radius else minOf(radius, r.height() / 2f)
         if (flatBottom) r.bottom += rr
+        if (builtTop != bounds.top || builtH != bounds.height()) build()
         c.drawRoundRect(r, rr, rr, bg)
         c.drawRoundRect(r, rr, rr, grain)
+        if (depth == Depth.WELL) c.drawRoundRect(r, rr, rr, shade)
         c.drawRoundRect(r, rr, rr, rim)
-        // Bloom's glint: a little light catching the top edge, fading down.
-        if (glintTop != bounds.top) {
-            glintTop = bounds.top
-            glint.shader = android.graphics.LinearGradient(0f, bounds.top.toFloat(), 0f, bounds.top + minOf(60f * density, bounds.height().toFloat()),
-                intArrayOf(Retro.withAlpha(Color.WHITE, 0.16f), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-        }
-        c.drawRoundRect(r, rr, rr, glint)
+        if (depth != Depth.WELL) c.drawRoundRect(r, rr, rr, glint)
     }
 
     override fun setAlpha(alpha: Int) { bg.alpha = alpha }

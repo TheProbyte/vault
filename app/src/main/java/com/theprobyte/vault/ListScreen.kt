@@ -111,7 +111,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         lens.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); openShow() }
         paintLens()
         val sp = Ui.hbox(context)
-        sp.background = Glass(22 * d, d)
+        sp.background = Glass(22 * d, d, null, Glass.Depth.WELL)
         sp.setPadding((7 * d).toInt(), (6 * d).toInt(), (8 * d).toInt(), (6 * d).toInt())
         sp.addView(lens, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
         sp.addView(search, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt() })
@@ -798,7 +798,7 @@ class AlphaRail(ctx: Context) : View(ctx) {
     private fun bubble(parent: FrameLayout, l: String, rawY: Float) {
         val b = bubbleView ?: Ui.text(context, "", 34f, Fonts.display).apply {
             gravity = Gravity.CENTER
-            background = Glass(36 * d, d)
+            background = Glass(36 * d, d, null, Glass.Depth.FLOAT)
             bubbleView = this
             parent.addView(this, FrameLayout.LayoutParams((72 * d).toInt(), (72 * d).toInt()))
         }

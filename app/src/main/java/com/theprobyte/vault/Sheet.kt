@@ -271,7 +271,7 @@ class HoldPill(ctx: Context, text: String, private val accent: Int, private val 
         setTextColor(accent)
         gravity = Gravity.CENTER
         setPadding((20 * d).toInt(), (14 * d).toInt(), (20 * d).toInt(), (14 * d).toInt())
-        background = Glass(40 * d, d).apply { rimColor = Retro.withAlpha(accent, 0.45f) }
+        background = Glass(40 * d, d, null, Glass.Depth.FLOAT).apply { rimColor = Retro.withAlpha(accent, 0.45f) }
     }
 
     override fun onDraw(c: Canvas) {

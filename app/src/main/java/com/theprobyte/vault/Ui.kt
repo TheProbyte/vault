@@ -79,7 +79,7 @@ object Ui {
         t.isSingleLine = true
         t.setPadding(dp(ctx, 20f), dp(ctx, 12f), dp(ctx, 20f), dp(ctx, 12f))
         val g = Glass(dp(ctx, 40f).toFloat(), ctx.resources.displayMetrics.density,
-            if (filled) accent else Retro.withAlpha(Retro.SHEET, 0.97f))
+            if (filled) accent else null, Glass.Depth.FLOAT)
         if (filled) g.rimColor = 0
         t.background = g
         pressable(t)
@@ -139,7 +139,8 @@ object Ui {
     fun pill(ctx: Context, caption: String?, content: View, vararg trailing: View): LinearLayout {
         detach(content)
         val row = hbox(ctx)
-        row.background = Glass(dp(ctx, 22f).toFloat(), ctx.resources.displayMetrics.density)
+        // Sunk into the surface: it's somewhere to type (or a value to read and copy).
+        row.background = Glass(dp(ctx, 22f).toFloat(), ctx.resources.displayMetrics.density, null, Glass.Depth.WELL)
         row.setPadding(dp(ctx, 18f), dp(ctx, 10f), dp(ctx, 8f), dp(ctx, 10f))
         val col = vbox(ctx)
         if (caption != null) col.addView(label(ctx, caption))
@@ -165,15 +166,13 @@ object Ui {
         return r
     }
 
-    /** A pill-shaped choice; [on] fills it. */
+    /** A pill-shaped choice: a faint glass wash when it's not chosen (no outline), filled when [on]. */
     fun paintPill(t: TextView, on: Boolean, accent: Int = Retro.INK) {
         val d = t.resources.displayMetrics.density
         t.typeface = if (on) Fonts.bodyMedium else Fonts.body
         t.setTextColor(if (on) Retro.BG else Retro.INK)
-        t.background = android.graphics.drawable.GradientDrawable().apply {
-            cornerRadius = 40f * d
-            if (on) setColor(accent) else setStroke(d.roundToInt().coerceAtLeast(1), Retro.withAlpha(Retro.INK, 0.25f))
-        }
+        t.background = Glass(40f * d, d, if (on) accent else Retro.withAlpha(Retro.INK, 0.06f), Glass.Depth.FLOAT)
+            .apply { if (on) rimColor = 0 }
     }
 
     /** Takes a view out of wherever it was, so a rebuilt form can reuse it. */

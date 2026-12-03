@@ -30,7 +30,7 @@ class UndoPill(ctx: Context) : TextView(ctx) {
         gravity = Gravity.CENTER
         isSingleLine = true
         setPadding((22 * d).toInt(), (13 * d).toInt(), (22 * d).toInt(), (13 * d).toInt())
-        background = Glass(40f * d, d)
+        background = Glass(40f * d, d, null, Glass.Depth.FLOAT)
         elevation = 10f * d
         visibility = GONE
         setOnClickListener {
