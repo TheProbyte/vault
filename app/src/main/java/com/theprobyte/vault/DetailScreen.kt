@@ -46,7 +46,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     private var pullRun: Motion.Runner? = null
     private var leaving = false
     private var heroTile: View? = null
-    private var heroTitle: View? = null
+    private var heroTitle: MorphWords? = null
     private var head: View? = null
     private var glow: Glow? = null
     /** Everything but the header, top to bottom (the dock last): it comes closer as it fades in. */
@@ -100,13 +100,11 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         head.setPadding((4 * d).toInt(), (36 * d).toInt(), 0, (18 * d).toInt())
         val tile = TileView(context, it)
         head.addView(tile, LinearLayout.LayoutParams((56 * d).toInt(), (56 * d).toInt()).apply { rightMargin = (16 * d).toInt() })
-        val words = Ui.vbox(context)
         val title = Ui.title(context, it.name.ifEmpty { "Untitled" }, 30f).apply { isSingleLine = false; maxLines = 3 }
-        words.addView(title)
         val kindWord = when (it.kind) { Kind.LOGIN -> "Login"; Kind.CARD -> "Card"; Kind.NOTE -> "Note"; Kind.IDENTITY -> "Identity" }
         val sub = listOf(kindWord, it.folder, if (it.favorite) "★ Favorite" else "").filter { s -> s.isNotEmpty() }.joinToString(" · ")
         val subText = Ui.text(context, sub, 14f, Fonts.body, Retro.DIM)
-        words.addView(subText, Ui.lp(top = (2 * d).toInt()))
+        val words = MorphWords(context, title, subText)
         head.addView(words, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
         col.addView(head, Ui.lp())
         // Light through tinted glass: the tile's own colour, glowing softly behind the header.
@@ -125,7 +123,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
             glowFollow = null
         }
         heroTile = tile
-        // The name and the line under it fly together (the line fading in on the way).
+        // The name and the line under it fly together, melting out of the row's own words.
         heroTitle = words
         if (animate && glass) {
             // Just before the first frame (once sizes are known), it starts in the row and opens.
@@ -239,7 +237,6 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
 
         fading.clear()
         if (glass) {
-            fading.add(subText)
             fading.addAll(parts)
             fading.add(page.dock)
             if (!animate) frame()
@@ -269,9 +266,14 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         }
         heroTitle?.let { t ->
             val at = restOf(t)
+            val row = (under as? ListScreen)?.wordsOf(id)
+            t.row = row
+            // Shrunk to the row's size, with the name's baseline on the row's (lower when it's alone).
+            val small = 16.5f * d / t.title.textSize
+            val base = r.top + (if (row?.twoLines != false) 20 else 28) * d
             titleAt[0] = r.right + 14 * d - (me[0] + at.left)
-            titleAt[1] = r.top + 4 * d - (me[1] + at.top)
-            titleAt[2] = 16.5f / 30f
+            titleAt[1] = base - t.nameBase() * small - (me[1] + at.top)
+            titleAt[2] = small
         }
     }
 
@@ -311,12 +313,11 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         page.frostAlpha(page.dock.alpha)
         heroTile?.let { hero(it, tileAt, p) }
         heroTitle?.let { hero(it, titleAt, p) }
-        // The row's tile lifts out (this one is it now), and its name crossfades into the page's
-        // lettering as it leaves the row, then back as it lands, so there's only ever one of each.
-        val w = ((p - 0.02f) / 0.3f).coerceIn(0f, 1f)
-        val words = w * w * (3f - 2f * w)
-        heroTitle?.alpha = words
-        (under as? ListScreen)?.lift(id, 1f - words)
+        // The row's tile and words lift out (these are them now). On the way the words melt from the
+        // row's lettering into the page's, in the same place and size, and back as they land.
+        val w = ((p - 0.08f) / 0.64f).coerceIn(0f, 1f)
+        heroTitle?.set(q, w * w * (3f - 2f * w), titleAt[2])
+        (under as? ListScreen)?.lift(id, 1f - q)
         glow?.level = q
     }
 
@@ -682,5 +683,82 @@ class CodeText(ctx: Context, private val totp: Totp) : View(ctx) {
         p.color = if (totp.remaining() < 6) Retro.blend(Retro.INK, Retro.BRICK, 0.5f) else Retro.INK
         c.drawText(shown, 0f, height / 2f + p.textSize * 0.36f, p)
         if (isShown) postInvalidateDelayed(500)
+    }
+}
+
+/**
+ * The item page's name and the line under it, which can also draw the row's own words ([row]: the
+ * list's lettering, its username line) over them while they fly. [set] puts them [flown] of the way
+ * from the row's layout to the page's, [melted] from the row's lettering to the page's: the two sit
+ * in the same place at the same size, so the one becomes the other with nothing jumping.
+ */
+@SuppressLint("ViewConstructor")
+class MorphWords(ctx: Context, val title: TextView, val sub: TextView) : LinearLayout(ctx) {
+    private val d = resources.displayMetrics.density
+    var row: RowWords? = null
+    private var flown = 1f
+    private var melted = 1f
+    private var small = 1f
+    private val namePaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.body; color = Retro.INK }
+    private val subPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.body; color = Retro.DIM }
+    private val warnPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; color = Retro.ORANGE }
+
+    init {
+        orientation = VERTICAL
+        clipChildren = false
+        clipToPadding = false
+        addView(title)
+        addView(sub, Ui.lp(top = (2 * d).toInt()))
+    }
+
+    /** Where the name's (first) baseline sits, at rest. */
+    fun nameBase() = title.top + title.baseline.toFloat()
+    private fun subBase() = sub.top + sub.baseline.toFloat()
+
+    /** [scale] is how small the whole box is drawn at the row (the row's name size over the page's). */
+    fun set(flown: Float, melted: Float, scale: Float) {
+        this.flown = flown.coerceIn(0f, 1f)
+        this.melted = melted.coerceIn(0f, 1f)
+        small = if (scale > 0f) scale else 1f
+        title.alpha = this.melted
+        sub.alpha = this.melted
+        // The page's line rides where the row's line is, at its size, until they're one.
+        val y = subY()
+        sub.pivotX = 0f
+        sub.pivotY = sub.baseline.toFloat()
+        val k = subSize() / sub.textSize.coerceAtLeast(1f)
+        sub.scaleX = k
+        sub.scaleY = k
+        sub.translationY = y - subBase()
+        invalidate()
+    }
+
+    private fun lerp(a: Float, b: Float, t: Float) = if (t >= 1f) b else a + (b - a) * t
+    /** The row's line is 19dp under its name at the row's size; the page's sits under its title. */
+    private fun subY() = lerp(nameBase() + 19 * d / small, subBase(), flown)
+    private fun subSize() = lerp(13.5f * d / small, sub.textSize, flown)
+
+    override fun dispatchDraw(c: Canvas) {
+        super.dispatchDraw(c)
+        val r = row ?: return
+        val a = 1f - melted
+        if (a <= 0.004f) return
+        val x = title.left.toFloat()
+        namePaint.textSize = 16.5f * d / small
+        namePaint.color = Retro.withAlpha(Retro.INK, a)
+        c.drawText(r.name, x, nameBase(), namePaint)
+        if (!r.twoLines) return
+        val size = subSize()
+        val y = subY()
+        var sx = x
+        if (r.warn.isNotEmpty()) {
+            warnPaint.textSize = size
+            warnPaint.color = Retro.withAlpha(Retro.ORANGE, a)
+            c.drawText(r.warn, sx, y, warnPaint)
+            sx += warnPaint.measureText(r.warn)
+        }
+        subPaint.textSize = size
+        subPaint.color = Retro.withAlpha(Retro.DIM, a)
+        c.drawText(r.sub, sx, y, subPaint)
     }
 }

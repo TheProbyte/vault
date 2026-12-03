@@ -38,6 +38,11 @@ import kotlin.math.abs
 /** The Show sheet's view of logins whose address can't be a website, and the orange words on their rows. */
 private const val NOT_WEB = "Not a website"
 
+/** A row's words as it shows them: the name, the warning (if the address can't be a site) and the line under it. */
+class RowWords(val name: String, val warn: String, val sub: String) {
+    val twoLines get() = warn.isNotEmpty() || sub.isNotEmpty()
+}
+
 @SuppressLint("ViewConstructor")
 class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Screen(host) {
 
@@ -199,7 +204,8 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     }
 
     /** An item's page is open over the list ([id], or null once it's back in its row); see [RowsView.lift]. */
-    fun lift(id: String?, words: Float) = rows.lift(id, words)
+    fun lift(id: String?, star: Float) = rows.lift(id, star)
+    fun wordsOf(id: String): RowWords? = Session.data?.byId(id)?.let { rows.wordsOf(it) }
 
     private var marks = IntArray(0)
     private var glide = Motion.settle()
@@ -1301,35 +1307,51 @@ class RowsView(ctx: Context) : View(ctx) {
     }
 
     /**
-     * The item whose page is open over the list: its tile has lifted out of the row (the page's own copy
-     * is the one you see), and its words are [liftWords] faded, crossfading with the page's name.
+     * The item whose page is open over the list: its tile and words have lifted out of the row (the
+     * page flies them, melting the words into its own), and its star fades as [liftStar].
      */
     private var liftId: String? = null
-    private var liftWords = 1f
+    private var liftStar = 1f
 
-    fun lift(id: String?, words: Float) {
-        if (id == liftId && words == liftWords) return
+    fun lift(id: String?, star: Float) {
+        if (id == liftId && star == liftStar) return
         liftId = id
-        liftWords = words
+        liftStar = star
         invalidate()
+    }
+
+    /** What a row says for [it], cut to fit, as it's drawn (the item page flies these out of the row). */
+    fun wordsOf(it: Item): RowWords {
+        val avail = width - 64 * d - 24 * d
+        val name = TextUtils.ellipsize(it.name.ifEmpty { "Untitled" }, namePaint, avail, TextUtils.TruncateAt.END).toString()
+        val bad = it.id in flagged
+        val warnW = if (bad) warnPaint.measureText(NOT_WEB) else 0f
+        val sub = TextUtils.ellipsize(if (bad) it.username.let { u -> if (u.isEmpty()) "" else " · $u" } else subline(it),
+            subPaint, avail - warnW, TextUtils.TruncateAt.END).toString()
+        return RowWords(name, if (bad) NOT_WEB else "", sub)
     }
 
     private fun drawRow(c: Canvas, i: Int, it: Item, top: Float) {
         val lifted = it.id == liftId
-        if (lifted && liftWords <= 0.004f) return
         if ((i >= 0 && i == pressed) || it.id in selected) {
             rf.set(0f, top + 2 * d, width.toFloat(), top + rowH - 2 * d)
             pressPaint.color = if (it.id in selected) Retro.withAlpha(Retro.MUSTARD, 0.14f) else Retro.withAlpha(Retro.INK, 0.06f)
             c.drawRoundRect(rf, 18 * d, 18 * d, pressPaint)
         }
+        if (lifted) {
+            if (it.favorite && liftStar > 0.004f) {
+                starPaint.alpha = (255 * liftStar).toInt()
+                Glyphs.draw(c, Glyphs.G.STAR_FILLED, width - 12 * d, top + rowH / 2f, 12 * d, starPaint)
+                starPaint.alpha = 255
+            }
+            return
+        }
         val tile = 44 * d
         val ty = top + (rowH - tile) / 2
         rf.set(6 * d, ty, 6 * d + tile, ty + tile)
         val k = picks[it.id]?.value ?: 0f
-        if (!lifted) { if (k <= 0.001f) TileArt.draw(c, rf, it, icon(it), d) else drawPicked(c, it, k) }
+        if (k <= 0.001f) TileArt.draw(c, rf, it, icon(it), d) else drawPicked(c, it, k)
         val tx = rf.right + 14 * d
-        val words = lifted && liftWords < 0.996f
-        if (words) c.saveLayerAlpha(tx - 2 * d, top, width.toFloat(), top + rowH, (255 * liftWords).toInt())
         val avail = width - tx - 24 * d
         val name = names.getOrNull(i) ?: TextUtils.ellipsize(it.name.ifEmpty { "Untitled" }, namePaint, avail, TextUtils.TruncateAt.END).also { n -> if (i >= 0) names[i] = n }
         val bad = it.id in flagged
@@ -1361,7 +1383,6 @@ class RowsView(ctx: Context) : View(ctx) {
             }
         }
         if (it.favorite) Glyphs.draw(c, Glyphs.G.STAR_FILLED, width - 12 * d, top + rowH / 2f, 12 * d, starPaint)
-        if (words) c.restore()
     }
 
     /**
