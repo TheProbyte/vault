@@ -42,6 +42,9 @@ object DebugHooks {
             // A thumb resting on Copy password: light gathered under it, the sheen pressed flat.
             "pressed" -> { list(); val dt = DetailScreen(a, loginWithCode().id); a.push(dt)
                 dt.postDelayed({ firstButton(dt)?.let { b -> Motion.squeeze(b, 0.93f); Press.light(b, b.width * 0.3f, b.height * 0.55f, true) } }, 900) }
+            // Copied from the hold ring: the clipboard pill, its ring counting down (it folds after a few seconds).
+            "clip_pill" -> { list(); val dt = DetailScreen(a, loginWithCode().id); a.push(dt)
+                dt.postDelayed({ Clip.copy(a, "Password", "not a real password"); a.copied("Password") }, 2200) }
             // Hold to see: the password part-way through decoding itself, and landed.
             "reveal_mid" -> { list(); val dt = DetailScreen(a, loginWithCode().id); a.push(dt); dt.postDelayed({ dt.demoReveal(0.16f) }, 900) }
             "revealed" -> { list(); val dt = DetailScreen(a, loginWithCode().id); a.push(dt); dt.postDelayed({ dt.demoReveal(2f) }, 900) }

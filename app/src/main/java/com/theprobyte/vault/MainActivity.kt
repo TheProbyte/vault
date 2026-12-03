@@ -148,6 +148,7 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var stage: FrameLayout
     lateinit var undo: UndoPill
+    private lateinit var clipPill: ClipPill
         private set
     private val stack = ArrayList<Screen>()
     private var sessionVersion = -1
@@ -174,7 +175,10 @@ class MainActivity : Activity() {
         root.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         stage = FrameLayout(this)
         root.addView(stage, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+        clipPill = ClipPill(this) { note("Clipboard cleared") }
+        root.addView(clipPill, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
         undo = UndoPill(this)
+        undo.onAppear = { clipPill.makeRoom() }
         root.addView(undo, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         root.setOnApplyWindowInsetsListener { _, insets ->
             // While the keyboard slides, the frames below move everything with it instead.
@@ -218,6 +222,7 @@ class MainActivity : Activity() {
         if (stage.paddingBottom != bottom || stage.paddingTop != bars.top || stage.paddingLeft != bars.left || stage.paddingRight != bars.right)
             stage.setPadding(bars.left, bars.top, bars.right, bottom)
         undo.bottomInset = bottom
+        clipPill.bottomInset = bottom
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -688,6 +693,15 @@ class MainActivity : Activity() {
 
     /** A short note in the undo pill's spot ("Copied · clears in 60 s"). */
     fun note(msg: String) = undo.note(msg)
+
+    /**
+     * A secret was copied: the clipboard pill counts down to when it's cleared (just a note if it never
+     * is). [inPlace]: where it was copied from already says "Copied", so only the countdown ring shows.
+     */
+    fun copied(what: String, inPlace: Boolean = false) {
+        if (Clip.clearsAt > 0L) clipPill.copied(what, inPlace || undo.showing)
+        else if (!inPlace) note("$what copied")
+    }
 
     // ---- Files (import, backup, restore) through the system picker: no storage permission needed ----
 

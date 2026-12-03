@@ -592,11 +592,11 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     /** The dock's filled button: the thing you most often want from this kind of item. */
     private fun primary(it: Item): Pair<String?, () -> Unit> {
         it.login?.let { l ->
-            if (l.password.isNotEmpty()) return "Copy password" to { Clip.copy(context, "Password", l.password); QuickActions.copied(host, "Password"); used() }
+            if (l.password.isNotEmpty()) return "Copy password" to { Clip.copy(context, "Password", l.password); host.copied("Password", inPlace = true); used() }
             if (l.username.isNotEmpty()) return "Copy username" to { Clip.copy(context, "Username", l.username, sensitive = false); host.note("Username copied"); used() }
         }
-        it.card?.let { c -> if (c.number.isNotEmpty()) return "Copy number" to { Clip.copy(context, "Card number", c.number); QuickActions.copied(host, "Number"); used() } }
-        if (it.kind == Kind.NOTE && it.notes.isNotEmpty()) return "Copy note" to { Clip.copy(context, "Note", it.notes); QuickActions.copied(host, "Note"); used() }
+        it.card?.let { c -> if (c.number.isNotEmpty()) return "Copy number" to { Clip.copy(context, "Card number", c.number); host.copied("Number", inPlace = true); used() } }
+        if (it.kind == Kind.NOTE && it.notes.isNotEmpty()) return "Copy note" to { Clip.copy(context, "Note", it.notes); host.copied("Note", inPlace = true); used() }
         return null to {}
     }
 
@@ -738,13 +738,14 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     }
 
     /**
-     * Copied: the row's caption says so for a moment (and when the clipboard clears, for a secret),
-     * and the row glows mustard and fades back. No note at the bottom: it's said where you looked.
+     * Copied: the row's caption says so for a moment, and the row glows mustard and fades back. No note
+     * at the bottom: it's said where you looked (a secret's countdown ring sits above the dock).
      */
     private fun copiedHere(r: View, cap: TextView, caption: String, sensitive: Boolean) {
-        val secs = VaultApp.prefs(context).clipboardClearSec
+        // A secret: the clipboard pill's ring counts down to its clearing, above the dock.
+        if (sensitive) host.copied(caption.substringBefore(" ·").replaceFirstChar { it.uppercase() }, inPlace = true)
         (cap.tag as? Runnable)?.let { cap.removeCallbacks(it) }
-        cap.text = (if (sensitive && secs > 0) "Copied · clears in $secs s" else "Copied").uppercase()
+        cap.text = "Copied".uppercase()
         cap.setTextColor(Retro.MUSTARD)
         val back = Runnable { cap.text = caption.uppercase(); cap.setTextColor(Retro.DIM) }
         cap.tag = back

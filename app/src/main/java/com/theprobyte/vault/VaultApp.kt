@@ -86,6 +86,9 @@ object Clip {
     private var clear: Runnable? = null
     /** A secret of Vault's may still be on the clipboard. */
     @Volatile private var ours = false
+    /** When the secret on the clipboard is cleared (elapsedRealtime), or 0 if none is waiting to be. */
+    @Volatile var clearsAt = 0L
+        private set
 
     fun copy(ctx: Context, label: String, text: String, sensitive: Boolean = true) {
         val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return
@@ -94,9 +97,11 @@ object Clip {
         cm.setPrimaryClip(clip)
         clear?.let { main.removeCallbacks(it) }
         val secs = VaultApp.prefs(ctx).clipboardClearSec
+        clearsAt = 0L
         if (!sensitive) return
         ours = true
         if (secs <= 0) return
+        clearsAt = android.os.SystemClock.elapsedRealtime() + secs * 1000L
         val app = ctx.applicationContext
         val r = Runnable { wipe(app) }
         clear = r
@@ -114,6 +119,7 @@ object Clip {
 
     /** Clears the clipboard if Vault put a secret there. This may also clear something copied afterwards; that's the trade. */
     fun wipe(ctx: Context) {
+        clearsAt = 0L
         if (!ours) return
         ours = false
         clear?.let { main.removeCallbacks(it) }

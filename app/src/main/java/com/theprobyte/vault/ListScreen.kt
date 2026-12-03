@@ -588,13 +588,12 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
 
     private fun swiped(item: Item, right: Boolean) {
         val l = item.login
-        // Said right in the row, where the name's second line was, then it eases back.
-        val secs = VaultApp.prefs(context).clipboardClearSec
-        val clears = if (secs > 0) " · clears in $secs s" else ""
+        // Said right in the row, where the name's second line was, then it eases back; the clipboard
+        // pill's ring counts down to its clearing.
         when {
-            right && l != null && l.password.isNotEmpty() -> { Clip.copy(context, "Password", l.password); rows.say(item.id, "Password copied$clears", Retro.MUSTARD) }
+            right && l != null && l.password.isNotEmpty() -> { Clip.copy(context, "Password", l.password); rows.say(item.id, "Password copied", Retro.MUSTARD); host.copied("Password", inPlace = true) }
             !right && l != null && l.username.isNotEmpty() -> { Clip.copy(context, "Username", l.username, sensitive = false); rows.say(item.id, "Username copied", Retro.TEAL) }
-            right && item.card != null && item.card!!.number.isNotEmpty() -> { Clip.copy(context, "Card number", item.card!!.number); rows.say(item.id, "Number copied$clears", Retro.MUSTARD) }
+            right && item.card != null && item.card!!.number.isNotEmpty() -> { Clip.copy(context, "Card number", item.card!!.number); rows.say(item.id, "Number copied", Retro.MUSTARD); host.copied("Number", inPlace = true) }
             else -> { rows.say(item.id, "Nothing to copy that way", Retro.DIM); return }
         }
         Session.used(context, item)
@@ -878,10 +877,7 @@ object Hold {
 
 /** What a hold on an item offers, for the list's ring and the detail screen's "more". */
 object QuickActions {
-    fun copied(host: MainActivity, what: String) {
-        val secs = VaultApp.prefs(host).clipboardClearSec
-        host.note(if (secs > 0) "$what copied · clears in $secs s" else "$what copied")
-    }
+    fun copied(host: MainActivity, what: String) = host.copied(what)
 
     fun ring(host: MainActivity, item: Item): List<ThumbRing.Action> {
         val out = ArrayList<ThumbRing.Action>()
