@@ -26,7 +26,7 @@ import kotlin.math.sin
  * A bubble with [Action.armMs] (Move to Trash) has to be held until its ring fills.
  */
 @SuppressLint("ViewConstructor")
-class ThumbRing(ctx: Context, private val title: String, private val actions: List<Action>, private val onClosed: () -> Unit) : View(ctx) {
+class ThumbRing(ctx: Context, private val title: String, private val actions: List<Action>, private val onClosed: () -> Unit) : View(ctx), Bleed {
 
     class Action(val label: String, val glyph: Glyphs.G, val accent: Int = Retro.MUSTARD, val armMs: Long = 0L, val run: () -> Unit)
 

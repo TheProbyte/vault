@@ -397,7 +397,7 @@ private class DockFade(private val fade: Float) : android.graphics.drawable.Draw
  * down to close (past 100dp, or flicked), otherwise it springs back.
  */
 @SuppressLint("ViewConstructor")
-open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLayout(ctx) {
+open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLayout(ctx), Bleed {
     protected val d = resources.displayMetrics.density
     val panel = Ui.vbox(ctx)
     val body = Ui.vbox(ctx)
@@ -673,7 +673,7 @@ class HoldPill(ctx: Context, text: String, private val accent: Int, private val 
  * outside, Back, or picking a row closes it.
  */
 class MenuPop(ctx: Context, private val anchor: View, rows: List<Row>, private val note: (String) -> Unit,
-              private val onClosed: () -> Unit = {}) : FrameLayout(ctx) {
+              private val onClosed: () -> Unit = {}) : FrameLayout(ctx), Bleed {
     class Row(val label: String, val glyph: Glyphs.G, val color: Int = Retro.INK, val holdMs: Long = 0L, val run: () -> Unit)
 
     private val d = resources.displayMetrics.density

@@ -297,7 +297,7 @@ class UnlockScreen(host: MainActivity, private val gather: Boolean = false) : Sc
  * Vault takes them), low on the screen where the frosted plate is, so the plate looks like glass
  * with light behind it. [level] fades it in. Drawn once; nothing moves after.
  */
-class Aurora(ctx: android.content.Context) : View(ctx) {
+class Aurora(ctx: android.content.Context) : View(ctx), Bleed {
     private val glows = Array(3) { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
     private val at = FloatArray(9)
     var level = 0f

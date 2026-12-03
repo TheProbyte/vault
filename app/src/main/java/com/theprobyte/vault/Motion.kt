@@ -138,8 +138,8 @@ object Motion {
     }
 
     /**
-     * The screen under a glass page (the list under an item): blurred, dimmed and set back a little,
-     * as much as [k] (0 = sharp and in place, 1 = all the way behind the glass).
+     * The screen under a glass page (the list under an item): blurred and dimmed as much as [k]
+     * (0 = sharp, 1 = all the way behind the glass). It stays full size, edge to edge.
      */
     fun frost(v: View, k: Float) {
         val d = v.resources.displayMetrics.density
@@ -154,9 +154,6 @@ object Motion {
             v.alpha = 1f - 0.42f * q
         }
         if (q == 0f) frosted.remove(v) else frosted[v] = q
-        val s = 1f - 0.04f * q
-        v.scaleX = s
-        v.scaleY = s
     }
 
     private val frosted = java.util.WeakHashMap<View, Float>()
@@ -194,8 +191,9 @@ object Motion {
         val v = Spark(parent.context, color)
         val size = (72 * v.resources.displayMetrics.density).toInt()
         parent.addView(v, android.view.ViewGroup.LayoutParams(size, size))
-        v.translationX = x - size / 2f
-        v.translationY = y - size / 2f
+        // [x] and [y] are from the parent's corner; the burst is laid out inside its padding.
+        v.translationX = x - size / 2f - parent.paddingLeft
+        v.translationY = y - size / 2f - parent.paddingTop
     }
 
     /** A little run of soft buzzes, one per thing appearing (Bloom's tickRise). */

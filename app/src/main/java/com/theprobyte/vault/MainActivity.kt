@@ -20,11 +20,41 @@ import javax.crypto.Cipher
 /** How a screen comes in: from the right, up from the bottom over the frosted screen below, or fading in place. */
 enum class Way { SLIDE, RISE, FADE }
 
+/** A layer that covers its whole [Screen], status bar included (a sheet's shade, the ring, the unlock light). */
+interface Bleed
+
 /** A full-screen page in Vault's stack (lock, list, detail, editor, settings…). */
 abstract class Screen(val host: MainActivity) : FrameLayout(host) {
     init {
         // Solid, so a screen never shows the one under it through itself (while sliding, or mid back-swipe).
         background = Backdrop()
+        // It reaches up under the status bar (one background, no line where the bar ends); what's on it starts below.
+        fitTop(host.topInset)
+    }
+
+    /** Keeps what's on the screen below the status bar, [top] pixels tall. */
+    fun fitTop(top: Int) {
+        if (paddingTop != top) setPadding(paddingLeft, top, paddingRight, paddingBottom)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        fitTop(host.topInset)
+    }
+
+    // Layers that cover the whole screen (a sheet's shade, the ring, the unlock light) go up under the status bar too.
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (paddingTop == 0) return
+        val ws = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY)
+        val hs = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
+        for (i in 0 until childCount) getChildAt(i).let { if (it is Bleed && it.visibility != GONE) it.measure(ws, hs) }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (paddingTop == 0) return
+        for (i in 0 until childCount) getChildAt(i).let { if (it is Bleed && it.visibility != GONE) it.layout(0, 0, right - left, bottom - top) }
     }
 
     /** Rounded corners while it's being swiped back, like the system's own back gesture. */
@@ -51,7 +81,7 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
     private var dimNode: android.graphics.RenderNode? = null
     private val dimPaint = android.graphics.Paint()
 
-    /** How frosted it is, 0 (sharp) to 1, dimmed with it. The step back that goes with it is [Motion.frost]'s. */
+    /** How frosted it is, 0 (sharp) to 1, dimmed with it. It stays full size, so no edges show round it. */
     var frost: Float
         get() = frostK
         set(v) {
@@ -215,12 +245,21 @@ class MainActivity : Activity() {
 
     private var imeMoving = false
 
+    /** How tall the status bar is: screens draw under it and start their content below it. */
+    var topInset = 0
+        private set
+
     private fun applyInsets(insets: WindowInsets) {
         val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
         val ime = insets.getInsets(WindowInsets.Type.ime())
         val bottom = maxOf(bars.bottom, ime.bottom)
-        if (stage.paddingBottom != bottom || stage.paddingTop != bars.top || stage.paddingLeft != bars.left || stage.paddingRight != bars.right)
-            stage.setPadding(bars.left, bars.top, bars.right, bottom)
+        // Screens run up under the status bar and keep their own content below it (see [Screen.fitTop]).
+        if (stage.paddingBottom != bottom || stage.paddingLeft != bars.left || stage.paddingRight != bars.right)
+            stage.setPadding(bars.left, 0, bars.right, bottom)
+        if (topInset != bars.top) {
+            topInset = bars.top
+            for (i in 0 until stage.childCount) (stage.getChildAt(i) as? Screen)?.fitTop(topInset)
+        }
         undo.bottomInset = bottom
         clipPill.bottomInset = bottom
     }
@@ -488,7 +527,7 @@ class MainActivity : Activity() {
 
     private fun poseOf(v: Screen): Pose {
         val f = Motion.frostOf(v)
-        return Pose(v.translationX, v.translationY, v.alpha, v.scaleX / (1f - 0.04f * f), v.corner, f,
+        return Pose(v.translationX, v.translationY, v.alpha, v.scaleX, v.corner, f,
             if (v.height > 0) v.pivotY / v.height else 0.5f)
     }
 
@@ -499,8 +538,8 @@ class MainActivity : Activity() {
         if (v.height > 0) { v.pivotX = v.width / 2f; v.pivotY = v.height * p.py }
         Motion.frost(v, p.f)
         v.alpha = p.a.coerceIn(0f, 1f)
-        v.scaleX *= p.s
-        v.scaleY *= p.s
+        v.scaleX = p.s
+        v.scaleY = p.s
     }
 
     /** Stops whatever is moving [v], leaving it where it is. */
@@ -640,7 +679,7 @@ class MainActivity : Activity() {
                 it.visibility = View.VISIBLE
                 it.alpha = 0.35f + 0.65f * p
                 it.translationX = 0f
-                it.scaleX = 0.96f + 0.04f * p; it.scaleY = it.scaleX
+                it.scaleX = 1f; it.scaleY = 1f
             }
         }
         override fun onBackCancelled() {
