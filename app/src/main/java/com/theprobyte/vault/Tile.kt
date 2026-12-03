@@ -14,6 +14,71 @@ import android.view.View
  * plain glass (see [AppIcons.forItem] for which). Letters stay neutral, so the only colour in the
  * list comes from real logos and the icons you make.
  */
+/**
+ * How icons are coloured (Settings › Icon colours): their own colours; in theme (each moved to the
+ * nearest of Vault's colours, so they still differ but sit with the app); soft (the mark in that
+ * colour on frosted glass); or mono (cream marks on frosted glass, pictures in warm grey).
+ */
+object IconStyle {
+    const val ORIGINAL = 0
+    const val THEME = 1
+    const val SOFT = 2
+    const val MONO = 3
+    val NAMES = listOf("Original", "In theme", "Soft", "Mono")
+
+    /** The chosen style. */
+    var now = ORIGINAL
+    /** The style for what's being drawn right now: [now] inside a tile, original anywhere else. */
+    var active = ORIGINAL
+        internal set
+
+    private val CREAM = Badge.COLORS[8]
+    private val COCOA = Badge.COLORS[9]
+    private val HUED = Badge.COLORS.copyOfRange(0, 8)
+    private val hsv = FloatArray(3)
+    private val other = FloatArray(3)
+
+    /** Vault's colour nearest to [c] by hue (cream or cocoa for greys, whites and blacks). */
+    fun nearest(c: Int): Int {
+        android.graphics.Color.colorToHSV(c, hsv)
+        if (hsv[1] < 0.18f || hsv[2] < 0.16f) return if (hsv[2] > 0.6f) CREAM else COCOA
+        var best = c
+        var bestD = Float.MAX_VALUE
+        for (p in HUED) {
+            android.graphics.Color.colorToHSV(p, other)
+            var dh = kotlin.math.abs(hsv[0] - other[0])
+            if (dh > 180f) dh = 360f - dh
+            if (dh < bestD) { bestD = dh; best = p }
+        }
+        return best
+    }
+
+    val glassy: Boolean get() = active == SOFT || active == MONO
+
+    /** What a flat logo or made icon is filled with. */
+    fun fill(c: Int): Int = if (active == ORIGINAL) c else nearest(c)
+
+    /** A mark's colour on frosted glass: light enough to read on it. */
+    fun mark(c: Int): Int {
+        if (active == MONO) return Retro.withAlpha(Retro.INK, 0.92f)
+        var p = nearest(c)
+        if (p == COCOA) p = CREAM
+        android.graphics.Color.colorToHSV(p, other)
+        other[2] = other[2].coerceAtLeast(0.8f)
+        return android.graphics.Color.HSVToColor(other)
+    }
+
+    /** The glow behind an item's page, for an icon whose own colour is [c]. */
+    fun tone(c: Int): Int = when (now) { ORIGINAL -> c; MONO -> Retro.INK; else -> nearest(c) }
+
+    private fun matrix(sat: Float, r: Float, g: Float, b: Float) = android.graphics.ColorMatrixColorFilter(
+        android.graphics.ColorMatrix().apply { setSaturation(sat); postConcat(android.graphics.ColorMatrix().apply { setScale(r, g, b, 1f) }) })
+    private val filters = arrayOf(null, matrix(0.7f, 1f, 0.96f, 0.88f), matrix(0.4f, 0.9f, 0.85f, 0.77f), matrix(0f, 0.93f, 0.88f, 0.77f))
+
+    /** Pictures and app icons: warmed and quieted to match. */
+    fun filter(): android.graphics.ColorFilter? = filters[active]
+}
+
 object TileArt {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val letter = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
@@ -39,11 +104,20 @@ object TileArt {
     private val unit = android.graphics.Matrix()
     private val rimRect = RectF()
 
-    fun draw(c: Canvas, r: RectF, item: Item, icon: android.graphics.drawable.Drawable?, density: Float) {
+    /** [styled] false draws the icon as it is, whatever Settings › Icon colours says (the icon maker's previews). */
+    fun draw(c: Canvas, r: RectF, item: Item, icon: android.graphics.drawable.Drawable?, density: Float, styled: Boolean = true) {
+        IconStyle.active = if (styled) IconStyle.now else IconStyle.ORIGINAL
+        try { drawTile(c, r, item, icon, density) } finally { IconStyle.active = IconStyle.ORIGINAL }
+    }
+
+    private fun drawTile(c: Canvas, r: RectF, item: Item, icon: android.graphics.drawable.Drawable?, density: Float) {
         val radius = r.width() * 0.295f
         fill.color = Retro.CHIP
         c.drawRoundRect(r, radius, radius, fill)
+        val flat = icon is LogoDrawable || icon is BadgeDrawable
+        if (icon == null || (flat && IconStyle.glassy)) frost(c, r, radius, density)
         if (icon != null) {
+            if (!flat) icon.colorFilter = IconStyle.filter()
             c.save()
             clip.reset()
             clip.addRoundRect(r, radius, radius, Path.Direction.CW)
@@ -52,10 +126,20 @@ object TileArt {
             val pad = if (icon is FlatArt) 0 else (r.width() * 0.09f).toInt()
             icon.setBounds(r.left.toInt() - pad, r.top.toInt() - pad, r.right.toInt() + pad, r.bottom.toInt() + pad)
             icon.draw(c)
+            // App icons and pictures are shared with other places (the picture picker): leave them untinted.
+            if (!flat && icon.colorFilter != null) icon.colorFilter = null
             c.restore()
             return
         }
-        // Frosted glass, and the letter in warm ink.
+        letter.typeface = Fonts.display
+        letter.textSize = r.width() * 0.44f
+        letter.color = Retro.withAlpha(Retro.INK, 0.92f)
+        val ch = (item.name.firstOrNull { it.isLetterOrDigit() } ?: '•').uppercaseChar().toString()
+        c.drawText(ch, r.centerX(), r.centerY() + letter.textSize * 0.35f, letter)
+    }
+
+    /** Frosted glass: the letter tiles' face, and what marks sit on in the soft and mono styles. */
+    private fun frost(c: Canvas, r: RectF, radius: Float, density: Float) {
         unit.setScale(r.width(), r.height())
         unit.postTranslate(r.left, r.top)
         veil.shader.setLocalMatrix(unit)
@@ -69,11 +153,6 @@ object TileArt {
         rimRect.set(r)
         rimRect.inset(inset, inset)
         c.drawRoundRect(rimRect, radius - inset, radius - inset, edge)
-        letter.typeface = Fonts.display
-        letter.textSize = r.width() * 0.44f
-        letter.color = Retro.withAlpha(Retro.INK, 0.92f)
-        val ch = (item.name.firstOrNull { it.isLetterOrDigit() } ?: '•').uppercaseChar().toString()
-        c.drawText(ch, r.centerX(), r.centerY() + letter.textSize * 0.35f, letter)
     }
 }
 
@@ -102,16 +181,22 @@ class BadgeDrawable(private val badge: Badge) : android.graphics.drawable.Drawab
         val b = bounds
         val w = b.width().toFloat()
         r.set(b)
-        val col = badge.color
+        // On frosted glass (the soft and mono icon styles) there's no fill of colour, only a wash.
+        val glassy = IconStyle.glassy
+        val mono = IconStyle.active == IconStyle.MONO
+        val col = if (glassy) IconStyle.mark(badge.color) else IconStyle.fill(badge.color)
         when (badge.look) {
-            Badge.FILL -> { fill.color = col; c.drawRect(r, fill); ink.color = if (light(col)) 0xFF15120F.toInt() else 0xFFFFFFFF.toInt() }
+            Badge.FILL -> if (glassy) {
+                if (!mono) { fill.color = Retro.withAlpha(col, 0.2f); c.drawRect(r, fill) }
+                ink.color = col
+            } else { fill.color = col; c.drawRect(r, fill); ink.color = if (light(col)) 0xFF15120F.toInt() else 0xFFFFFFFF.toInt() }
             Badge.SOFT -> {
-                fill.color = Retro.CHIP; c.drawRect(r, fill)
-                fill.color = Retro.withAlpha(col, 0.24f); c.drawRect(r, fill)
+                if (!glassy) { fill.color = Retro.CHIP; c.drawRect(r, fill) }
+                if (!mono) { fill.color = Retro.withAlpha(col, 0.24f); c.drawRect(r, fill) }
                 ink.color = col
             }
             else -> {
-                fill.color = Retro.CHIP; c.drawRect(r, fill)
+                if (!glassy) { fill.color = Retro.CHIP; c.drawRect(r, fill) }
                 // Inside the tile's rounded edge (the tile clips to the same corners).
                 rim.strokeWidth = (w * 0.034f).coerceAtLeast(1f)
                 rim.color = Retro.withAlpha(col, 0.7f)

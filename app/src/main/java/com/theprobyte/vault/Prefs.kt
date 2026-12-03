@@ -94,6 +94,11 @@ class Prefs(ctx: Context) {
         get() = bool("pureBlack", false)
         set(v) = put("pureBlack", v)
 
+    /** How icons are coloured: see [IconStyle]. */
+    var iconStyle: Int
+        get() = int("iconStyle", IconStyle.ORIGINAL)
+        set(v) = put("iconStyle", v)
+
     /** The list shows softly through the bottom bar, blurred, as through frosted glass. */
     var frostedDock: Boolean
         get() = bool("frostedDock", true)

@@ -181,7 +181,7 @@ class BadgeSheet(private val host: MainActivity, private val item: Item, private
 
         override fun onDraw(c: Canvas) {
             r.set(0f, 0f, width.toFloat(), height.toFloat())
-            TileArt.draw(c, r, item, art, resources.displayMetrics.density)
+            TileArt.draw(c, r, item, art, resources.displayMetrics.density, styled = false)
         }
     }
 }

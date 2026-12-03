@@ -75,7 +75,7 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
 | `Session.kt` | The open vault in memory, saving, locking, the sealed autofill index |
 | `Keys.kt` | Android Keystore keys (fingerprint key, index key), app certificate hashes |
 | `Totp.kt`, `Domains.kt`, `Generator.kt`, `Importer.kt` | 2FA codes, site matching, passwords, Bitwarden/Google import |
-| `MainActivity.kt` | The one activity: a stack of `Screen`s, back gestures, file pickers, fingerprint prompt |
+| `MainActivity.kt` | The one activity: a stack of `Screen`s (a `glass` screen floats over a frosted one: `DetailScreen` opened from a row), back gestures, file pickers, fingerprint prompt |
 | `LockScreen`, `ListScreen`, `DetailScreen`, `EditorScreen`, `SettingsScreen` | The screens |
 | `VaultAutofillService.kt`, `FillActivity.kt` | Autofill: finding fields, offering matches, unlocking per fill, saving new logins |
 | `Theme.kt`, `Ui.kt`, `Spring.kt`, `UndoPill.kt` | Bloom's palette, fonts, dark panels (`Glass` at three depths: `WELL` sunk in, `PANEL`, `FLOAT` on top; light, not outlines), controls, spring, undo pill |
@@ -84,7 +84,7 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
 | `ThumbRing.kt` | Hold-and-slide bubbles around the thumb (Bloom's arc), with `Hold.attach` in ListScreen.kt |
 | `Sheet.kt` | `Page` (content + bottom dock, frosted unless Settings › Frosted dock is off), `Sheet` (frosted, springs open, pull-down-to-close), `HoldPill` (hold to confirm) |
 | `Glyphs.kt` | Hand-drawn line icons and `RoundButton` |
-| `Tile.kt` | An item's tile (picture, logo, app icon or letter), the same in the list, detail header and editor; `Tone` (an icon's own colour) and `Glow` (the item page's header light) |
+| `Tile.kt` | An item's tile (picture, logo, app icon or letter), the same in the list, detail header and editor; `Tone` (an icon's own colour), `Glow` (the item page's header light), `IconStyle` (Settings › Icon colours) |
 | `Search.kt`, `Health.kt` | Forgiving search; password health (reused, weak, old) |
 | `AutoBackup.kt`, `AppIcons.kt` | Backups to a picked folder (and `Backups.saveCopy`); what a tile shows (`AppIcons.forItem`) |
 | `HealthScreen.kt`, `FoldersScreen.kt`, `UnlockScreen.kt` | Password health; folders; the locked dial |

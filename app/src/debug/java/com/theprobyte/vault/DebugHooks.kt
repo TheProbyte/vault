@@ -12,6 +12,7 @@ object DebugHooks {
         val shot = i?.getStringExtra("shot") ?: return
         a.hideKeyboard()
         a.undo.dismiss()
+        IconStyle.now = VaultApp.prefs(a).iconStyle
         fun demo() { if (!Session.demo) Session.openDemo(a) }
         fun list(): ListScreen { demo(); val l = ListScreen(a); a.replaceAll(l); return l }
         fun loginWithCode() = Session.data!!.live().first { it.login?.totp?.isNotEmpty() == true && it.favorite } 
@@ -29,7 +30,7 @@ object DebugHooks {
             "show" -> { val l = list(); l.postDelayed({ l.demoShow() }, 900) }
             "detail" -> { list(); a.push(DetailScreen(a, loginWithCode().id)) }
             // The item page as glass over the list, opened from its row.
-            "glass" -> { val l = list(); l.postDelayed({ l.demoOpen("Bike Share") }, 900) }
+            "glass", "glass_mid" -> { val l = list(); l.postDelayed({ l.demoOpen("Bike Share") }, 900) }
             "copied" -> {
                 list()
                 val dt = DetailScreen(a, Session.data!!.live().first { it.name == "Bike Share" }.id)
@@ -48,6 +49,11 @@ object DebugHooks {
             }
             "generator" -> { list(); val e = EditorScreen(a, loginWithCode().id, Kind.LOGIN); a.push(e); e.postDelayed({ e.showGenerator() }, 600) }
             "settings" -> { list(); a.push(SettingsScreen(a)) }
+            "settings_feel" -> { list(); a.push(SettingsPageScreen(a, SettingsPage.FEEL)) }
+            // The list in each of Settings › Icon colours' styles (just for the picture; nothing is saved).
+            "icons_theme" -> { IconStyle.now = IconStyle.THEME; list() }
+            "icons_soft" -> { IconStyle.now = IconStyle.SOFT; list() }
+            "icons_mono" -> { IconStyle.now = IconStyle.MONO; list() }
             "settings_security" -> { list(); a.push(SettingsPageScreen(a, SettingsPage.SECURITY)) }
             "trash" -> { list(); a.push(TrashScreen(a)) }
             else -> extraShot(a, shot)

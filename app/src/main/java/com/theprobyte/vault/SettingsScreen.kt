@@ -41,6 +41,7 @@ object SettingsIndex {
         Entry(SettingsPage.FEEL, "buzz", "Vibration", "haptics vibration buzz ripple"),
         Entry(SettingsPage.FEEL, "black", "Pure black", "black dark amoled oled background theme"),
         Entry(SettingsPage.FEEL, "frost", "Frosted dock", "frosted glass blur dock bottom bar"),
+        Entry(SettingsPage.FEEL, "icons", "Icon colours", "icon icons colour color theme palette soft mono logo tint"),
         Entry(SettingsPage.FEEL, "search", "Open in search", "search keyboard start open"),
         Entry(SettingsPage.BACKUP, "auto", "Automatic backups", "backup automatic folder daily copies"),
         Entry(SettingsPage.BACKUP, "save", "Save a copy", "backup save export drive file"),
@@ -285,6 +286,12 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                 list.addView(note("Locking, and the screen turning off, also clear anything Vault copied."), Ui.lp())
                 group(keep("black", Ui.row(context, "Pure black", "The darkest look. Vault redraws itself to switch",
                     Toggle(context, prefs.pureBlack) { v -> prefs.pureBlack = v; Retro.pureBlack(v); host.postDelayedRecreate() })))
+                group(keep("icons", Ui.pillsRow(context, "Icon colours", IconStyle.NAMES, IconStyle.now) { v ->
+                    prefs.iconStyle = v
+                    IconStyle.now = v
+                    Ui.redrawAll(host.window.decorView)
+                }.apply { setPadding(0, (14 * d).toInt(), 0, (14 * d).toInt()) }))
+                list.addView(note("In theme moves each logo to the nearest of Vault's colours. Soft and Mono put marks on frosted glass."), Ui.lp())
                 group(keep("frost", Ui.row(context, "Frosted dock", "What scrolls under the bottom bar shows through it, softly blurred",
                     Toggle(context, prefs.frostedDock) { v -> prefs.frostedDock = v; Page.frosted = v; Page.refreshAll(host.window.decorView) })))
                 group(keep("search", Ui.row(context, "Open in search", "After unlocking, the keyboard is up and ready to find a login",

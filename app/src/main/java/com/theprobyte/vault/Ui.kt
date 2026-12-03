@@ -175,6 +175,12 @@ object Ui {
             .apply { if (on) rimColor = 0 }
     }
 
+    /** Redraws [v] and everything in it (after a change to how things look, like icon colours). */
+    fun redrawAll(v: View) {
+        v.invalidate()
+        if (v is ViewGroup) for (i in 0 until v.childCount) redrawAll(v.getChildAt(i))
+    }
+
     /** Takes a view out of wherever it was, so a rebuilt form can reuse it. */
     fun detach(v: View) { (v.parent as? ViewGroup)?.removeView(v) }
 

@@ -112,17 +112,17 @@ object AppIcons {
         }.start()
     }
 
-    /** Locked: drop what was matched and drawn (it names the vault's items). */
     /** The main colour of what an item's tile shows (for the glow behind its page), or null for a letter. */
     fun tone(ctx: Context, item: Item): Int? {
         val dr = forItem(ctx, item) ?: return null
-        if (dr is FlatArt) return dr.tone
+        if (dr is FlatArt) return dr.tone?.let { IconStyle.tone(it) }
         val key = "tone:" + (packageFor(item) ?: return null)
-        tones[key]?.let { return it }
-        return Tone.of(dr).also { tones[key] = it }
+        val raw = tones[key] ?: Tone.of(dr).also { tones[key] = it }
+        return IconStyle.tone(raw)
     }
     private val tones = HashMap<String, Int>()
 
+    /** Locked: drop what was matched and drawn (it names the vault's items). */
     fun forget() {
         tones.clear()
         matched.clear()

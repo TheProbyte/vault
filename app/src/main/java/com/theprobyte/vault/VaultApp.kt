@@ -36,6 +36,7 @@ class VaultApp : Application() {
         prefsInstance = Prefs(this)
         Retro.pureBlack(prefsInstance.pureBlack)
         Page.frosted = prefsInstance.frostedDock
+        IconStyle.now = prefsInstance.iconStyle.coerceIn(0, IconStyle.NAMES.size - 1)
         CrashLog.install(this)
         try {
             assets.open("psl.txt").bufferedReader().useLines { Domains.load(it) }

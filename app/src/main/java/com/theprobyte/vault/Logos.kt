@@ -370,13 +370,19 @@ class LogoDrawable(private val color: Int, private val path: Path) : Drawable(),
 
     override fun draw(c: Canvas) {
         val b = bounds
-        fill.color = color
-        c.drawRect(b, fill)
-        val r = ((color shr 16) and 0xFF) / 255f
-        val g = ((color shr 8) and 0xFF) / 255f
-        val bl = (color and 0xFF) / 255f
-        val light = 0.2126f * r + 0.7152f * g + 0.0722f * bl > 0.62f
-        ink.color = if (light) 0xFF15120F.toInt() else 0xFFFFFFFF.toInt()
+        if (IconStyle.glassy) {
+            // Soft and mono: just the mark, on the tile's frosted glass.
+            ink.color = IconStyle.mark(color)
+        } else {
+            val bg = IconStyle.fill(color)
+            fill.color = bg
+            c.drawRect(b, fill)
+            val r = ((bg shr 16) and 0xFF) / 255f
+            val g = ((bg shr 8) and 0xFF) / 255f
+            val bl = (bg and 0xFF) / 255f
+            val light = 0.2126f * r + 0.7152f * g + 0.0722f * bl > 0.62f
+            ink.color = if (light) 0xFF15120F.toInt() else 0xFFFFFFFF.toInt()
+        }
         val size = b.width() * 0.54f
         c.save()
         c.translate(b.exactCenterX() - size / 2f, b.exactCenterY() - size / 2f)
