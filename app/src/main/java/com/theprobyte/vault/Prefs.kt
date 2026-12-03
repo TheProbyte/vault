@@ -32,6 +32,11 @@ class Prefs(ctx: Context) {
         get() = bool("hideSites", false)
         set(v) = put("hideSites", v)
 
+    /** How the list is sorted (Show › Sort): see [ListOrder]. */
+    var listSort: Int
+        get() = int("listSort", 0)
+        set(v) = put("listSort", v)
+
     /** Allow screenshots until the next lock, for showing a layout bug. Never saved across a lock. */
     var allowScreenshots = false
 

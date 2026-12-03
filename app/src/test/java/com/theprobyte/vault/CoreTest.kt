@@ -492,6 +492,28 @@ class CoreTest {
         assertNull(AppMatch.best(apps, "Shop", listOf("app.com")))
     }
 
+    @Test fun theListSortsByDateAndUseInSections() {
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        val now = 1_780_000_000_000L // a Tuesday afternoon, 2026
+        val day = 86_400_000L
+        fun at(name: String, ago: Long, uses: Int = 0) = Item(name = name, created = now - ago).apply { this.uses = uses; used = if (uses > 0) now - ago else 0 }
+        val items = listOf(at("Old", 400 * day), at("Week", 3 * day, uses = 2), at("Now", 60_000L, uses = 9),
+            at("Yday", day), at("Month", 20 * day, uses = 2), at("Also now", 120_000L))
+        val added = ListOrder.sections(items, ListOrder.ADDED, now, utc)
+        assertEquals(listOf("Today", "Yesterday", "Past 7 days", "Past 30 days"), added.take(4).map { it.first })
+        assertEquals(listOf("Now", "Also now"), added[0].second.map { it.name })
+        assertEquals(5, added.size)
+        assertEquals(listOf("Old"), added.last().second.map { it.name })
+        // Most used first; a tie goes to the one used last; never-used ones after, A–Z.
+        val used = ListOrder.sections(items, ListOrder.USED, now, utc)
+        assertEquals(listOf("Used most", "Not used yet"), used.map { it.first })
+        assertEquals(listOf("Now", "Week", "Month"), used[0].second.map { it.name })
+        assertEquals(listOf("Also now", "Old", "Yday"), used[1].second.map { it.name })
+        // Changed goes by the last change, not when it was made.
+        val edited = at("Edited", 300 * day).apply { updated = now - 1000 }
+        assertEquals("Edited", ListOrder.sections(items + edited, ListOrder.CHANGED, now, utc)[0].second[0].name)
+    }
+
     @Test fun addressesThatCantBeWebsitesAreFlagged() {
         // Fine: real endings, subdomains, ports and paths, other countries, home addresses, apps, nothing.
         for (ok in listOf("https://www.facebook.com/login", "accounts.google.com", "http://bbc.co.uk:8080/x", "shop.example.com",

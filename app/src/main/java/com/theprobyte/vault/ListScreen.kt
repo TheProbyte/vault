@@ -22,16 +22,22 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 
 /**
  * Home. Everything you press is at the bottom, in reach of your thumb: Settings, the search pill (its
- * start says what's shown; tap it for kinds, Favorites and folders) and + . The list opens at its top, at A: everything A–Z going down,
+ * start says what's shown; tap it for kinds, Favorites, folders, addresses to fix and the sort) and + . The list opens at its top, at A: everything A–Z going down,
  * then Favorites and Recent (what you copied or filled last) at the end, right above the dock, with a
  * letter rail for long lists (its ★ jumps to Favorites and Recent). Tap a row for its details; swipe it right to copy the password or left for the
  * username; hold it and copies bloom out around your thumb. Hold + for a new card, note or the
  * generator. "Select" (in the hold ring) picks several items to move to a folder or Trash.
  */
+/** The Show sheet's view of logins whose address can't be a website, and the orange words on their rows. */
+private const val NOT_WEB = "Not a website"
+
 @SuppressLint("ViewConstructor")
 class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Screen(host) {
 
@@ -50,6 +56,9 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     private val selectDock = Ui.hbox(context)
     private val selectCount = Ui.text(context, "", 15f, Fonts.bodyMedium)
     private var shown = "All"
+    private var sort = VaultApp.prefs(host).listSort.coerceIn(0, ListOrder.CHOICES.size - 1)
+    /** Logins with an address that can't be a website (worked out once per change to the vault). */
+    private var flaggedIds: Set<String> = emptySet()
     private var views = listOf<ShowSheet.Option>()
     private var seen = -1
     private var ring: ThumbRing? = null
@@ -219,6 +228,8 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
             val n = live.count { it.kind == kind }
             if (n > 0) out.add(ShowSheet.Option(name, g, n))
         }
+        flaggedIds = live.filter { i -> i.login?.uris?.any { u -> Domains.addressProblem(u.value) != null } == true }.map { it.id }.toSet()
+        if (flaggedIds.isNotEmpty()) out.add(ShowSheet.Option(NOT_WEB, Glyphs.G.GLOBE, flaggedIds.size, warn = true))
         for ((f, n) in live.filter { it.folder.isNotEmpty() }.groupingBy { it.folder }.eachCount().toSortedMap(String.CASE_INSENSITIVE_ORDER))
             out.add(ShowSheet.Option(f, Glyphs.G.FOLDER, n, folder = true))
         views = out
@@ -226,11 +237,11 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         paintLens()
     }
 
-    /** The pill's look: quiet for All, filled in mustard when the list is narrowed. */
+    /** The pill's look: quiet for All A–Z, filled in mustard when the list is narrowed or sorted another way. */
     private fun paintLens() {
-        lens.text = shown
-        lens.contentDescription = "Show: $shown"
-        val on = shown != "All"
+        lens.text = if (sort == ListOrder.NAME) shown else "$shown · ${ListOrder.SHORT[sort]}"
+        lens.contentDescription = "Show: $shown, sorted by ${ListOrder.CHOICES[sort].lowercase()}"
+        val on = shown != "All" || sort != ListOrder.NAME
         lens.setTextColor(if (on) Retro.BG else Retro.INK)
         lens.background = android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = 40f * d
@@ -244,8 +255,14 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     private fun openShow() {
         if (show != null) return
         host.hideKeyboard()
-        val s = ShowSheet(host, views, shown, onPick = { v ->
+        val s = ShowSheet(host, views, shown, sort, onPick = { v ->
             shown = v
+            paintLens()
+            refill()
+            toTop()
+        }, onSort = { o ->
+            sort = o
+            VaultApp.prefs(context).listSort = o
             paintLens()
             refill()
             toTop()
@@ -257,6 +274,9 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
 
     /** For the screenshots: the Show sheet. */
     fun demoShow() = openShow()
+
+    /** For the screenshots: the list sorted another way (not remembered, unlike choosing it in Show). */
+    fun demoSort(o: Int) { sort = o; paintLens(); refill(); toTop() }
 
     private fun refill() {
         val data = Session.data ?: return
@@ -271,6 +291,7 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
                 "Cards" -> i.kind == Kind.CARD
                 "Notes" -> i.kind == Kind.NOTE
                 "Identities" -> i.kind == Kind.IDENTITY
+                NOT_WEB -> i.id in flaggedIds
                 else -> i.folder == f
             }
         }
@@ -281,6 +302,12 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
             val hits = Search.matches(inFilter, q)
             if (hits.isNotEmpty()) entries.add(RowsView.Entry(if (hits.size == 1) "1 match" else "${hits.size} matches", null))
             for (i in hits.reversed()) entries.add(RowsView.Entry(null, i))
+        } else if (sort != ListOrder.NAME) {
+            // Newest, last changed or most used first, in sections ("Today", "Past 7 days", "March 2026"…).
+            for ((head, items) in ListOrder.sections(inFilter, sort)) {
+                entries.add(RowsView.Entry(head, null))
+                for (i in items) entries.add(RowsView.Entry(null, i))
+            }
         } else {
             var letter = ""
             for (i in inFilter.sortedWith(compareBy({ it.name.lowercase() }, { it.username.lowercase() }))) {
@@ -299,17 +326,18 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
                 for (i in recent) entries.add(RowsView.Entry(null, i))
             }
         }
+        rows.flagged = flaggedIds
         rows.set(entries)
         rows.selected = selected
         if (entries.any { it.header == "Favorites" || it.header == "Recent" }) letters.add(STAR)
-        rail.set(if (q.isEmpty() && inFilter.size > 25) letters else emptyList())
+        rail.set(if (q.isEmpty() && sort == ListOrder.NAME && inFilter.size > 25) letters else emptyList())
         count.setTextColor(if (Session.demo) Retro.MUSTARD else Retro.DIM)
         count.text = if (Session.demo) "Demo vault · nothing here is real · lock to leave" else when {
             live.isEmpty() -> "Empty"
             f != "All" -> "$f · ${inFilter.size} of ${live.size}"
             live.size == 1 -> "1 item"
             else -> "${live.size} items"
-        }
+        } + if (Session.demo || sort == ListOrder.NAME || live.isEmpty()) "" else " · ${ListOrder.LINE[sort]}"
 
         empty.removeAllViews()
         if (live.isEmpty()) {
@@ -797,6 +825,9 @@ class RowsView(ctx: Context) : View(ctx) {
 
     var icon: (Item) -> android.graphics.drawable.Drawable? = { null }
     var selected: Set<String> = emptySet()
+    /** Items whose address can't be a website: their second line starts with an orange "Not a website". */
+    var flagged: Set<String> = emptySet()
+    private val warnPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textSize = 13.5f * d; color = Retro.ORANGE }
     var onTap: (Item) -> Unit = {}
     /** Where the last tapped row's tile sits on screen (for the detail page's header to grow out of). */
     val tappedTile = RectF()
@@ -922,12 +953,16 @@ class RowsView(ctx: Context) : View(ctx) {
         val tx = rf.right + 14 * d
         val avail = width - tx - 24 * d
         val name = names[i] ?: TextUtils.ellipsize(it.name.ifEmpty { "Untitled" }, namePaint, avail, TextUtils.TruncateAt.END).also { n -> names[i] = n }
-        val sub = subs[i] ?: TextUtils.ellipsize(subline(it), subPaint, avail, TextUtils.TruncateAt.END).also { n -> subs[i] = n }
-        if (sub.isEmpty()) {
+        val bad = it.id in flagged
+        val warnW = if (bad) warnPaint.measureText(NOT_WEB) else 0f
+        val sub = subs[i] ?: TextUtils.ellipsize(if (bad) it.username.let { u -> if (u.isEmpty()) "" else " · $u" } else subline(it),
+            subPaint, avail - warnW, TextUtils.TruncateAt.END).also { n -> subs[i] = n }
+        if (sub.isEmpty() && !bad) {
             c.drawText(name, 0, name.length, tx, top + rowH / 2f + 6 * d, namePaint)
         } else {
             c.drawText(name, 0, name.length, tx, top + rowH / 2f - 2 * d, namePaint)
-            c.drawText(sub, 0, sub.length, tx, top + rowH / 2f + 17 * d, subPaint)
+            if (bad) c.drawText(NOT_WEB, tx, top + rowH / 2f + 17 * d, warnPaint)
+            c.drawText(sub, 0, sub.length, tx + warnW, top + rowH / 2f + 17 * d, subPaint)
         }
         if (it.favorite) Glyphs.draw(c, Glyphs.G.STAR_FILLED, width - 12 * d, top + rowH / 2f, 12 * d, starPaint)
     }
@@ -1061,5 +1096,55 @@ class RowsView(ctx: Context) : View(ctx) {
 
     private fun clearPress() {
         if (pressed >= 0) { pressed = -1; invalidate() }
+    }
+}
+
+/** The orders the list can be in (Show › Sort), and how each one is split into sections. */
+object ListOrder {
+    const val NAME = 0
+    const val ADDED = 1
+    const val CHANGED = 2
+    const val USED = 3
+    /** The choices in the Show sheet. */
+    val CHOICES = listOf("Name", "Added", "Changed", "Used")
+    /** After the view on the search pill: "All · Newest". */
+    val SHORT = listOf("A–Z", "Newest", "Changed", "Most used")
+    /** On the line under "Vault". */
+    val LINE = listOf("", "newest first", "last changed first", "most used first")
+
+    /**
+     * The list in [order], top to bottom, as titled sections: by date ("Today", "Yesterday",
+     * "Past 7 days", "Past 30 days", then each month) or, for Used, "Used most" then "Not used yet".
+     * A–Z isn't here: it has its letters.
+     */
+    fun sections(items: List<Item>, order: Int, now: Long = System.currentTimeMillis(),
+                 zone: TimeZone = TimeZone.getDefault()): List<Pair<String, List<Item>>> {
+        val byName = compareBy<Item>({ it.name.lowercase() }, { it.username.lowercase() })
+        if (order == USED) {
+            val used = items.filter { it.uses > 0 }
+                .sortedWith(compareByDescending<Item> { it.uses }.thenByDescending { it.used }.then(byName))
+            val not = items.filter { it.uses == 0 }.sortedWith(byName)
+            return listOfNotNull(("Used most" to used).takeIf { used.isNotEmpty() }, ("Not used yet" to not).takeIf { not.isNotEmpty() })
+        }
+        val at: (Item) -> Long = if (order == ADDED) { i -> i.created } else { i -> i.updated }
+        val out = LinkedHashMap<String, MutableList<Item>>()
+        for (i in items.sortedWith(compareByDescending(at).then(byName))) out.getOrPut(band(at(i), now, zone)) { ArrayList() }.add(i)
+        return out.map { it.key to it.value }
+    }
+
+    /** Which section a date falls in, counted in whole days on this phone's clock. */
+    fun band(t: Long, now: Long, zone: TimeZone): String {
+        val cal = Calendar.getInstance(zone)
+        cal.timeInMillis = now
+        cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
+        val today = cal.timeInMillis
+        fun daysBack(n: Int): Long { val c = cal.clone() as Calendar; c.add(Calendar.DAY_OF_YEAR, -n); return c.timeInMillis }
+        return when {
+            t >= today -> "Today"
+            t >= daysBack(1) -> "Yesterday"
+            t >= daysBack(6) -> "Past 7 days"
+            t >= daysBack(29) -> "Past 30 days"
+            else -> java.text.SimpleDateFormat("MMMM yyyy", Locale.getDefault()).apply { timeZone = zone }.format(java.util.Date(t))
+        }
     }
 }
