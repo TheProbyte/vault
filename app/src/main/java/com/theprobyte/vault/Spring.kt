@@ -15,6 +15,8 @@ class Spring(
     var target = initial
         private set
     private var velocity = 0f
+    /** How fast it's moving right now (per second), to carry on from when it's handed to another spring. */
+    val speed: Float get() = velocity
     private var pending = Float.NaN
     private var startAt = 0L
 

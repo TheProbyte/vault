@@ -186,20 +186,21 @@ class BadgeSheet(private val host: MainActivity, private val item: Item, private
     }
 }
 
-/** A row of pill choices, one lit; [pick] lights another from outside. */
+/** A row of pill choices, one lit (its tint slides to the one you pick); [pick] lights another from outside. */
 @SuppressLint("ViewConstructor")
-class Choice(ctx: Context, names: List<String>, private var current: Int, private val onPick: (Int) -> Unit) : LinearLayout(ctx) {
+class Choice(ctx: Context, names: List<String>, private var current: Int, private val onPick: (Int) -> Unit) : PillRow(ctx) {
     private val d = resources.displayMetrics.density
 
     init {
-        orientation = HORIZONTAL
         names.forEachIndexed { i, n ->
             val t = TextView(ctx)
             t.text = n
             t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             t.isSingleLine = true
             t.gravity = android.view.Gravity.CENTER
+            t.typeface = Fonts.body
             t.setPadding((12 * d).toInt(), (9 * d).toInt(), (12 * d).toInt(), (9 * d).toInt())
+            pill(t)
             Ui.pressable(t)
             t.setOnClickListener {
                 if (current == i) return@setOnClickListener
@@ -208,17 +209,13 @@ class Choice(ctx: Context, names: List<String>, private var current: Int, privat
             }
             addView(t, LayoutParams(0, Ui.WRAP, 1f).apply { if (i > 0) leftMargin = (6 * d).toInt() })
         }
-        paint()
+        choose(current, animate = false)
     }
 
     fun pick(i: Int) {
         current = i
-        paint()
+        choose(i)
         onPick(i)
-    }
-
-    private fun paint() {
-        for (i in 0 until childCount) Ui.paintPill(getChildAt(i) as TextView, i == current)
     }
 }
 

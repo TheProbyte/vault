@@ -199,33 +199,25 @@ object Ui {
         // Choices that run past the edge fade out there, so it reads as "more this way".
         hs.isHorizontalFadingEdgeEnabled = true
         hs.setFadingEdgeLength(dp(ctx, 28f))
-        val row = LinearLayout(ctx)
-        row.orientation = LinearLayout.HORIZONTAL
-        var cur = current
-        // With [faces], each choice is written in its own typeface (Settings › Look › Font).
-        fun paint() {
-            for (i in 0 until row.childCount) {
-                val t = row.getChildAt(i) as TextView
-                paintPill(t, i == cur)
-                if (faces != null) t.typeface = faces(i)
-            }
-        }
+        val row = PillRow(ctx)
         options.forEachIndexed { i, o ->
             val t = TextView(ctx)
             t.text = o
             t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             t.setPadding(dp(ctx, 14f), dp(ctx, 7f), dp(ctx, 14f), dp(ctx, 7f))
+            // With [faces], each choice is written in its own typeface (Settings › Look › Font).
+            t.typeface = faces?.invoke(i) ?: Fonts.body
+            row.pill(t)
             pressable(t)
             t.setOnClickListener {
-                if (cur == i) return@setOnClickListener
+                if (row.chosen == i) return@setOnClickListener
                 Buzz.buzz(it, Buzz.Kind.SOFT)
-                cur = i
-                paint()
+                row.choose(i)
                 onPick(i)
             }
             row.addView(t, LinearLayout.LayoutParams(WRAP, WRAP).apply { rightMargin = dp(ctx, 8f) })
         }
-        paint()
+        row.choose(current, animate = false)
         hs.addView(row)
         return hs
     }
@@ -272,6 +264,112 @@ object Ui {
         val a = android.animation.ObjectAnimator.ofFloat(v, View.TRANSLATION_X, 0f, -14 * d, 12 * d, -9 * d, 6 * d, -3 * d, 0f)
         a.duration = 420
         a.start()
+    }
+}
+
+/**
+ * A row of pills, one chosen. Its tinted glass slides to the one you pick: the edge in front goes
+ * first and the one behind catches up, so it stretches a little on the way, and each pill's words take
+ * the tint's colour as it passes under them.
+ */
+@SuppressLint("ViewConstructor")
+open class PillRow(ctx: Context, accent: Int = Retro.MUSTARD) : LinearLayout(ctx) {
+    private val d = resources.displayMetrics.density
+    private val glass = Lens(d, accent)
+    private val plain = Retro.withAlpha(Retro.INK, 0.86f)
+    private val lit = Lens.on(accent)
+    private var p = Motion.pop(1f)
+    private var run: Motion.Runner? = null
+    private var fromL = 0f; private var fromR = 0f
+    private var toL = 0f; private var toR = 0f
+    private var curL = 0f; private var curR = 0f
+    private var rightward = true
+    private var placed = false
+    private val mix = HashMap<View, Float>()
+    var chosen = -1
+        private set
+
+    init {
+        orientation = HORIZONTAL
+        setWillNotDraw(false)
+    }
+
+    /** Makes [t] one of the pills: its own clear glass, the words plain until the tint reaches them. */
+    fun pill(t: TextView) {
+        t.background = Lens(d)
+        t.setTextColor(plain)
+    }
+
+    /** Picks [i]: the tint slides over to it ([animate]), or is simply there. */
+    fun choose(i: Int, animate: Boolean = true) {
+        chosen = i
+        val t = getChildAt(i)
+        if (t == null || t.width == 0 || !placed || !animate) { place(); return }
+        fromL = curL; fromR = curR
+        toL = t.left.toFloat(); toR = t.right.toFloat()
+        rightward = toL + toR > fromL + fromR
+        run?.cancel()
+        p = Motion.pop(0f)
+        p.to(1f)
+        run = Motion.run(this, p, { frame() }, { run = null })
+    }
+
+    private fun place() {
+        val t = getChildAt(chosen) ?: return
+        placed = t.width > 0
+        curL = t.left.toFloat(); curR = t.right.toFloat()
+        toL = curL; toR = curR
+        recolor()
+        invalidate()
+    }
+
+    private fun frame() {
+        val k = p.value
+        // Behind starts late and catches up; past 1 (the overshoot) both edges go together.
+        val behind = if (k >= 1f) k else ((k - 0.18f) / 0.82f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+        val kl = if (rightward) behind else k
+        val kr = if (rightward) k else behind
+        curL = fromL + (toL - fromL) * kl
+        curR = fromR + (toR - fromR) * kr
+        recolor()
+        invalidate()
+    }
+
+    private fun recolor() {
+        for (i in 0 until childCount) {
+            val t = getChildAt(i) as? TextView ?: continue
+            val w = t.width.toFloat()
+            val k = if (w <= 0f) (if (i == chosen) 1f else 0f) else ((minOf(curR, t.right.toFloat()) - maxOf(curL, t.left.toFloat())) / w).coerceIn(0f, 1f)
+            val was = mix[t]
+            if (was != null && kotlin.math.abs(was - k) < 0.02f && k != 0f && k != 1f) continue
+            if (was == k) continue
+            mix[t] = k
+            t.setTextColor(Retro.blend(plain, lit, k))
+        }
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        if (run == null) place()
+    }
+
+    // A pressed pill shrinks a little; the tint under it is redrawn to shrink with it.
+    override fun onDescendantInvalidated(child: View, target: View) {
+        super.onDescendantInvalidated(child, target)
+        if (child === getChildAt(chosen)) invalidate()
+    }
+
+    override fun dispatchDraw(c: Canvas) {
+        val t = getChildAt(chosen)
+        if (t != null && placed && curR > curL) {
+            val s = t.scaleX
+            c.save()
+            c.scale(s, s, (curL + curR) / 2f, (t.top + t.bottom) / 2f)
+            glass.setBounds(curL.toInt(), t.top, curR.toInt(), t.bottom)
+            glass.draw(c)
+            c.restore()
+        }
+        super.dispatchDraw(c)
     }
 }
 
