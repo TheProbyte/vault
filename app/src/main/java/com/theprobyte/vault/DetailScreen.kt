@@ -304,10 +304,10 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         postDelayed({ whenQuiet { makeReady() } }, 250)
     }
 
-    /** Runs [step] the next time the phone is idle with nothing moving (waiting a little while something is, 2 seconds at most). */
+    /** Runs [step] the next time the phone is idle, with nothing moving and no finger down (waiting a little while there is, 2 seconds at most). */
     private fun whenQuiet(tries: Int = 0, step: () -> Unit) {
         android.os.Looper.myQueue().addIdleHandler {
-            if (!Motion.quiet && isAttachedToWindow && tries < 16) postDelayed({ whenQuiet(tries + 1, step) }, 120) else step()
+            if ((!Motion.quiet || touching) && isAttachedToWindow && tries < 16) postDelayed({ whenQuiet(tries + 1, step) }, 120) else step()
             false
         }
     }
@@ -353,6 +353,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
 
     /** Debug builds: the kinds of view that keep asking to be laid out again (for the slow-work log). */
     private fun waiting(v: View, out: ArrayList<String> = ArrayList()): List<String> {
+        if (v.visibility == View.GONE) return out
         var below = false
         if (v is android.view.ViewGroup) for (i in 0 until v.childCount) if (v.getChildAt(i).isLayoutRequested) below = true
         if (v is android.view.ViewGroup) for (i in 0 until v.childCount) waiting(v.getChildAt(i), out)
@@ -362,6 +363,8 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
 
     /** Whether anything in [v] asked to be laid out again; each one's parents are told too, so the next pass reaches it. */
     private fun stillWaiting(v: View): Boolean {
+        // Hidden parts are never laid out, so they always look as if they're waiting: they're laid out when they show.
+        if (v.visibility == View.GONE) return false
         var any = false
         if (v is android.view.ViewGroup) for (i in 0 until v.childCount) if (stillWaiting(v.getChildAt(i))) any = true
         if (v.isLayoutRequested) { any = true; v.requestLayout() }
@@ -574,6 +577,17 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         return y < restOf(h).top + h.paddingTop * 0.6f + drag
     }
 
+    /** A finger is on the page: work done ahead waits until it lifts. */
+    private var touching = false
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> touching = true
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> touching = false
+        }
+        return super.dispatchTouchEvent(e)
+    }
+
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
         if (leaving || ring != null || menu != null || host.top() !== this) return false
         when (e.actionMasked) {
@@ -611,7 +625,9 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     }
 
     /** Swiping up: how far along the editor is, for how far your thumb has gone (all the way at 40% of the screen). */
-    private fun raise(e: MotionEvent) {
+    private fun raise(e: MotionEvent) = Perf.time("swipe to edit") { raiseNow(e) }
+
+    private fun raiseNow(e: MotionEvent) {
         val up = (downY - e.y).coerceAtLeast(0f)
         val k = (up / (height * 0.4f)).coerceIn(0f, 1f)
         val ed = raising ?: (if (up > 0f) edit(held = true).also { raising = it } else null) ?: return
