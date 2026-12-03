@@ -43,6 +43,8 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
     private val bloom = Array(n) { Motion.pop() }
     // Reaching a bubble lifts it with a wobble; leaving lets it down without one (a bounce back would blink it).
     private val hover = Array(n) { Motion.hover() }
+    /** 1 while it's open; closing fades everything out where it is (the bubbles don't draw back in). */
+    private var fade = Motion.leave(1f)
     private val landAt = LongArray(n)
     private val clock = Motion.Clock()
     private var ax = 0f
@@ -202,7 +204,7 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
         when {
             i >= 0 && actions[i].armMs == 0L -> pick(i)
             i >= 0 -> { setHot(-1); changeWords("Keep holding to ${actions[i].label.lowercase()}") }
-            travelled < 28 * d -> { /* stays open for a tap */ changeWords(title) }
+            // Let go on nothing: it fades away.
             else -> close()
         }
     }
@@ -246,7 +248,8 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
     fun close() {
         if (closing) return
         closing = true
-        for (i in 0 until n) { bloom[i] = Motion.leave(bloom[i].value).also { it.to(0f) }; hover[i] = Motion.leave(hover[i].value).also { it.to(0f) } }
+        fade = Motion.leave(fade.value).also { it.to(0f) }
+        for (i in 0 until n) hover[i] = Motion.leave(hover[i].value).also { it.to(0f) }
         clock.rest()
         invalidate()
         onClosed()
@@ -260,13 +263,15 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
         val dt = clock.dt()
         val now = System.nanoTime() / 1_000_000
         var moving = swap.step(dt, now)
+        moving = fade.step(dt, now) || moving
+        val fk = fade.value.coerceIn(0f, 1f)
         var open = 0f
         for (i in 0 until n) {
             moving = bloom[i].step(dt, now) || moving
             moving = hover[i].step(dt, now) || moving
             open = maxOf(open, bloom[i].value)
         }
-        val o = open.coerceIn(0f, 1f)
+        val o = open.coerceIn(0f, 1f) * fk
         scrim.color = Retro.withAlpha(Retro.BG, 0.55f * o)
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrim)
 
@@ -284,7 +289,7 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
         var topMost = ay
         for (i in 0 until n) {
             val f = bloom[i].value
-            if (f <= 0.01f) continue
+            if (f <= 0.01f || fk <= 0.01f) continue
             pos(i, p2)
             val x = p2[0]; val y = p2[1]
             topMost = minOf(topMost, y)
@@ -292,7 +297,7 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
             // Landing on a bubble squashes it a little, then it settles.
             val t = (now - landAt[i]) / 1000f
             val wobble = if (i == hot && t < 0.7f) (exp(-6.5f * t) * sin(30f * t) * 0.13f) else 0f
-            val r = bubble * (0.55f + 0.45f * f.coerceIn(0f, 1.2f)) * (1f + 0.22f * h) * (1f + wobble)
+            val r = bubble * (0.55f + 0.45f * f.coerceIn(0f, 1.2f)) * (1f + 0.22f * h) * (1f + wobble) * (0.9f + 0.1f * fk)
             if (wobble != 0f) moving = true
             val a = actions[i]
             if (h > 0.02f) {
@@ -300,11 +305,12 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
                 c.drawCircle(x, y, r * 1.9f, fill)
             }
             fill.color = Retro.blend(Retro.CHIP, a.accent, 0.9f * h.coerceIn(0f, 1f))
-            fill.alpha = (255 * f.coerceIn(0f, 1f)).toInt()
+            val fa = f.coerceIn(0f, 1f) * fk
+            fill.alpha = (255 * fa).toInt()
             c.drawCircle(x, y, r, fill)
-            rim.color = Retro.withAlpha(Retro.INK, 0.16f * f.coerceIn(0f, 1f))
+            rim.color = Retro.withAlpha(Retro.INK, 0.16f * fa)
             c.drawCircle(x, y, r, rim)
-            ink.color = Retro.withAlpha(Retro.blend(Retro.INK, Retro.BG, h.coerceIn(0f, 1f)), f.coerceIn(0f, 1f))
+            ink.color = Retro.withAlpha(Retro.blend(Retro.INK, Retro.BG, h.coerceIn(0f, 1f)), fa)
             ink.strokeWidth = 2.1f * d
             Glyphs.draw(c, a.glyph, x, y, r * 0.85f, ink)
 
@@ -344,7 +350,7 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
         }
         c.drawText(sub, width / 2f, cy + 26 * d, hint)
 
-        if (closing && open < 0.02f) { post { remove() }; return }
+        if (closing && fk < 0.02f) { post { remove() }; return }
         if (moving) postInvalidateOnAnimation() else clock.rest()
     }
 }
