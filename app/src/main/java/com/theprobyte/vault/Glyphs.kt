@@ -15,6 +15,10 @@ import kotlin.math.sin
  * so they sit with the type. Each is drawn in a [size] box around (cx, cy).
  */
 object Glyphs {
+    // Made once, not on every frame they're drawn.
+    private val DICE_DOTS = floatArrayOf(9f, 9f, 15f, 15f, 12f, 12f, 15f, 9f, 9f, 15f)
+    private val QR_DOTS = floatArrayOf(15f, 15f, 19f, 15f, 17f, 17.5f, 15f, 20f, 19.5f, 19.5f)
+    private val FINGER_RINGS = floatArrayOf(2.2f, 4.8f, 7.4f)
     enum class G { BACK, PLUS, MINUS, GEAR, SEARCH, USER, KEY, CODE, GLOBE, EDIT, STAR, STAR_FILLED, TRASH, CARD, NOTE,
         DICE, QR, FOLDER, MORE, FINGER, EYE, LOCK, CHECK, CLOSE, COPY, ID, RESTORE }
 
@@ -82,20 +86,20 @@ object Glyphs {
             G.DICE -> {
                 rect(4.5f, 4.5f, 19.5f, 19.5f, 4f)
                 p.style = Paint.Style.FILL
-                for ((a, b) in listOf(9f to 9f, 15f to 15f, 12f to 12f, 15f to 9f, 9f to 15f)) circle(a, b, 1.25f)
+                for (k in DICE_DOTS.indices step 2) circle(DICE_DOTS[k], DICE_DOTS[k + 1], 1.25f)
                 p.style = Paint.Style.STROKE
             }
             G.QR -> {
                 rect(4f, 4f, 10f, 10f, 1.5f); rect(14f, 4f, 20f, 10f, 1.5f); rect(4f, 14f, 10f, 20f, 1.5f)
                 p.style = Paint.Style.FILL
-                for ((a, b) in listOf(15f to 15f, 19f to 15f, 17f to 17.5f, 15f to 20f, 19.5f to 19.5f)) circle(a, b, 1.1f)
+                for (k in QR_DOTS.indices step 2) circle(QR_DOTS[k], QR_DOTS[k + 1], 1.1f)
                 p.style = Paint.Style.STROKE
             }
             G.FOLDER -> { path.reset(); path.moveTo(x(3.5f), y(7f)); path.lineTo(x(9.5f), y(7f)); path.lineTo(x(11.5f), y(9f)); path.lineTo(x(20.5f), y(9f))
                 path.lineTo(x(20.5f), y(18.5f)); path.lineTo(x(3.5f), y(18.5f)); path.close(); c.drawPath(path, p) }
             G.MORE -> { p.style = Paint.Style.FILL; circle(6f, 12f, 1.7f); circle(12f, 12f, 1.7f); circle(18f, 12f, 1.7f); p.style = Paint.Style.STROKE }
             G.FINGER -> {
-                for ((i, rad) in listOf(2.2f, 4.8f, 7.4f).withIndex()) {
+                for ((i, rad) in FINGER_RINGS.withIndex()) {
                     r.set(cx - rad * s, cy - rad * s + 1.5f * s, cx + rad * s, cy + rad * s + 1.5f * s)
                     c.drawArc(r, 200f - i * 6f, 140f + i * 12f, false, p)
                 }

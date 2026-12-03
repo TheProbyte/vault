@@ -479,14 +479,17 @@ class Backdrop : Drawable() {
     private val grain = Paint().apply { shader = Glass.noise(); alpha = 10 }
     private val wash = Paint(Paint.ANTI_ALIAS_FLAG)
     private val wash2 = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var washFor = ""
+    private var washW = 0
+    private var washH = 0
+    private var washA = 0
+    private var washB = 0
     override fun draw(c: Canvas) {
         c.drawColor(Retro.BG)
         val b = bounds
         if (Retro.fromWall && Retro.BG != Color.BLACK && b.width() > 0) {
-            val key = "${b.width()}x${b.height()}:${Retro.MUSTARD}:${Retro.TEAL}"
-            if (key != washFor) {
-                washFor = key
+            // Remade only when the size or the colours change.
+            if (washW != b.width() || washH != b.height() || washA != Retro.MUSTARD || washB != Retro.TEAL) {
+                washW = b.width(); washH = b.height(); washA = Retro.MUSTARD; washB = Retro.TEAL
                 val w = b.width().toFloat()
                 wash.shader = android.graphics.RadialGradient(w * 0.88f, -w * 0.15f, w * 1.05f,
                     intArrayOf(Retro.withAlpha(Retro.MUSTARD, 0.2f), Retro.withAlpha(Retro.MUSTARD, 0.07f), 0),
