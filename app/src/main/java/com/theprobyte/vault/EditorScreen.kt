@@ -33,8 +33,9 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private val d = resources.displayMetrics.density
 
     // ---- Glass: the item page turning into this one (declared before init, which uses them) ----
-    override val glass: Boolean get() = grow != null
-    /** From the list (the ring's Edit, or +): it rises from the bottom over the frosted list. */
+    // Always glass: from the item page it turns out of that page; from anywhere else (the ring's Edit,
+    // +, Health) it rises in place over the screen below, which frosts behind it, the same blurred look.
+    override val glass: Boolean get() = true
     override val way: Way get() = Way.RISE
     private var opening = Motion.sheet(0f)
     private var openRun: Motion.Runner? = null
@@ -51,7 +52,6 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     /** Swiping down: how far, and the touch that goes with it. */
     private var sinking = false
     private var sink = 0f
-    private var sinkRun: Motion.Runner? = null
     /** Save, which says Saved (its check drawing itself again) as the editor folds away. */
     private var saveBtn: LensButton? = null
     private val slop = android.view.ViewConfiguration.get(host).scaledTouchSlop
@@ -141,8 +141,8 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
 
         if (draft.kind == Kind.CARD && draft.card == null) draft.card = Card()
         buildForm()
-        if (glass) {
-            // The item page's glass, not a screen of its own: the blurred list shows through.
+        run {
+            // Glass, not a screen of its own: the blurred list shows through.
             background = null
             isClickable = true
             // The keyboard coming and going changes the height: everything stays where it belongs.
@@ -159,6 +159,9 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
                         val at = IntArray(2)
                         t.getLocationOnScreen(at)
                         shift = from - at[1]
+                    } else if (under !is DetailScreen) {
+                        // Over the list: up from a little below where it belongs.
+                        shift = height * 0.1f
                     }
                     opening.snap(if (holding) followed else 0f)
                     frame()
@@ -187,20 +190,25 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private fun smooth(x: Float): Float { val k = x.coerceIn(0f, 1f); return k * k * (3f - 2f * k) }
 
     /** How open what the item page didn't show is, for how far it has turned into the editor. */
-    private fun growK(): Float = if (!glass) 1f else smooth((opening.value - 0.1f) / 0.6f)
+    private fun growK(): Float = smooth((opening.value - 0.1f) / 0.6f)
 
     /** Puts everything where it is for how far it has turned, and how far a back gesture pulls it. */
     private fun frame() {
-        if (!glass) return
         val p = opening.value
         val q = p.coerceIn(0f, 1f)
         // The item page gives way as this one, in the same places, comes up in its stead: both rise
         // together, so for the moment both show, they're one thing turning into the other.
         val k = smooth((q - 0.02f) / 0.36f)
         page.alpha = k
-        under?.alpha = 1f - k
         page.scroll.translationY = shift * (1f - p)
-        (under as? DetailScreen)?.rise = shift * q
+        val detail = under as? DetailScreen
+        if (detail != null) {
+            detail.alpha = 1f - k
+            detail.rise = shift * q
+        } else {
+            // Over the list (or Health): it frosts as this comes up, and clears as it goes.
+            under?.let { Motion.frost(it, q * (1f - 0.55f * pull)) }
+        }
         // What the item page didn't have grows open, and the lines you type on draw in.
         val g = growK()
         for (v in growing) v.open = g
@@ -256,7 +264,6 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
                     sinking = true
                     downY = e.y
                     sink = 0f
-                    sinkRun?.cancel()
                     openRun?.cancel()
                     parent?.requestDisallowInterceptTouchEvent(true)
                     return true
@@ -284,25 +291,16 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         return true
     }
 
-    /** Swiping down: grown from the item page, it folds back into it as you go; risen from the list, it follows your thumb down. */
+    /** Swiping down: it folds away as you go (back into the item page, or down over the list as it clears). */
     private fun sunk() {
-        if (glass) {
-            opening.snap(1f - (sink / (height * 0.45f)).coerceIn(0f, 0.85f))
-            frame()
-        } else translationY = sink
+        opening.snap(1f - (sink / (height * 0.45f)).coerceIn(0f, 0.85f))
+        frame()
     }
 
     private fun sinkBack() {
-        sinkRun?.cancel()
-        if (glass) {
-            opening = Motion.sheet(opening.value)
-            opening.to(1f)
-            openRun = Motion.run(this, opening, { frame() })
-        } else {
-            val s = Motion.sheet(translationY)
-            s.to(0f)
-            sinkRun = Motion.run(this, s, { v -> translationY = v })
-        }
+        opening = Motion.sheet(opening.value)
+        opening.to(1f)
+        openRun = Motion.run(this, opening, { frame() })
     }
 
     /** Swiped down: done. Saved if anything changed, then back where it came from. */
@@ -336,12 +334,17 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
             pull = pull0 * k
             lean = lean0 * k
             frame()
-        }, { under?.alpha = 1f; (under as? DetailScreen)?.rise = 0f; done() })
+        }, { unhide(); done() })
+    }
+
+    /** The item page it turned out of, shown again where it was. */
+    private fun unhide() {
+        (under as? DetailScreen)?.let { it.alpha = 1f; it.rise = 0f }
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        if (glass) { under?.alpha = 1f; (under as? DetailScreen)?.rise = 0f }
+        unhide()
     }
 
     override fun backPull(p: Float, fromLeft: Boolean) {
@@ -389,14 +392,14 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
 
     /** Marks [v] as something the item page didn't show, so it grows open with the editor. */
     private fun <T : Growing> fresh(v: T, isNew: Boolean = true): T {
-        if (isNew && glass) { v.open = growK(); growing.add(v) }
+        if (isNew) { v.open = growK(); growing.add(v) }
         return v
     }
 
     /** A pane of glass, exactly as on the item page. */
     private fun pane(isNew: Boolean = false): Growing = fresh(Growing(context).apply {
         orientation = LinearLayout.VERTICAL
-        background = if (glass) Glass(22 * d, d, Retro.withAlpha(Retro.SHEET, 0.8f)) else Glass(22 * d, d)
+        background = Glass(22 * d, d, Retro.withAlpha(Retro.SHEET, 0.8f))
     }, isNew)
 
     /**
