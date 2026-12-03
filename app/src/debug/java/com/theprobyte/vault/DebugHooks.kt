@@ -118,6 +118,12 @@ object DebugHooks {
             }
             "address" -> { list(); a.push(DetailScreen(a, Session.data!!.live().first { it.name == "Forum" }.id)) }
             "editor" -> { list(); a.push(EditorScreen(a, loginWithCode().id, Kind.LOGIN)) }
+            // Edit picked from the hold ring on a row: the editor over the frosted list, as from the item page.
+            "ring_edit" -> {
+                val l = list()
+                l.postDelayed({ l.demoRing() }, 900)
+                l.postDelayed({ l.demoRingPick("Edit") }, 1500)
+            }
             "picture" -> { list(); val e = EditorScreen(a, loginWithCode().id, Kind.LOGIN); a.push(e); e.postDelayed({ e.showPicture("bank") }, 600) }
             "badge" -> {
                 list()

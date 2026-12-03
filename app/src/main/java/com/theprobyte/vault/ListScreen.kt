@@ -778,6 +778,9 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         if (hover >= 0) r.postDelayed({ r.demoHover(hover) }, 400)
     }
 
+    /** For the screenshots: picks [label] in the open ring, as letting go on it would. */
+    fun demoRingPick(label: String) { ring?.demoPick(label) }
+
     /** For the screenshots: scrolled [dp] down, so rows sit under the dock's glass. */
     fun demoScroll(dp: Int) { page.scroll.scrollTo(0, (dp * d).toInt()) }
 

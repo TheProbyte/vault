@@ -196,6 +196,9 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
         track(loc[0] + ax + cos(angles[i]) * radius, loc[1] + ay + sin(angles[i]) * radius, false)
     }
 
+    /** For the screenshots: picks the bubble called [label], as letting go on it would. */
+    fun demoPick(label: String) { val i = actions.indexOfFirst { it.label == label }; if (i >= 0 && placed && !closing) pick(i) }
+
     /** The finger from the hold, still down: track it, and pick on release. Screen coordinates. */
     fun track(rawX: Float, rawY: Float, up: Boolean) {
         if (!placed || closing) return
