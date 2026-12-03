@@ -191,7 +191,8 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
 
         rows.icon = { AppIcons.forItem(context, it, rows) }
         rows.onTap = { item ->
-            if (selected.isNotEmpty()) toggle(item)
+            if (item.deleted != null) Unit // folding into the bin
+            else if (selected.isNotEmpty()) toggle(item)
             else {
                 // The row's tile and name grow into the detail page's header.
                 val d = DetailScreen(host, item.id, RectF(rows.tappedTile))
@@ -213,7 +214,24 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     }
 
     /** An item's page is open over the list ([id], or null once it's back in its row); see [RowsView.lift]. */
-    fun lift(id: String?, star: Float) = rows.lift(id, star)
+    fun lift(id: String?, star: Float) {
+        rows.lift(id, star)
+        // Trashed from its page: now the page is back in its row, the row can fold away.
+        if (id == null && foldWaiting) { foldWaiting = false; post { if (host.top() === this) onShown() } }
+    }
+
+    /** What was in the list and in Trash when it was last filled (to see what's just gone or come back). */
+    private var liveIds: Set<String> = emptySet()
+    private var trashIds: Set<String> = emptySet()
+    private var foldWaiting = false
+
+    /** Something was trashed while its page is open over its row: it folds once the page has flowed back. */
+    private fun foldLater(data: VaultData?): Boolean {
+        if (data == null || seen == -1 || !rows.lifting) return false
+        if (liveIds.none { id -> data.byId(id)?.deleted != null }) return false
+        foldWaiting = true
+        return true
+    }
     fun wordsOf(id: String): RowWords? = Session.data?.byId(id)?.let { rows.wordsOf(it) }
 
     private var marks = IntArray(0)
@@ -270,6 +288,11 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         }
     }
 
+    /** For the screenshots: [name]'s row part-way into the bin, as if just trashed. */
+    fun demoFold(name: String, p: Float) {
+        rows.items().firstOrNull { it.name == name }?.let { rows.demoFold(it.id, p) }
+    }
+
     /** The padlock as if pulled down [k] of the way to locking (for screenshots). */
     fun demoPull(k: Float) {
         val over = pullLock.reach * k
@@ -303,11 +326,23 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
             Motion.develop(page, 440L)
             rows.cascade()
         }
-        if (seen != Session.version) {
+        if (seen != Session.version && !(foldLater(Session.data))) {
             val first = seen == -1
             seen = Session.version
             buildViews()
-            refill()
+            // Trashed: its row folds into the bin before the rows close up. Back from Trash (undo): it
+            // unfolds out of the bin as they open up for it.
+            val data = Session.data
+            val nowLive = data?.live()?.map { it.id }?.toHashSet() ?: HashSet()
+            val gone = if (first || data == null) emptySet() else liveIds.filter { it !in nowLive && data.byId(it)?.deleted != null }.toSet()
+            val back = if (first) emptySet() else nowLive.filter { it in trashIds }.toSet()
+            liveIds = nowLive
+            trashIds = data?.trash()?.map { it.id }?.toHashSet() ?: HashSet()
+            when {
+                gone.isNotEmpty() -> rows.foldAway(gone) { refill(reflow = true) }
+                back.isNotEmpty() -> { rows.unfold(back); refill(reflow = true) }
+                else -> refill()
+            }
             if (first) toTop()
             // Logos for the list, read in the background; the rows redraw as they come in.
             Session.data?.live()?.let { AppIcons.preloadLogos(context, it) { rows.invalidate() } }
@@ -1028,6 +1063,14 @@ class RowsView(ctx: Context) : View(ctx) {
     private val letterPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.display; textSize = 20f * d; textAlign = Paint.Align.CENTER }
     private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.withAlpha(Retro.INK, 0.06f) }
     private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.MUSTARD; strokeWidth = 1.4f * d }
+    private val binPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.9f * d }
+    /** Rows folding into the bin (trashed), how far in seconds, and what comes after (the rows close up). */
+    private var foldIds: Set<String> = emptySet()
+    private var foldT = 0f
+    private var foldDone: (() -> Unit)? = null
+    /** Rows coming back out of the bin (undo), as the rows open up for them. */
+    private var unfoldIds: Set<String> = emptySet()
+    private var unfoldP = -1f
     private val swipePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val swipeInk = Paint(Paint.ANTI_ALIAS_FLAG)
     private val swipeText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textSize = 11.5f * d; letterSpacing = 0.02f }
@@ -1101,6 +1144,66 @@ class RowsView(ctx: Context) : View(ctx) {
         }
         requestLayout()
         invalidate()
+    }
+
+    /**
+     * Trashed: each of [ids]' rows folds into its tile's place, which becomes a bin that nods and sinks
+     * away; then [then] (the rows close up). At once if none of them is on screen.
+     */
+    fun foldAway(ids: Set<String>, then: () -> Unit) {
+        var showing = false
+        if (Motion.on && isAttachedToWindow && seen(vis)) {
+            for (i in entries.indices) if (entries[i].item?.id in ids && tops[i] + rowH > vis[0] && tops[i] < vis[1]) { showing = true; break }
+        }
+        foldDone?.invoke()
+        if (!showing) { foldIds = emptySet(); foldDone = null; then(); return }
+        foldIds = ids
+        foldT = 0f
+        foldDone = then
+        clock.rest()
+        invalidate()
+    }
+
+    /** For the screenshots: [id]'s row held [p] of the way into the bin. */
+    fun demoFold(id: String, p: Float) {
+        foldIds = setOf(id)
+        foldT = p * FOLD_S
+        foldDone = {}
+        foldHeld = true
+        invalidate()
+    }
+    private var foldHeld = false
+
+    /** Back from Trash: these rows unfold out of a bin in the next reflow. */
+    fun unfold(ids: Set<String>) { unfoldIds = ids }
+
+    /** An item's page is open over its row. */
+    val lifting get() = liftId != null
+
+    /** A row [p] of the way into the bin (0 = itself, 1 = gone): it folds into its tile's place, which becomes a bin that nods and sinks. */
+    private fun drawFolding(c: Canvas, i: Int, it: Item, top: Float, p: Float) {
+        val tcx = 28 * d
+        val tcy = top + rowH / 2f
+        val a = (p / 0.55f).coerceIn(0f, 1f).let { k -> k * k * (3f - 2f * k) }
+        if (a < 0.995f) {
+            c.save()
+            c.saveLayerAlpha(0f, top, width.toFloat(), top + rowH, (255 * (1f - a)).toInt())
+            c.scale(1f - a, 1f - 0.45f * a, tcx, tcy)
+            drawRow(c, i, it, top, plain = true)
+            c.restore()
+            c.restore()
+        }
+        val g = ((p - 0.2f) / 0.3f).coerceIn(0f, 1f)
+        val o = ((p - 0.68f) / 0.32f).coerceIn(0f, 1f)
+        if (g > 0f && o < 1f) {
+            // In with a small overshoot (the lid takes it), then down and away.
+            val k = g - 1f
+            val pop = 1f + k * k * (2.6f * k + 1.6f)
+            val s = (0.55f + 0.45f * pop) * (1f - 0.25f * o)
+            binPaint.color = Retro.withAlpha(Retro.BRICK, g * (1f - o))
+            binPaint.strokeWidth = 1.9f * d
+            Glyphs.draw(c, Glyphs.G.TRASH, tcx, tcy + 9 * d * o * o, 28 * d * s, binPaint)
+        }
     }
 
     /** The section the row at [y] is in (its header), or null above the first one. */
@@ -1253,8 +1356,13 @@ class RowsView(ctx: Context) : View(ctx) {
             else if (s.value == 0f) done.add(id)
         }
         for (id in done) picks.remove(id)
+        if (!foldHeld) foldDone?.let { then ->
+            foldT += dt
+            if (foldT < FOLD_S) moving = true
+            else { foldIds = emptySet(); foldDone = null; then() }
+        }
         if (from != null) {
-            if (flow.step(dt, clock.nowMs)) moving = true else { from = null; leaving = emptyList() }
+            if (flow.step(dt, clock.nowMs)) moving = true else { from = null; leaving = emptyList(); unfoldIds = emptySet() }
         }
         val fr = from
         if (fr != null) {
@@ -1280,7 +1388,13 @@ class RowsView(ctx: Context) : View(ctx) {
             for (j in entries.indices) {
                 val y = drawnTop(j, win[1])
                 if (y + heightOf(entries[j]) < clip.top || y > clip.bottom) continue
-                drawEntry(c, j, entries[j], y, if (fr[j].isNaN()) arrive else 1f)
+                val fresh = fr[j].isNaN()
+                if (fresh && entries[j].item?.id in unfoldIds) {
+                    // Back from Trash: out of a bin, as the rows open up for it.
+                    unfoldP = 1f - arrive
+                    drawEntry(c, j, entries[j], y, 1f)
+                    unfoldP = -1f
+                } else drawEntry(c, j, entries[j], y, if (fresh) arrive else 1f)
             }
             postInvalidateOnAnimation()
             return
@@ -1341,6 +1455,8 @@ class RowsView(ctx: Context) : View(ctx) {
         const val NOTE_IN = 180L
         const val NOTE_OUT = 2000L
         const val NOTE_FADE = 320L
+        /** How long a trashed row takes to fold into the bin, in seconds. */
+        const val FOLD_S = 0.46f
     }
 
     fun say(id: String, text: String, color: Int) {
@@ -1393,7 +1509,11 @@ class RowsView(ctx: Context) : View(ctx) {
         return RowWords(name, if (bad) NOT_WEB else "", sub)
     }
 
-    private fun drawRow(c: Canvas, i: Int, it: Item, top: Float) {
+    private fun drawRow(c: Canvas, i: Int, it: Item, top: Float, plain: Boolean = false) {
+        if (!plain) {
+            val p = if (foldDone != null && it.id in foldIds) (foldT / FOLD_S).coerceIn(0f, 1f) else unfoldP
+            if (p >= 0f) { drawFolding(c, i, it, top, p); return }
+        }
         val lifted = it.id == liftId
         if ((i >= 0 && i == pressed) || it.id in selected) {
             rf.set(0f, top + 2 * d, width.toFloat(), top + rowH - 2 * d)

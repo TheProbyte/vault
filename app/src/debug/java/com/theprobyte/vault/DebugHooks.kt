@@ -30,6 +30,8 @@ object DebugHooks {
             // Pulled down past the top: the padlock part-way closed, and clicked shut (let go to lock).
             "pull_mid" -> { val l = list(); l.postDelayed({ l.demoPull(0.6f) }, 700) }
             "pull_lock" -> { val l = list(); l.postDelayed({ l.demoPull(1.15f) }, 700) }
+            // Trashed: a row part-way through folding into the bin.
+            "trash_fold" -> { val l = list(); l.postDelayed({ l.demoFold(Session.data!!.live().sortedBy { it.name.lowercase() }[1].name, 0.42f) }, 700) }
             "list_ring" -> { val l = list(); l.postDelayed({ l.demoRing() }, 900) }
             "ring_hover" -> { val l = list(); l.postDelayed({ l.demoRing(hover = 1) }, 900) }
             "add_ring" -> { val l = list(); l.postDelayed({ l.demoAddRing() }, 900) }
