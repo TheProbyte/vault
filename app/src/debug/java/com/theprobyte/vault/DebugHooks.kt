@@ -26,6 +26,7 @@ object DebugHooks {
             "unlock_password" -> { Session.lock(a); val u = UnlockScreen(a); a.replaceAll(u); u.postDelayed({ u.showPassword(); u.demoType("not a real password") }, 600) }
             "list" -> list()
             "list_ring" -> { val l = list(); l.postDelayed({ l.demoRing() }, 900) }
+            "ring_hover" -> { val l = list(); l.postDelayed({ l.demoRing(hover = 1) }, 900) }
             "add_ring" -> { val l = list(); l.postDelayed({ l.demoAddRing() }, 900) }
             // Caught part-way through the rows gliding to a new sort (the script slows animations for it).
             "reflow" -> { val l = a.top() as? ListScreen ?: list(); l.demoSort(ListOrder.ADDED, reflow = true) }

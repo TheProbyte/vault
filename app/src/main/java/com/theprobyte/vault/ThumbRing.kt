@@ -189,6 +189,13 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
         swap.to(1f)
     }
 
+    /** For the screenshots: the thumb resting on bubble [i]. */
+    fun demoHover(i: Int) {
+        if (i !in 0 until n) return
+        getLocationOnScreen(loc)
+        track(loc[0] + ax + cos(angles[i]) * radius, loc[1] + ay + sin(angles[i]) * radius, false)
+    }
+
     /** The finger from the hold, still down: track it, and pick on release. Screen coordinates. */
     fun track(rawX: Float, rawY: Float, up: Boolean) {
         if (!placed || closing) return

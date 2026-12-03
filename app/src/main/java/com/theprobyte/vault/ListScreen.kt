@@ -681,11 +681,12 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
     }
 
     /** Opens the hold ring on a row in the lower part of the list, as a hold would (for screenshots). */
-    fun demoRing() {
+    fun demoRing(hover: Int = -1) {
         val item = Session.data?.live()?.firstOrNull { it.login?.totp?.isNotEmpty() == true } ?: return
         val loc = IntArray(2)
         getLocationOnScreen(loc)
-        openItemRing(item, loc[0] + width * 0.3f, loc[1] + height * 0.62f)
+        val r = openItemRing(item, loc[0] + width * 0.3f, loc[1] + height * 0.62f)
+        if (hover >= 0) r.postDelayed({ r.demoHover(hover) }, 400)
     }
 
     /** For the screenshots: the Add ring, held from + in the corner. */
@@ -695,11 +696,12 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         openNewRing(loc[0] + plus.width / 2f, loc[1] + plus.height / 2f)
     }
 
-    private fun openItemRing(item: Item, x: Float, y: Float) {
+    private fun openItemRing(item: Item, x: Float, y: Float): ThumbRing {
         val acts = QuickActions.ring(host, item) + ThumbRing.Action("Select", Glyphs.G.CHECK, Retro.INK) { startSelect(item) }
         lateinit var r: ThumbRing
         r = ThumbRing(context, item.name.ifEmpty { "Untitled" }, acts) { ringClosed(r) }
         showRing(r, x, y)
+        return r
     }
 
     private fun openNewRing(x: Float, y: Float): ThumbRing {
