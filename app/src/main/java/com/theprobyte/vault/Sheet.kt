@@ -101,10 +101,51 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
 
     private fun frostEffect(): android.graphics.RenderEffect {
         val r = 22 * d
-        val blur = android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP)
+        var glass = android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP)
+        // Liquid glass: each button bends the frost at its edges (see [LiquidGlass]).
+        LiquidGlass.shader()?.let { sh ->
+            for (i in 0 until LiquidGlass.MAX) sh.setFloatUniform("rect$i", shapes[i * 4], shapes[i * 4 + 1], shapes[i * 4 + 2], shapes[i * 4 + 3])
+            sh.setFloatUniform("band", 8 * d)
+            sh.setFloatUniform("bend", 11 * d)
+            glass = android.graphics.RenderEffect.createChainEffect(android.graphics.RenderEffect.createRuntimeShaderEffect(sh, "content"), glass)
+        }
         val mask = android.graphics.RenderEffect.createShaderEffect(android.graphics.LinearGradient(0f, 0f, 0f, fade,
             0x00000000, -0x1000000, android.graphics.Shader.TileMode.CLAMP))
-        return android.graphics.RenderEffect.createBlendModeEffect(blur, mask, android.graphics.BlendMode.DST_IN)
+        return android.graphics.RenderEffect.createBlendModeEffect(glass, mask, android.graphics.BlendMode.DST_IN)
+    }
+
+    // Where the dock's glass buttons are, in the frost's own pixels (left, top, right, bottom each).
+    private val shapes = FloatArray(LiquidGlass.MAX * 4)
+    private val shapesWere = FloatArray(LiquidGlass.MAX * 4)
+    private val at = android.graphics.Rect()
+    private var found = 0
+
+    /** Finds the dock's glass buttons ([off] down from the frost's top); true if any moved since last time. */
+    private fun findShapes(off: Int): Boolean {
+        if (LiquidGlass.shader() == null) return false
+        java.util.Arrays.fill(shapes, 0f)
+        found = 0
+        look(dock, off)
+        val moved = !shapes.contentEquals(shapesWere)
+        if (moved) shapes.copyInto(shapesWere)
+        return moved
+    }
+
+    private fun look(v: View, off: Int) {
+        if (found >= LiquidGlass.MAX || v.visibility != View.VISIBLE) return
+        if ((v is Lit && v !is ViewGroup) || v.background is Lens) {
+            if (v.width > 0 && v.height > 0) {
+                at.set(0, 0, v.width, v.height)
+                if (v !== dock) dock.offsetDescendantRectToMyCoords(v, at)
+                shapes[found * 4] = at.left.toFloat()
+                shapes[found * 4 + 1] = (at.top + off).toFloat()
+                shapes[found * 4 + 2] = at.right.toFloat()
+                shapes[found * 4 + 3] = (at.bottom + off).toFloat()
+                found++
+            }
+            return
+        }
+        if (v is ViewGroup) for (i in 0 until v.childCount) look(v.getChildAt(i), off)
     }
 
     /** How much of the frost under the dock shows (a glass page fades it in and out with its dock). */
@@ -142,7 +183,8 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
 
         val y = top.coerceAtLeast(0)
         frostNode.setPosition(0, y, width, height)
-        if (frostFor != height - y) { frostFor = height - y; frostNode.setRenderEffect(frostEffect()) }
+        val moved = findShapes(top - y)
+        if (frostFor != height - y || moved) { frostFor = height - y; frostNode.setRenderEffect(frostEffect()) }
         val fc = frostNode.beginRecording()
         fc.drawColor(Retro.BG)
         fc.translate(0f, -y.toFloat())
@@ -772,4 +814,70 @@ class MenuPop(ctx: Context, private val anchor: View, rows: List<Row>, private v
             return true
         }
     }
+}
+
+/**
+ * The dock's liquid glass: within a few dp of each button's edge, what's under it is bent, pulled in
+ * from just outside the edge (most right at the edge), with its colours parted a little and a touch of
+ * light, as a curved pane of glass would. A shader on the phone's GPU, made once; if the phone can't
+ * make it, the dock is simply frosted as before.
+ */
+object LiquidGlass {
+    const val MAX = 6
+    private var made = false
+    private var shader: android.graphics.RuntimeShader? = null
+
+    fun shader(): android.graphics.RuntimeShader? {
+        if (!made) {
+            made = true
+            shader = try { android.graphics.RuntimeShader(AGSL) } catch (e: RuntimeException) {
+                android.util.Log.w("VaultGlass", "No liquid glass: ${e.message}")
+                null
+            }
+        }
+        return shader
+    }
+
+    private val AGSL = """
+        uniform shader content;
+        uniform float4 rect0;
+        uniform float4 rect1;
+        uniform float4 rect2;
+        uniform float4 rect3;
+        uniform float4 rect4;
+        uniform float4 rect5;
+        uniform float band;
+        uniform float bend;
+
+        // How far, and which way, light is pulled from at p by one button (a rounded rect).
+        float2 pull(float2 p, float4 r) {
+            if (r.z <= r.x) return float2(0.0);
+            float2 c = (r.xy + r.zw) * 0.5;
+            float2 h = (r.zw - r.xy) * 0.5;
+            float rad = min(h.x, h.y);
+            float2 q = abs(p - c) - h + rad;
+            float d = length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - rad;
+            if (d >= 0.0 || d <= -band) return float2(0.0);
+            float2 s = sign(p - c);
+            float2 n = float2(0.0, s.y);
+            if (q.x > 0.0 && q.y > 0.0) {
+                n = normalize(q) * s;
+            } else if (q.x > q.y) {
+                n = float2(s.x, 0.0);
+            }
+            float t = 1.0 + d / band;
+            return n * (bend * t * t);
+        }
+
+        half4 main(float2 p) {
+            float2 off = pull(p, rect0) + pull(p, rect1) + pull(p, rect2) + pull(p, rect3) + pull(p, rect4) + pull(p, rect5);
+            if (off.x == 0.0 && off.y == 0.0) return content.eval(p);
+            half4 g = content.eval(p + off);
+            half r = content.eval(p + off * 1.35).r;
+            half b = content.eval(p + off * 0.65).b;
+            float k = length(off) / bend;
+            half3 lit = half3(r, g.g, b) * half(1.0 + 0.35 * k) + half3(0.1 * k);
+            return half4(min(lit, half3(g.a)), g.a);
+        }
+    """.trimIndent()
 }
