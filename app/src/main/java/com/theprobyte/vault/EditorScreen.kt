@@ -442,12 +442,20 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         return acc
     }
 
-    private val restacker = android.view.ViewTreeObserver.OnPreDrawListener { restackAll(); true }
+    private val restacker = android.view.ViewTreeObserver.OnPreDrawListener { Perf.time("editor restack") { restackAll() }; true }
 
     override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
+        Perf.time("editor attach") { attachNow() }
         viewTreeObserver.addOnPreDrawListener(restacker)
     }
+
+    private fun attachNow() = super.onAttachedToWindow()
+
+    override fun onMeasure(w: Int, h: Int) = Perf.time("editor measure") { measureNow(w, h) }
+    private fun measureNow(w: Int, h: Int) = super.onMeasure(w, h)
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) = Perf.time("editor layout") { layoutNow(changed, l, t, r, b) }
+    private fun layoutNow(changed: Boolean, l: Int, t: Int, r: Int, b: Int) = super.onLayout(changed, l, t, r, b)
 
     /**
      * One row of a pane, the item page's row with a line to type on: [caption] over [input], what's on

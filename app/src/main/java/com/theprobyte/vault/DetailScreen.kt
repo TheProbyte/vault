@@ -313,17 +313,19 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         val item = item() ?: return
         if (leaving || !isAttachedToWindow || host.top() !== this || width == 0) return
         if (ready != null && readyFor == item.updated) return
-        val ed = EditorScreen(host, id, item.kind, grow = dockRect())
+        val ed = Perf.time("editor made ahead") { EditorScreen(host, id, item.kind, grow = dockRect()) }
         // Measured and laid out now too, at this screen's size, so its first frame has less to do.
         // Off screen nothing lays out again what a layout changed (the space kept under the content
         // for the dock), so it goes round until nothing is waiting; once on screen the window would
         // skip it, and the editor sat too low, the item page following it down.
         val ws = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
         val hs = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-        for (pass in 0 until 4) {
-            ed.measure(ws, hs)
-            ed.layout(0, 0, width, height)
-            if (!stillWaiting(ed)) break
+        Perf.time("editor laid out ahead") {
+            for (pass in 0 until 4) {
+                ed.measure(ws, hs)
+                ed.layout(0, 0, width, height)
+                if (!stillWaiting(ed)) break
+            }
         }
         // Anything still waiting is laid out once it's on screen.
         if (stillWaiting(ed)) forceTree(ed)
@@ -509,9 +511,9 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         val item = Session.data?.byId(id) ?: return null
         val made = ready?.takeIf { readyFor == item.updated && it.parent == null }
         ready = null
-        val ed = made ?: EditorScreen(host, id, item.kind, grow = dockRect(), held = held)
+        val ed = made ?: Perf.time("editor made now") { EditorScreen(host, id, item.kind, grow = dockRect(), held = held) }
         if (held) ed.hold()
-        host.push(ed)
+        Perf.time("editor pushed") { host.push(ed) }
         return ed
     }
 

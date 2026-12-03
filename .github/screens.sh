@@ -76,6 +76,7 @@ start list 3; measure list_scroll scroll_list
 measure item_open_close start motion_open 8
 measure item_open_plain start motion_open_plain 8
 start motion_detail 3; measure edit_swipe edit_swipes
+measure ring_edit start ring_edit 5
 for k in window_animation_scale transition_animation_scale animator_duration_scale; do "$A" shell settings put global "$k" 0; done
 cat "$OUT/frames.txt"
 
