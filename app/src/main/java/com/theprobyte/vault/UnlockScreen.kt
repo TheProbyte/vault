@@ -50,18 +50,24 @@ class UnlockScreen(host: MainActivity) : Screen(host), DoorScreen {
     private var panelOpen = false
     private var busy = false
     private var dialSize = 0
+    private val light = Aurora(context)
+    private var lightRun: Motion.Runner? = null
 
     init {
+        // Soft colour light behind everything, for the frosted plate to sit on.
+        addView(light, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+
         // ---- Up top, only for looking ----
         title.gravity = Gravity.CENTER_HORIZONTAL
-        title.addView(Ui.text(context, "Vault", 44f, Fonts.displayBig).apply { gravity = Gravity.CENTER })
+        title.addView(Ui.text(context, "Vault", 44f, Fonts.displayBig).apply { gravity = Gravity.CENTER; isSingleLine = true }, Ui.lp(Ui.WRAP))
         title.addView(Ui.text(context, "Locked", 14f, Fonts.body, Retro.DIM).apply { gravity = Gravity.CENTER }, Ui.lp(Ui.WRAP, top = (2 * d).toInt()))
         addView(title, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = (56 * d).toInt() })
 
-        // ---- Low, under the thumb: the dial, and the quiet way to type a password ----
+        // ---- Low, under the thumb: the dial on a plate of frosted glass, and the quiet way to type a password ----
         val low = Ui.vbox(context)
         low.gravity = Gravity.CENTER_HORIZONTAL
-        low.setPadding((22 * d).toInt(), 0, (22 * d).toInt(), (26 * d).toInt())
+        low.background = Glass(34 * d, d, Retro.withAlpha(Retro.SHEET, 0.5f))
+        low.setPadding((18 * d).toInt(), (22 * d).toInt(), (18 * d).toInt(), (20 * d).toInt())
         error.gravity = Gravity.CENTER
         low.addView(error, Ui.lp(Ui.WRAP, bottom = (10 * d).toInt()))
 
@@ -99,7 +105,9 @@ class UnlockScreen(host: MainActivity) : Screen(host), DoorScreen {
         low.addView(usePassword, Ui.lp(Ui.WRAP, top = (6 * d).toInt()))
         if (!bio) usePassword.visibility = View.GONE
 
-        addView(low, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM))
+        addView(low, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM).apply {
+            leftMargin = (12 * d).toInt(); rightMargin = (12 * d).toInt(); bottomMargin = (12 * d).toInt()
+        })
         // The title steps aside only when the dial and password would run into it (a small screen, keyboard up).
         low.addOnLayoutChangeListener { _, _, t, _, _, _, _, _, _ ->
             val crowded = t < title.bottom + 12 * d
@@ -117,6 +125,9 @@ class UnlockScreen(host: MainActivity) : Screen(host), DoorScreen {
         if (shown) return
         shown = true
         Motion.enter(listOf(title, dial, hint, usePassword), step = 50L)
+        val glow = Motion.settle(0f)
+        glow.to(1f)
+        lightRun = Motion.run(light, glow, { v -> light.level = v })
         if (!bio) post { openPanel() }
     }
 
@@ -272,5 +283,41 @@ class UnlockScreen(host: MainActivity) : Screen(host), DoorScreen {
         host.hideKeyboard()
         dial.accent = Retro.MUSTARD
         dial.open(after)
+    }
+}
+
+/**
+ * Soft colour light behind the lock: three wide glows in the app's colours (the wallpaper's, if
+ * Vault takes them), low on the screen where the frosted plate is, so the plate looks like glass
+ * with light behind it. [level] fades it in. Drawn once; nothing moves after.
+ */
+class Aurora(ctx: android.content.Context) : View(ctx) {
+    private val glows = Array(3) { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+    private val at = FloatArray(9)
+    var level = 0f
+        set(v) { if (v != field) { field = v; invalidate() } }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        val spots = arrayOf(
+            floatArrayOf(0.2f, 0.66f, 0.75f) to Retro.MUSTARD,
+            floatArrayOf(0.86f, 0.74f, 0.7f) to Retro.TEAL,
+            floatArrayOf(0.48f, 1.0f, 0.68f) to Retro.ORANGE,
+        )
+        for ((i, s) in spots.withIndex()) {
+            val (p, c) = s
+            val x = w * p[0]; val y = h * p[1]; val r = w * p[2]
+            at[i * 3] = x; at[i * 3 + 1] = y; at[i * 3 + 2] = r
+            glows[i].shader = android.graphics.RadialGradient(x, y, r,
+                intArrayOf(Retro.withAlpha(c, 0.34f), Retro.withAlpha(c, 0.12f), android.graphics.Color.TRANSPARENT),
+                floatArrayOf(0f, 0.5f, 1f), android.graphics.Shader.TileMode.CLAMP)
+        }
+    }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        if (level <= 0.004f) return
+        for (i in glows.indices) {
+            glows[i].alpha = (255 * level.coerceIn(0f, 1f)).toInt()
+            c.drawCircle(at[i * 3], at[i * 3 + 1], at[i * 3 + 2], glows[i])
+        }
     }
 }
