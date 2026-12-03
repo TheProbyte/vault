@@ -570,6 +570,14 @@ class LensButton(ctx: Context) : TextView(ctx) {
     var glyphColor = Retro.INK
         set(v) { field = v; invalidate() }
 
+    // Changing what it says: the old words lift away as the new ones rise in (and a check draws itself).
+    private var oldText: CharSequence? = null
+    private var oldGlyph: Glyphs.G? = null
+    private var oldGlyphColor = 0
+    private var oldTextColor = 0
+    private var morph = 1f
+    private var morphRun: Motion.Runner? = null
+
     init { pad() }
 
     private fun pad() {
@@ -577,14 +585,66 @@ class LensButton(ctx: Context) : TextView(ctx) {
         setPadding((20 * d + g).toInt(), (12 * d).toInt(), (20 * d).toInt(), (12 * d).toInt())
     }
 
+    /** Says [words] (with [g] in [gColor]) instead, the old words lifting away as these rise in. */
+    fun swap(words: String, g: Glyphs.G?, gColor: Int = glyphColor) {
+        if (text.toString() == words && glyph == g) return
+        oldText = text
+        oldGlyph = glyph
+        oldGlyphColor = glyphColor
+        oldTextColor = currentTextColor
+        text = words
+        glyph = g
+        glyphColor = gColor
+        val s = Motion.text(0f)
+        s.to(1f)
+        morphRun?.cancel()
+        morph = 0f
+        morphRun = Motion.run(this, s, { v -> morph = v; invalidate() }, { morph = 1f; oldText = null; invalidate() })
+    }
+
     override fun onDraw(c: Canvas) {
+        val old = oldText
+        if (old == null || morph >= 1f) { content(c, 1f); return }
+        val out = (morph / 0.55f).coerceIn(0f, 1f)
+        val inn = ((morph - 0.25f) / 0.75f).coerceIn(0f, 1f)
+        val rise = 9 * d
+        val l = scrollX.toFloat(); val t = scrollY.toFloat()
+        if (out < 1f) {
+            c.saveLayerAlpha(l, t, l + width, t + height, (255 * (1f - out)).toInt())
+            c.translate(0f, -rise * out)
+            // The old words where they sat (with the old glyph's room on the left, if it had one).
+            val padL = 20 * d + (if (oldGlyph != null) 26 * d else 0f)
+            val tw = paint.measureText(old, 0, old.length)
+            val x = l + padL + (width - padL - 20 * d - tw) / 2f
+            oldGlyph?.let { g ->
+                ink.color = oldGlyphColor
+                ink.strokeWidth = 1.9f * d
+                Glyphs.draw(c, g, x - 15 * d, t + height / 2f, 18 * d, ink)
+            }
+            val was = paint.color
+            paint.color = oldTextColor
+            c.drawText(old, 0, old.length, x, t + baseline.toFloat(), paint)
+            paint.color = was
+            c.restore()
+        }
+        if (inn > 0f) {
+            c.saveLayerAlpha(l, t, l + width, t + height, (255 * inn).toInt())
+            c.translate(0f, rise * (1f - inn))
+            content(c, inn)
+            c.restore()
+        }
+    }
+
+    /** The glyph and words as they are now ([k]: how far a new check has drawn itself). */
+    private fun content(c: Canvas, k: Float) {
         glyph?.let { g ->
             val tw = paint.measureText(text, 0, text.length)
             // A single line scrolls its canvas sideways to centre the words: follow it.
             val left = scrollX + paddingLeft + (width - paddingLeft - paddingRight - tw) / 2f
             ink.color = glyphColor
             ink.strokeWidth = 1.9f * d
-            Glyphs.draw(c, g, left - 15 * d, scrollY + height / 2f, 18 * d, ink)
+            if (g == Glyphs.G.CHECK && k < 1f) Glyphs.drawCheck(c, left - 15 * d, scrollY + height / 2f, 18 * d, ink, k)
+            else Glyphs.draw(c, g, left - 15 * d, scrollY + height / 2f, 18 * d, ink)
         }
         super.onDraw(c)
     }

@@ -25,6 +25,20 @@ object Glyphs {
     private val path = Path()
     private val r = RectF()
 
+    /** The check mark drawn [k] of the way along (0 to 1): the short stroke, then the long one. */
+    fun drawCheck(c: Canvas, cx: Float, cy: Float, size: Float, p: Paint, k: Float) {
+        val s = size / 24f
+        p.style = Paint.Style.STROKE
+        p.strokeCap = Paint.Cap.ROUND
+        fun x(v: Float) = cx + (v - 12f) * s
+        fun y(v: Float) = cy + (v - 12f) * s
+        // The two strokes' lengths are about 7 and 14: a third of the way is the corner.
+        val a = (k * 3f).coerceIn(0f, 1f)
+        val b = ((k * 3f - 1f) / 2f).coerceIn(0f, 1f)
+        if (a > 0f) c.drawLine(x(5f), y(12.5f), x(5f + 5f * a), y(12.5f + 5f * a), p)
+        if (b > 0f) c.drawLine(x(10f), y(17.5f), x(10f + 9f * b), y(17.5f - 10.5f * b), p)
+    }
+
     fun draw(c: Canvas, g: G, cx: Float, cy: Float, size: Float, p: Paint) {
         val s = size / 24f
         p.style = Paint.Style.STROKE

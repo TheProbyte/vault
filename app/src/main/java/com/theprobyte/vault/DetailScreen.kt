@@ -238,9 +238,9 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
                 action()
                 // It says so in place for a moment, with a check, then goes back.
                 val b = v as LensButton
-                b.text = "Copied"; b.glyph = Glyphs.G.CHECK; b.glyphColor = Retro.TEAL
+                b.swap("Copied", Glyphs.G.CHECK, Retro.TEAL)
                 b.removeCallbacks(copiedBack)
-                copiedBack = Runnable { b.text = label; b.glyph = Glyphs.G.COPY; b.glyphColor = Lens.on(Retro.MUSTARD) }
+                copiedBack = Runnable { b.swap(label, Glyphs.G.COPY, Lens.on(Retro.MUSTARD)) }
                 b.postDelayed(copiedBack, 1600)
             }
             main.minHeight = (52 * d).toInt()

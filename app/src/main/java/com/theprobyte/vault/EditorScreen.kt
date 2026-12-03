@@ -52,6 +52,8 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
     private var sinking = false
     private var sink = 0f
     private var sinkRun: Motion.Runner? = null
+    /** Save, which says Saved (its check drawing itself again) as the editor folds away. */
+    private var saveBtn: LensButton? = null
     private val slop = android.view.ViewConfiguration.get(host).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
@@ -114,9 +116,10 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         }
         val bar = Ui.hbox(context)
         bar.addView(RoundButton(context, Glyphs.G.CLOSE) { host.pop() })
-        val saveBtn = Ui.button(context, "Save", filled = true, glyph = Glyphs.G.CHECK) { save() }
-        saveBtn.minHeight = (52 * d).toInt()
-        bar.addView(saveBtn, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt() })
+        val sb = Ui.button(context, "Save", filled = true, glyph = Glyphs.G.CHECK) { save() }
+        sb.minHeight = (52 * d).toInt()
+        saveBtn = sb
+        bar.addView(sb, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt() })
         page.dock.addView(bar, Ui.lp())
         addView(page, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
 
@@ -803,6 +806,7 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
             return
         }
         saved = true
+        saveBtn?.swap("Saved", Glyphs.G.CHECK)
         Buzz.buzz(this, Buzz.Kind.CONFIRM)
         host.hideKeyboard()
         if (original == null) {
