@@ -26,6 +26,12 @@ object DebugHooks {
             "detail" -> { list(); a.push(DetailScreen(a, loginWithCode().id)) }
             "editor" -> { list(); a.push(EditorScreen(a, loginWithCode().id, Kind.LOGIN)) }
             "picture" -> { list(); val e = EditorScreen(a, loginWithCode().id, Kind.LOGIN); a.push(e); e.postDelayed({ e.showPicture("bank") }, 600) }
+            "badge" -> {
+                list()
+                val e = EditorScreen(a, Session.data!!.live().first { it.name == "Garden Supply" }.id, Kind.LOGIN)
+                a.push(e)
+                e.postDelayed({ e.showBadge() }, 600)
+            }
             "generator" -> { list(); val e = EditorScreen(a, loginWithCode().id, Kind.LOGIN); a.push(e); e.postDelayed({ e.showGenerator() }, 600) }
             "settings" -> { list(); a.push(SettingsScreen(a)) }
             "settings_security" -> { list(); a.push(SettingsPageScreen(a, SettingsPage.SECURITY)) }

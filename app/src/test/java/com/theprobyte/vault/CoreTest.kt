@@ -492,6 +492,33 @@ class CoreTest {
         assertNull(AppMatch.best(apps, "Shop", listOf("app.com")))
     }
 
+    @Test fun madeIconsKeepTheirWordsAndLook() {
+        assertEquals("F", Badge.letter("facebook"))
+        assertEquals("EG", Badge.initials("Epic Games"))
+        assertEquals("FS", Badge.initials("FreeSound"))
+        assertEquals("N", Badge.initials("Netflix"))
+        assertEquals("BOA", Badge.initials("Bank of America Online"))
+        assertEquals(listOf("Free", "Sound"), Badge.lines("FreeSound"))
+        assertEquals(listOf("Epic", "Games"), Badge.lines("Epic Games"))
+        assertEquals(listOf("Bank of", "America"), Badge.lines("Bank of America"))
+        assertEquals(listOf("Netflix"), Badge.lines("Netflix"))
+        assertEquals(listOf("EG"), Badge.lines("EG"))
+
+        val i = Item(name = "Epic Games").apply { badge = Badge("EG", Badge.COLORS[2], Badge.SOFT, Badge.MONO) }
+        val back = Item.fromJson(i.toJson()).badge!!
+        assertEquals("EG", back.text)
+        assertEquals(Badge.COLORS[2], back.color)
+        assertEquals(Badge.SOFT, back.look)
+        assertEquals(Badge.MONO, back.font)
+        // Anything odd in the file is ignored rather than drawn wrong.
+        assertNull(Badge.fromJson(org.json.JSONObject().put("text", " ").put("color", "#123456")))
+        assertNull(Badge.fromJson(org.json.JSONObject().put("text", "A").put("color", "blue")))
+        val odd = Badge.fromJson(org.json.JSONObject().put("text", "A".repeat(40)).put("color", "#3E9E94").put("look", "neon"))!!
+        assertEquals(Badge.MAX, odd.text.length)
+        assertEquals(Badge.FILL, odd.look)
+        assertNull(Item.fromJson(Item(name = "x").toJson()).badge)
+    }
+
     @Test fun theListLeavesOutASiteTheNameAlreadySays() {
         fun at(name: String, uri: String) = Item(name = name, login = Login(uris = mutableListOf(LoginUri(uri)))).quietSite
         assertEquals("", at("Facebook", "https://www.facebook.com/login"))

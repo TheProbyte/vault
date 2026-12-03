@@ -71,6 +71,8 @@ class Item(
     var picture: String? = null
     /** A built-in logo picked for it by hand, or [NO_LOGO] for just the letter; null = found on its own. */
     var logo: String? = null
+    /** An icon you made for it (words, colour, look), drawn on the phone; see [Badge]. */
+    var badge: Badge? = null
 
     /** Copied or filled just now. */
     fun touch(now: Long = System.currentTimeMillis()) { used = now; uses++ }
@@ -161,6 +163,7 @@ class Item(
         if (uses > 0) o.put("uses", uses)
         picture?.let { o.put("picture", it) }
         logo?.let { o.put("logo", it) }
+        badge?.let { o.put("badge", it.toJson()) }
         deleted?.let { o.put("deleted", it) }
         return o
     }
@@ -185,6 +188,7 @@ class Item(
             it.uses = o.optInt("uses", 0)
             it.picture = o.optString("picture").ifEmpty { null }
             it.logo = if (o.has("logo")) o.optString("logo") else null
+            it.badge = Badge.fromJson(o.optJSONObject("badge"))
             it.deleted = if (o.has("deleted")) o.getLong("deleted") else null
             o.optJSONObject("login")?.let { lo ->
                 val l = Login(lo.optString("username"), lo.optString("password"), lo.optString("totp"))
@@ -255,6 +259,81 @@ class VaultData(val items: MutableList<Item> = ArrayList(), val folders: Mutable
             o.optJSONArray("items")?.let { ia -> for (i in 0 until ia.length()) d.items.add(Item.fromJson(ia.getJSONObject(i))) }
             o.optJSONArray("folders")?.let { fa -> for (i in 0 until fa.length()) d.folders.add(fa.getString(i)) }
             return d
+        }
+    }
+}
+
+/**
+ * An icon you made for an item in the Picture sheet: a letter, initials, the whole name or your own
+ * words, in one of the house colours, filled, soft or outlined, in serif, sans or mono type.
+ * Only these few settings are kept (in the item, like everything else); it's drawn fresh each time.
+ */
+class Badge(var text: String, var color: Int, var look: String = FILL, var font: String = SERIF) {
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("text", text)
+        .put("color", String.format("#%06X", color and 0xFFFFFF))
+        .put("look", look)
+        .put("font", font)
+
+    companion object {
+        const val FILL = "fill"
+        const val SOFT = "soft"
+        const val LINE = "line"
+        const val SERIF = "serif"
+        const val SANS = "sans"
+        const val MONO = "mono"
+        const val MAX = 24
+
+        /** The swatches: Bloom's five, then five more that sit well beside them. */
+        val COLORS = intArrayOf(
+            0xFFE2702F.toInt(), 0xFFE8B53A.toInt(), 0xFF3E9E94.toInt(), 0xFFC9553F.toInt(), 0xFF9AA04A.toInt(),
+            0xFF4F7FBF.toInt(), 0xFF8E62AE.toInt(), 0xFFD46F8F.toInt(), 0xFFF3E7D3.toInt(), 0xFF6E6259.toInt(),
+        )
+
+        fun fromJson(o: JSONObject?): Badge? {
+            if (o == null) return null
+            val text = o.optString("text").take(MAX)
+            if (text.isBlank()) return null
+            val hex = o.optString("color").removePrefix("#").toLongOrNull(16) ?: return null
+            val look = o.optString("look").takeIf { it in setOf(FILL, SOFT, LINE) } ?: FILL
+            val font = o.optString("font").takeIf { it in setOf(SERIF, SANS, MONO) } ?: SERIF
+            return Badge(text, (0xFF000000 or (hex and 0xFFFFFF)).toInt(), look, font)
+        }
+
+        /** The words in a name, with "FreeSound" and "PayPal" counted as two. */
+        fun words(name: String): List<String> = name.trim()
+            .split(Regex("[\\s_\\-./·]+"))
+            .flatMap { w -> w.split(Regex("(?<=\\p{Ll})(?=\\p{Lu})")) }
+            .filter { it.isNotEmpty() }
+
+        /** The first letter or digit, as a capital. */
+        fun letter(name: String): String = (name.firstOrNull { it.isLetterOrDigit() } ?: '•').uppercaseChar().toString()
+
+        /** Up to 3 initials: "Epic Games" is EG, "FreeSound" is FS, "Netflix" is just N. */
+        fun initials(name: String): String =
+            words(name).mapNotNull { w -> w.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar() }.take(3).joinToString("")
+                .ifEmpty { letter(name) }
+
+        /**
+         * How the words sit on the tile: one line when it's short, otherwise two lines as even as they
+         * can be (split between words, or inside a joined-up name like FreeSound).
+         */
+        fun lines(text: String): List<String> {
+            val t = text.trim()
+            if (t.length <= 4) return listOf(t)
+            val spaced = t.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val parts = if (spaced.size > 1) spaced else words(t).takeIf { it.size > 1 } ?: return listOf(t)
+            val glue = if (spaced.size > 1) " " else ""
+            var best = listOf(t)
+            var bestLong = Int.MAX_VALUE
+            for (cut in 1 until parts.size) {
+                val a = parts.subList(0, cut).joinToString(glue)
+                val b = parts.subList(cut, parts.size).joinToString(glue)
+                val long = maxOf(a.length, b.length)
+                if (long < bestLong) { best = listOf(a, b); bestLong = long }
+            }
+            return best
         }
     }
 }

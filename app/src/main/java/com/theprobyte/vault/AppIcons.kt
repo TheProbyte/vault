@@ -25,6 +25,7 @@ object AppIcons {
     /** The tile's picture, or null for the letter. [view] is redrawn when a logo's shape has been read. */
     fun forItem(ctx: Context, item: Item, view: android.view.View? = null): Drawable? {
         item.picture?.let { pic -> picture(item.id, pic)?.let { return it } }
+        item.badge?.let { return badge(it) }
         when (val chosen = item.logo) {
             Item.NO_LOGO -> return null
             null -> {}
@@ -33,6 +34,12 @@ object AppIcons {
         packageFor(item)?.let { pkg -> get(ctx, pkg)?.let { return it } }
         val slug = autoLogo(ctx, item) ?: return null
         return Logos.drawable(ctx, slug, view)
+    }
+
+    private fun badge(b: Badge): Drawable {
+        val key = "badge:" + b.toJson().toString()
+        pictures.get(key)?.let { return it }
+        return BadgeDrawable(b).also { pictures.put(key, it) }
     }
 
     private fun picture(id: String, pic: String): Drawable? {
@@ -62,7 +69,7 @@ object AppIcons {
         Thread {
             Logos.all(app)
             main.post {
-                val slugs = items.mapNotNull { if (it.picture != null) null else it.logo?.takeIf { l -> l != Item.NO_LOGO } ?: autoLogo(app, it) }
+                val slugs = items.mapNotNull { if (it.picture != null || it.badge != null) null else it.logo?.takeIf { l -> l != Item.NO_LOGO } ?: autoLogo(app, it) }
                 Logos.want(app, slugs.distinct(), done = done)
             }
         }.start()

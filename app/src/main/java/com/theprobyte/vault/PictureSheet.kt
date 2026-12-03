@@ -17,17 +17,18 @@ import android.widget.LinearLayout
 
 /**
  * Choosing an item's picture, from the editor's Picture row. Logos fill the top (the best guesses
- * for this item first, or whatever you search for); the search pill and the three ways out sit at
- * the bottom where your thumb is: From photos (any photo or screenshot, kept inside the vault),
- * Automatic (Vault finds one on its own), Letter (just the first letter).
+ * for this item first, or whatever you search for); the search pill and the ways out sit at the
+ * bottom where your thumb is: From photos (any photo or screenshot, kept inside the vault),
+ * Automatic (Vault finds one on its own), and Make an icon (your own letters and colours, [BadgeSheet]).
  */
 @SuppressLint("ViewConstructor")
 class PictureSheet(private val host: MainActivity, private val item: Item, private val onChanged: () -> Unit,
-                   onClosed: () -> Unit) : Sheet(host, onClosed) {
+                   private val onMake: () -> Unit, onClosed: () -> Unit) : Sheet(host, onClosed) {
 
     companion object {
-        fun openFor(host: MainActivity, screen: Screen, item: Item, onChanged: () -> Unit, onClosed: () -> Unit = {}): PictureSheet {
-            val s = PictureSheet(host, item, onChanged, onClosed)
+        fun openFor(host: MainActivity, screen: Screen, item: Item, onChanged: () -> Unit, onMake: () -> Unit,
+                    onClosed: () -> Unit = {}): PictureSheet {
+            val s = PictureSheet(host, item, onChanged, onMake, onClosed)
             screen.addView(s, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
             s.open()
             return s
@@ -36,6 +37,7 @@ class PictureSheet(private val host: MainActivity, private val item: Item, priva
         /** What the tile shows now, in a few words (the editor's Picture row). */
         fun describe(ctx: Context, item: Item): String {
             if (item.picture != null) return "Your picture"
+            if (item.badge != null) return "An icon you made"
             when (val l = item.logo) {
                 Item.NO_LOGO -> return "Just the letter"
                 null -> {}
@@ -46,7 +48,7 @@ class PictureSheet(private val host: MainActivity, private val item: Item, priva
             return when {
                 icon != null && icon !is LogoDrawable -> "The app's icon, found on its own"
                 auto != null -> "${Logos.bySlug(ctx, auto)?.title ?: "A"} logo, found on its own"
-                else -> "The letter · tap for a logo or a photo"
+                else -> "The letter · tap for a logo, a photo or an icon you make"
             }
         }
     }
@@ -75,14 +77,14 @@ class PictureSheet(private val host: MainActivity, private val item: Item, priva
         body.addView(sp, Ui.lp(top = (6 * d).toInt(), bottom = (12 * d).toInt()))
 
         val ways = Ui.hbox(host)
-        // The two short ones take what their words need; From photos takes the rest.
-        ways.addView(Ui.button(host, "From photos", filled = true) { fromPhotos() }.apply { minHeight = (52 * d).toInt() },
+        ways.addView(Ui.button(host, "From photos") { fromPhotos() }.apply { minHeight = (52 * d).toInt() },
             LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
         ways.addView(Ui.button(host, "Automatic") { choose(null) }.apply { minHeight = (52 * d).toInt() },
-            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (8 * d).toInt() })
-        ways.addView(Ui.button(host, "Letter") { choose(Item.NO_LOGO) }.apply { minHeight = (52 * d).toInt() },
-            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (8 * d).toInt() })
+            LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (8 * d).toInt() })
         body.addView(ways, Ui.lp())
+        // For anything without a logo: your own letters and colours.
+        body.addView(Ui.button(host, "Make an icon", filled = true) { close(); onMake() }.apply { minHeight = (52 * d).toInt() },
+            Ui.lp(top = (10 * d).toInt()))
         fill()
     }
 
@@ -131,6 +133,7 @@ class PictureSheet(private val host: MainActivity, private val item: Item, priva
     private fun choose(logo: String?) {
         item.logo = logo
         item.picture = null
+        item.badge = null
         Buzz.buzz(this, Buzz.Kind.CONFIRM)
         onChanged()
         close()
@@ -146,6 +149,7 @@ class PictureSheet(private val host: MainActivity, private val item: Item, priva
                     if (pic == null) { host.note("Couldn't read that picture"); return@post }
                     item.picture = pic
                     item.logo = null
+                    item.badge = null
                     onChanged()
                     close()
                 }

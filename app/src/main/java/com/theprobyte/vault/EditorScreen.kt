@@ -171,11 +171,22 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         if (sheet != null) return
         // What's typed so far (the name, the site) helps find the right logo.
         readInto(draft)
-        sheet = PictureSheet.openFor(host, this, draft, {
-            pictureSub.text = PictureSheet.describe(context, draft)
-            pictureTile?.invalidate()
-        }) { sheet = null }
+        sheet = PictureSheet.openFor(host, this, draft, { pictureChanged() }, onMake = { openBadge() }) { sheet = null }
     }
+
+    private fun pictureChanged() {
+        pictureSub.text = PictureSheet.describe(context, draft)
+        pictureTile?.invalidate()
+    }
+
+    /** "Make an icon": letters, colour and look, for things with no logo. */
+    private fun openBadge() {
+        if (sheet != null) return
+        sheet = BadgeSheet.openFor(host, this, draft, { pictureChanged() }) { sheet = null }
+    }
+
+    /** For the screenshots: the icon maker, with the whole name. */
+    fun showBadge() { readInto(draft); openBadge(); (sheet as? BadgeSheet)?.demo() }
 
     private fun loginForm() {
         val l = draft.login ?: Login().also { draft.login = it }

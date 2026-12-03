@@ -60,6 +60,10 @@ object DemoData {
             it.login = l
             d.items.add(it)
         }
+        // A few made icons, so the list shows what the icon maker does.
+        d.items.first { it.name == "Bakery Club" }.badge = Badge("BC", Badge.COLORS[1], Badge.FILL, Badge.SERIF)
+        d.items.first { it.name == "Bike Share" }.badge = Badge("Bike Share", Badge.COLORS[2], Badge.SOFT, Badge.SANS)
+        d.items.first { it.name == "Book Club" }.badge = Badge("B", Badge.COLORS[6], Badge.FILL, Badge.MONO)
         d.items.add(Item(kind = Kind.CARD, name = "Everyday Visa", folder = "Money").apply {
             card = Card("Sam Rivera", "4111111111111111", "Visa", "08", "2029", "123")
         })

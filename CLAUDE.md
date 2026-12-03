@@ -91,6 +91,7 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
 | `WebAuthn.kt`, `PasskeyService.kt` | Passkeys: keys, signatures, the Credential Manager provider |
 | `QrRead.kt`, `DemoData.kt` | 2FA from a QR screenshot; the demo vault's made-up items |
 | `Logos.kt`, `PictureSheet.kt` | Built-in logos (SVG path reader, matching), your own pictures; the editor's picture picker |
+| `BadgeSheet.kt`, `ShowSheet.kt` | Making an icon (`Badge` in Model.kt, drawn by `BadgeDrawable` in Tile.kt); the list's Show sheet (kinds, Favorites, folders) |
 
 ## Layout rules (thumb first)
 
