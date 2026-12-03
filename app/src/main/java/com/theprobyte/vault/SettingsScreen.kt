@@ -344,17 +344,20 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                     Toggle(context, prefs.startInSearch) { v -> prefs.startInSearch = v })))
             }
             SettingsPage.LOOK -> {
-                group(keep("wall", Ui.pillsRow(context, "Colours", listOf("Bloom's own", "From wallpaper"), if (prefs.wallColors) 1 else 0) { v ->
+                group(keep("wall", Ui.pillsRow(context, "Colours", listOf("Default", "Wallpaper"), if (prefs.wallColors) 1 else 0) { v ->
                     val on = v == 1
                     if (on == prefs.wallColors) return@pillsRow
-                    val wall = if (on) WallPalette.read(context) else null
-                    if (on && wall == null) { host.note("Your wallpaper is all greys, so Vault keeps its own colours"); return@pillsRow }
-                    prefs.wallColors = on
-                    Retro.applyRing(wall)
-                    host.postDelayedRecreate(SettingsPage.LOOK)
+                    val photo = prefs.wallPhotoColors
+                    when {
+                        !on -> { prefs.wallColors = false; Retro.applyRing(null); host.postDelayedRecreate(SettingsPage.LOOK) }
+                        photo != null -> { prefs.wallColors = true; Retro.applyRing(photo); host.postDelayedRecreate(SettingsPage.LOOK) }
+                        else -> pickWall()
+                    }
                 }.apply { setPadding(0, (14 * d).toInt(), 0, (8 * d).toInt()) }),
-                    Ui.row(context, "In use now", null, InUse(context)))
-                list.addView(note("From wallpaper uses the colours your phone reads from its wallpaper, softened for dark glass, everywhere in Vault. Red still means danger."), Ui.lp())
+                    Ui.row(context, "In use now", null, InUse(context)),
+                    *(if (prefs.wallColors) arrayOf(keep("photo", SettingsUi.link(context, "Wallpaper photo",
+                        "Pick it again after changing your wallpaper") { pickWall() })) else emptyArray()))
+                list.addView(note("Wallpaper asks for the photo on your home screen, then takes its colours the way Bloom does, background included. Only the colours are kept, never the photo. Red still means danger."), Ui.lp())
                 group(keep("black", Ui.row(context, "Pure black", "The darkest look. Vault redraws itself to switch",
                     Toggle(context, prefs.pureBlack) { v -> prefs.pureBlack = v; Retro.pureBlack(v); host.postDelayedRecreate(SettingsPage.LOOK) })))
                 gap()
@@ -408,24 +411,61 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
     }
 
     private fun backup() = Backups.saveCopy(host)
+
+    /** The wallpaper photo, picked with Android's photo picker: read small, in memory, for its colours only. */
+    private fun pickWall() {
+        val prefs = VaultApp.prefs(context)
+        host.pickPhoto { uri ->
+            if (uri == null) { build(); return@pickPhoto }
+            Thread {
+                val colors = WallPalette.fromPhoto(context, uri)
+                post {
+                    if (colors == null) {
+                        host.note("That photo is mostly greys, so Vault keeps its default colours")
+                        build()
+                        return@post
+                    }
+                    prefs.wallPhotoColors = colors
+                    prefs.wallColors = true
+                    Retro.applyRing(colors)
+                    host.postDelayedRecreate(SettingsPage.LOOK)
+                }
+            }.start()
+        }
+    }
 }
 
-/** The app's colours as they are now, as a row of small dots (so you can see what the wallpaper gave). */
+/**
+ * The app's colours as they are now, as Bloom's stripe (the strongest one deepened, then the
+ * strongest three), with red after a gap: so it can be checked against Bloom's home screen.
+ */
 class InUse(ctx: Context) : View(ctx) {
     private val d = resources.displayMetrics.density
     private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    private val order = intArrayOf(1, 2, 0, 4, 3)
+    private val clip = android.graphics.Path()
+    private val rf = android.graphics.RectF()
 
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension((5 * 18 * d + 4 * 8 * d + 2 * d).toInt(), (24 * d).toInt())
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension((4 * 26 * d + 10 * d + 10 * d + 2 * d).toInt(), (24 * d).toInt())
 
     override fun onDraw(c: android.graphics.Canvas) {
-        val r = 9 * d
-        val gap = 8 * d
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(Retro.MUSTARD, hsv)
+        hsv[2] *= 0.61f
+        val stripe = intArrayOf(android.graphics.Color.HSVToColor(hsv), Retro.MUSTARD, Retro.TEAL, Retro.ORANGE)
+        val seg = 26 * d
         val cy = height / 2f
-        for ((i, k) in order.withIndex()) {
-            paint.color = Retro.RING[k]
-            c.drawCircle(d + r + i * (2 * r + gap), cy, r, paint)
+        rf.set(d, cy - 4 * d, d + 4 * seg, cy + 4 * d)
+        clip.reset()
+        clip.addRoundRect(rf, 4 * d, 4 * d, android.graphics.Path.Direction.CW)
+        c.save()
+        c.clipPath(clip)
+        for ((k, col) in stripe.withIndex()) {
+            paint.color = col
+            c.drawRect(d + k * seg, rf.top, d + (k + 1) * seg, rf.bottom, paint)
         }
+        c.restore()
+        paint.color = Retro.BRICK
+        c.drawCircle(rf.right + 10 * d + 5 * d, cy, 5 * d, paint)
     }
 }
 

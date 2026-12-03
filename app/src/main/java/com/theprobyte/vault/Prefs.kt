@@ -94,10 +94,19 @@ class Prefs(ctx: Context) {
         get() = bool("pureBlack", false)
         set(v) = put("pureBlack", v)
 
-    /** Colours from the wallpaper instead of Bloom's own (see [WallPalette]). */
+    /** Colours from the wallpaper instead of the default ones (see [WallPalette]). */
     var wallColors: Boolean
         get() = bool("wallColors", false)
         set(v) = put("wallColors", v)
+
+    /**
+     * The colours [WallPalette] found in the wallpaper photo you picked (never the photo itself), or
+     * null before one is picked.
+     */
+    var wallPhotoColors: IntArray?
+        get() = sp.getString("wallPhoto", null)?.split(',')?.mapNotNull { it.toLongOrNull(16)?.toInt() }
+            ?.takeIf { it.size >= 4 }?.toIntArray()
+        set(v) = sp.edit().putString("wallPhoto", v?.joinToString(",") { Integer.toHexString(it) }).apply()
 
     /** How icons are coloured: see [IconStyle]. */
     var iconStyle: Int

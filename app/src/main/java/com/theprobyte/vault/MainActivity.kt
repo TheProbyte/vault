@@ -86,7 +86,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Fonts.init(this)
-        if (VaultApp.prefs(this).wallColors) { wallSeen = WallPalette.read(this); Retro.applyRing(wallSeen) }
+        if (VaultApp.prefs(this).wallColors) Retro.applyRing(WallPalette.read(this))
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Retro.BG))
         applySecure()
         window.setDecorFitsSystemWindows(false)
@@ -202,8 +202,6 @@ class MainActivity : Activity() {
     // ---- Locking when left untouched while open ----
 
     private var lastTouch = android.os.SystemClock.elapsedRealtime()
-    /** The wallpaper's colours as last applied (Settings › Colours from wallpaper). */
-    private var wallSeen: IntArray? = null
     private val idleCheck = object : Runnable {
         override fun run() {
             val mins = VaultApp.prefs(this@MainActivity).idleLockMin
@@ -222,12 +220,6 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        // A new wallpaper while Vault was away: its colours come along.
-        if (VaultApp.prefs(this).wallColors) {
-            val now = WallPalette.read(this)
-            if (now != null && !now.contentEquals(wallSeen ?: now)) { Retro.applyRing(now); postDelayedRecreate() }
-            wallSeen = now
-        }
         lastTouch = android.os.SystemClock.elapsedRealtime()
         root.removeCallbacks(idleCheck)
         root.postDelayed(idleCheck, 20_000)

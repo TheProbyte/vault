@@ -14,6 +14,7 @@ object DebugHooks {
         a.undo.dismiss()
         IconStyle.now = VaultApp.prefs(a).iconStyle
         Retro.applyRing(if (VaultApp.prefs(a).wallColors) WallPalette.read(a) else null)
+        Retro.pureBlack(VaultApp.prefs(a).pureBlack)
         fun demo() { if (!Session.demo) Session.openDemo(a) }
         fun list(): ListScreen { demo(); val l = ListScreen(a); a.replaceAll(l); return l }
         fun loginWithCode() = Session.data!!.live().first { it.login?.totp?.isNotEmpty() == true && it.favorite } 
@@ -77,10 +78,11 @@ object DebugHooks {
             "generator" -> { list(); val e = EditorScreen(a, loginWithCode().id, Kind.LOGIN); a.push(e); e.postDelayed({ e.showGenerator() }, 600) }
             "settings" -> { list(); a.push(SettingsScreen(a)) }
             "settings_feel" -> { list(); a.push(SettingsPageScreen(a, SettingsPage.FEEL)) }
-            // Settings › Look, and the list, in the emulator wallpaper's colours (just for the picture).
-            "settings_look" -> { Retro.applyRing(WallPalette.read(a)); list(); a.push(SettingsPageScreen(a, SettingsPage.LOOK)) }
-            "wall_list" -> { Retro.applyRing(WallPalette.read(a)); list() }
-            "wall_settings" -> { Retro.applyRing(WallPalette.read(a)); list(); a.push(SettingsScreen(a)) }
+            // Settings › Look, and the list, in a made-up seaside photo's colours (just for the picture).
+            "settings_look" -> { Retro.applyRing(seaside()); list(); a.push(SettingsPageScreen(a, SettingsPage.LOOK)) }
+            "wall_list" -> { Retro.applyRing(seaside()); list() }
+            "wall_detail" -> { Retro.applyRing(seaside()); list(); a.push(DetailScreen(a, loginWithCode().id)) }
+            "wall_settings" -> { Retro.applyRing(seaside()); list(); a.push(SettingsScreen(a)) }
             // The list in each of Settings › Icon colours' styles (just for the picture; nothing is saved).
             "icons_theme" -> { IconStyle.now = IconStyle.THEME; list() }
             "icons_soft" -> { IconStyle.now = IconStyle.SOFT; list() }
@@ -89,6 +91,26 @@ object DebugHooks {
             "trash" -> { list(); a.push(TrashScreen(a)) }
             else -> extraShot(a, shot)
         }
+    }
+
+    /**
+     * The colours [WallPalette] finds in a made-up seaside photo (pale sky, deep sea, a teal shallows
+     * band, sunlit grass), so the screenshots show the real picking at work.
+     */
+    private fun seaside(): IntArray? {
+        val b = android.graphics.Bitmap.createBitmap(90, 160, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(b)
+        val p = android.graphics.Paint()
+        fun band(top: Float, bottom: Float, from: String, to: String) {
+            p.shader = android.graphics.LinearGradient(0f, top, 0f, bottom, android.graphics.Color.parseColor(from),
+                android.graphics.Color.parseColor(to), android.graphics.Shader.TileMode.CLAMP)
+            c.drawRect(0f, top, 90f, bottom, p)
+        }
+        band(0f, 62f, "#A9D3EE", "#5E9FD0")
+        band(62f, 104f, "#2B5F86", "#17384F")
+        band(104f, 124f, "#2F9C93", "#46B3A0")
+        band(124f, 160f, "#B5C85A", "#7F9A38")
+        return WallPalette.extract(b).also { b.recycle() }
     }
 
     /** Screens added later register here. */

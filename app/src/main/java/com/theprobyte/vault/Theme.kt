@@ -16,23 +16,52 @@ import kotlin.random.Random
 
 /** Bloom's retro 70s palette, exactly, so Vault feels like a room in the same house. */
 object Retro {
-    /** The background: Bloom's warm near-black, or pure black (Settings → Copying and feel). */
+    /** The background: Bloom's warm near-black (or the wallpaper's hue), or pure black (Settings › Look). */
     var BG = Color.parseColor("#0D0B09")
         private set
-    val INK = Color.parseColor("#F3E7D3")
-    val DIM = Color.parseColor("#9A8B76")
-    val FAINT = Color.parseColor("#7D705F")
+    var INK = Color.parseColor("#F3E7D3")
+        private set
+    var DIM = Color.parseColor("#9A8B76")
+        private set
+    var FAINT = Color.parseColor("#7D705F")
+        private set
     var SHEET = Color.parseColor("#1A1511")
         private set
     var CHIP = Color.parseColor("#241D17")
         private set
 
+    private var black = false
+    /** The wallpaper's main hue, which the background and the text lean toward; null for the default. */
+    private var backHue: Float? = null
+
     /** Pure black: the darkest, most vault-like look (and the panels a touch deeper to match). */
-    fun pureBlack(on: Boolean) {
-        BG = Color.parseColor(if (on) "#000000" else "#0D0B09")
-        SHEET = Color.parseColor(if (on) "#141110" else "#1A1511")
-        CHIP = Color.parseColor(if (on) "#1D1814" else "#241D17")
+    fun pureBlack(on: Boolean) { black = on; paintBack() }
+
+    /**
+     * The background, panels and text: Bloom's warm near-black and cream, or the same depths in the
+     * wallpaper's hue (a deep navy for a blue sea, say), so the whole page is in its colours.
+     */
+    private fun paintBack() {
+        val h = backHue
+        if (h == null) {
+            BG = Color.parseColor(if (black) "#000000" else "#0D0B09")
+            SHEET = Color.parseColor(if (black) "#141110" else "#1A1511")
+            CHIP = Color.parseColor(if (black) "#1D1814" else "#241D17")
+            INK = Color.parseColor("#F3E7D3")
+            DIM = Color.parseColor("#9A8B76")
+            FAINT = Color.parseColor("#7D705F")
+            return
+        }
+        BG = if (black) Color.BLACK else hsv(h, 0.46f, 0.066f)
+        SHEET = if (black) hsv(h, 0.3f, 0.085f) else hsv(h, 0.42f, 0.118f)
+        CHIP = if (black) hsv(h, 0.32f, 0.122f) else hsv(h, 0.38f, 0.158f)
+        INK = hsv(h, 0.06f, 0.95f)
+        DIM = hsv(h, 0.16f, 0.63f)
+        FAINT = hsv(h, 0.16f, 0.51f)
     }
+
+    private fun hsv(h: Float, s: Float, v: Float) = Color.HSVToColor(floatArrayOf(h, s, v))
+
     val RING = intArrayOf(
         Color.parseColor("#E2702F"), // burnt orange
         Color.parseColor("#E8B53A"), // mustard (primary actions)
@@ -40,25 +69,34 @@ object Retro {
         Color.parseColor("#C9553F"), // brick (danger)
         Color.parseColor("#9AA04A"), // avocado
     )
-    /** The colours as Bloom made them, before the wallpaper's. */
+    /** The default colours, before the wallpaper's. */
     val RETRO_RING = RING.copyOf()
     /** Whether the colours come from the wallpaper right now (Settings › Look). */
     var fromWall = false
         private set
 
     /**
-     * Swaps in colours from the wallpaper ([WallPalette]), or back to Bloom's with null. Mustard is
-     * what you press and teal what's good, so they take the wallpaper's two strongest colours; brick
-     * stays red (it means danger) but in the wallpaper's softness.
+     * Swaps in colours from the wallpaper ([WallPalette], strongest first), or back to the default with
+     * null. In Bloom's order: what you press takes the strongest, what's good the next, and so on down
+     * Bloom's stripe; brick stays red (it means danger) but in the wallpaper's softness. The background
+     * takes the strongest colour's hue.
      */
     fun applyRing(colors: IntArray?) {
         fromWall = colors != null
-        if (colors == null) { RETRO_RING.copyInto(RING); return }
-        RING[1] = colors[0]
-        RING[2] = colors[1]
-        RING[0] = colors[2]
-        RING[4] = colors[3]
-        RING[3] = WallPalette.danger(colors)
+        if (colors == null) {
+            RETRO_RING.copyInto(RING)
+            backHue = null
+        } else {
+            RING[1] = colors[0]
+            RING[2] = colors[1]
+            RING[0] = colors[2]
+            RING[4] = colors[3]
+            RING[3] = WallPalette.danger(colors)
+            val hsv = FloatArray(3)
+            Color.colorToHSV(colors[0], hsv)
+            backHue = hsv[0]
+        }
+        paintBack()
     }
 
     val ORANGE get() = RING[0]
@@ -98,44 +136,72 @@ object Retro {
 }
 
 /**
- * Colours from the phone's wallpaper, like Bloom's photo colours: the system's own reading of the
- * wallpaper (its main colours and Material You's accents, so no permission and nothing read from
- * storage), kept to distinct hues and tamed to sit warm and readable on dark glass.
+ * The wallpaper's colours, found the way Bloom finds them in its photo ([extract] is Bloom's
+ * PhotoPalette): you pick the photo once with Android's photo picker (no permission), Vault looks at
+ * a small copy in memory, and keeps only the colours.
  */
 object WallPalette {
-    fun read(ctx: Context): IntArray? {
-        val seeds = ArrayList<Int>()
-        try {
-            val wc = android.app.WallpaperManager.getInstance(ctx).getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)
-            if (wc != null) listOfNotNull(wc.primaryColor, wc.secondaryColor, wc.tertiaryColor).forEach { seeds.add(it.toArgb()) }
-        } catch (e: Exception) { }
-        try {
-            for (id in intArrayOf(android.R.color.system_accent1_300, android.R.color.system_accent3_300, android.R.color.system_accent2_300))
-                seeds.add(ctx.getColor(id))
-        } catch (e: Exception) { }
-        return pick(seeds)
+    fun read(ctx: Context): IntArray? = VaultApp.prefs(ctx).wallPhotoColors
+
+    /** The colours in the photo at [uri], or null when it can't be read or is all greys. */
+    fun fromPhoto(ctx: Context, uri: android.net.Uri): IntArray? = try {
+        val src = android.graphics.ImageDecoder.createSource(ctx.contentResolver, uri)
+        val photo = android.graphics.ImageDecoder.decodeBitmap(src) { dec, info, _ ->
+            dec.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            var sample = 1
+            while (minOf(info.size.width, info.size.height) / (sample * 2) >= 160) sample *= 2
+            dec.setTargetSampleSize(sample)
+        }
+        extract(photo).also { photo.recycle() }
+    } catch (e: Exception) {
+        null
     }
 
-    /** Four distinct, tamed colours from [seeds] (strongest first), or null when they're all grey. */
-    fun pick(seeds: List<Int>): IntArray? {
+    /** Bloom's PhotoPalette: up to [count] lively colours from the photo, strongest first, tamed for dark glass. */
+    fun extract(photo: android.graphics.Bitmap, count: Int = 5): IntArray? {
+        val w = 64
+        val h = kotlin.math.max(1, (64f * photo.height / photo.width).toInt())
+        val small = android.graphics.Bitmap.createScaledBitmap(photo, w, h, true)
+        val px = IntArray(w * h)
+        small.getPixels(px, 0, w, 0, 0, w, h)
+        if (small !== photo) small.recycle()
+        val buckets = 24
+        val weight = FloatArray(buckets)
+        val rs = FloatArray(buckets)
+        val gs = FloatArray(buckets)
+        val bs = FloatArray(buckets)
         val hsv = FloatArray(3)
+        for (p in px) {
+            Color.colorToHSV(p, hsv)
+            if (hsv[1] < 0.18f || hsv[2] < 0.16f) continue
+            // Lively, mid-bright colours count most; near-white and near-black count least.
+            val wgt = hsv[1] * (1f - kotlin.math.abs(hsv[2] - 0.62f))
+            val b = ((hsv[0] / 360f) * buckets).toInt().coerceIn(0, buckets - 1)
+            weight[b] += wgt
+            rs[b] += Color.red(p) * wgt
+            gs[b] += Color.green(p) * wgt
+            bs[b] += Color.blue(p) * wgt
+        }
+        val total = weight.sum()
+        if (total < 4f) return null
+        val order = (0 until buckets).sortedByDescending { weight[it] }
         val picked = ArrayList<Int>()
         val hues = ArrayList<Float>()
-        for (c in seeds) {
+        for (b in order) {
+            if (weight[b] < total * 0.015f) break
+            val c = Color.rgb((rs[b] / weight[b]).toInt(), (gs[b] / weight[b]).toInt(), (bs[b] / weight[b]).toInt())
             Color.colorToHSV(c, hsv)
-            if (hsv[1] < 0.15f || hsv[2] < 0.08f) continue
             if (hues.any { hueDist(it, hsv[0]) < 28f }) continue
             hues.add(hsv[0])
             picked.add(tame(c))
-            if (picked.size == 4) break
+            if (picked.size == count) break
         }
-        if (picked.isEmpty()) return null
-        // Not enough distinct colours: neighbours of the strongest ones, like Bloom.
+        if (picked.size < 2) return null
+        // Not enough distinct colours in the photo: neighbours of the strongest ones.
         var k = 0
-        val found = hues.size
-        while (picked.size < 4) {
-            Color.colorToHSV(picked[k % found], hsv)
-            hsv[0] = (hsv[0] + 38f * (1 + k / found) * (if (k % 2 == 0) 1 else -1) + 360f) % 360f
+        while (picked.size < count) {
+            Color.colorToHSV(picked[k % hues.size], hsv)
+            hsv[0] = (hsv[0] + 38f * (1 + k / hues.size) * (if (k % 2 == 0) 1 else -1) + 360f) % 360f
             picked.add(tame(Color.HSVToColor(hsv)))
             k++
         }
@@ -364,12 +430,35 @@ class Lens(private val density: Float, accent: Int? = null) : Drawable() {
     }
 }
 
-/** The screen behind everything: near-black with the same film grain. */
+/**
+ * The screen behind everything: near-black with the same film grain. In the wallpaper's colours, its
+ * two strongest come through as faint light, like the photo seen through smoked glass.
+ */
 class Backdrop : Drawable() {
     private val grain = Paint().apply { shader = Glass.noise(); alpha = 10 }
+    private val wash = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val wash2 = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var washFor = ""
     override fun draw(c: Canvas) {
         c.drawColor(Retro.BG)
-        c.drawRect(bounds, grain)
+        val b = bounds
+        if (Retro.fromWall && Retro.BG != Color.BLACK && b.width() > 0) {
+            val key = "${b.width()}x${b.height()}:${Retro.MUSTARD}:${Retro.TEAL}"
+            if (key != washFor) {
+                washFor = key
+                val w = b.width().toFloat()
+                wash.shader = android.graphics.RadialGradient(w * 0.88f, -w * 0.15f, w * 1.05f,
+                    intArrayOf(Retro.withAlpha(Retro.MUSTARD, 0.13f), Retro.withAlpha(Retro.MUSTARD, 0.04f), 0),
+                    floatArrayOf(0f, 0.55f, 1f), android.graphics.Shader.TileMode.CLAMP)
+                // Kept well above the dock, so its frosted glass meets plain background.
+                wash2.shader = android.graphics.RadialGradient(-w * 0.1f, b.height() * 0.42f, w * 0.8f,
+                    intArrayOf(Retro.withAlpha(Retro.TEAL, 0.08f), Retro.withAlpha(Retro.TEAL, 0.025f), 0),
+                    floatArrayOf(0f, 0.6f, 1f), android.graphics.Shader.TileMode.CLAMP)
+            }
+            c.drawRect(b, wash)
+            c.drawRect(b, wash2)
+        }
+        c.drawRect(b, grain)
     }
     override fun setAlpha(alpha: Int) {}
     override fun setColorFilter(colorFilter: ColorFilter?) {}
