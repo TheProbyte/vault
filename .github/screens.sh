@@ -42,7 +42,7 @@ shot list 3
 sleep 1
 shot reflow 1
 # The item page part-way through opening as glass over the list.
-shot glass_mid 2
+shot glass_mid 4
 "$A" shell settings put global animator_duration_scale 0
 
 # What the phone was doing, in case the pictures come out blank.
