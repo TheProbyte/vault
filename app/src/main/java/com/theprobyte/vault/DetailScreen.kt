@@ -9,8 +9,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
-import java.text.DateFormat
-import java.util.Date
 import kotlin.math.abs
 
 /**
@@ -239,7 +237,7 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
             val box = panel()
             box.visibility = View.GONE
             for (h in it.history) {
-                val when_ = if (h.date > 0) DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(h.date)) else "Earlier"
+                val when_ = if (h.date > 0) Ago.say(h.date) else "a while ago"
                 if (box.childCount > 0) box.addView(divider(), LinearLayout.LayoutParams(Ui.MATCH, 1).apply {
                     leftMargin = (18 * d).toInt(); rightMargin = (18 * d).toInt()
                 })
@@ -253,8 +251,8 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
             col.addView(box, Ui.lp()); parts.add(box)
         }
 
-        val updated = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it.updated))
-        val changed = Ui.text(context, "Changed $updated", 12f, Fonts.body, Retro.FAINT)
+        // "Changed today, 3:06 PM", "Changed 3 days ago".
+        val changed = Ui.text(context, "Changed " + Ago.say(it.updated), 12f, Fonts.body, Retro.FAINT)
         changed.setPadding((6 * d).toInt(), (10 * d).toInt(), 0, (14 * d).toInt())
         col.addView(changed, Ui.lp()); parts.add(changed)
 

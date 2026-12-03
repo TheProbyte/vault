@@ -675,3 +675,34 @@ object Press {
         v.invalidate()
     }
 }
+
+/** When something happened, as you'd say it: "just now", "12 minutes ago", "today, 3:06 PM", "3 days ago", "Dec 3". */
+object Ago {
+    private const val DAY = 86_400_000L
+
+    fun say(at: Long, now: Long = System.currentTimeMillis(), zone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+            locale: java.util.Locale = java.util.Locale.getDefault()): String {
+        val ms = now - at
+        if (ms in 0 until 60_000L) return "just now"
+        if (ms in 0 until 3_600_000L) return (ms / 60_000L).let { if (it == 1L) "1 minute ago" else "$it minutes ago" }
+        val days = if (ms < 0) -1L else Math.round((midnight(now, zone) - midnight(at, zone)) / DAY.toDouble())
+        val time = { java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, locale).apply { timeZone = zone }.format(java.util.Date(at)) }
+        return when {
+            days == 0L -> "today, " + time()
+            days == 1L -> "yesterday, " + time()
+            days in 2L..6L -> "$days days ago"
+            year(at, zone) == year(now, zone) ->
+                java.text.SimpleDateFormat("MMM d", locale).apply { timeZone = zone }.format(java.util.Date(at))
+            else -> java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, locale).apply { timeZone = zone }.format(java.util.Date(at))
+        }
+    }
+
+    private fun midnight(t: Long, zone: java.util.TimeZone): Long = java.util.Calendar.getInstance(zone).run {
+        timeInMillis = t
+        set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+        timeInMillis
+    }
+
+    private fun year(t: Long, zone: java.util.TimeZone) = java.util.Calendar.getInstance(zone).run { timeInMillis = t; get(java.util.Calendar.YEAR) }
+}
