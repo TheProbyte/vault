@@ -178,11 +178,13 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
         if (!glass) return
         val p = opening.value
         val q = p.coerceIn(0f, 1f)
-        // The item page gives way as this one, in the same places, comes up in its stead.
-        val k = smooth((q - 0.02f) / 0.3f)
+        // The item page gives way as this one, in the same places, comes up in its stead: both rise
+        // together, so for the moment both show, they're one thing turning into the other.
+        val k = smooth((q - 0.02f) / 0.36f)
         page.alpha = k
         under?.alpha = 1f - k
         page.scroll.translationY = shift * (1f - p)
+        (under as? DetailScreen)?.rise = shift * q
         // What the item page didn't have grows open, and the lines you type on draw in.
         val g = growK()
         for (v in growing) v.open = g
@@ -318,12 +320,12 @@ class EditorScreen(host: MainActivity, private val id: String?, startKind: Kind,
             pull = pull0 * k
             lean = lean0 * k
             frame()
-        }, { under?.alpha = 1f; done() })
+        }, { under?.alpha = 1f; (under as? DetailScreen)?.rise = 0f; done() })
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        if (glass) under?.alpha = 1f
+        if (glass) { under?.alpha = 1f; (under as? DetailScreen)?.rise = 0f }
     }
 
     override fun backPull(p: Float, fromLeft: Boolean) {

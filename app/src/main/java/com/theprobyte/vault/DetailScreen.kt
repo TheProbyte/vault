@@ -67,6 +67,9 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     /** Swiping up: the editor grows out of this page under your thumb. */
     private var raising: EditorScreen? = null
     private var raisingNow = false
+    /** How far the page's words have lifted toward where the editor has them (as it turns into the editor). */
+    var rise = 0f
+        set(v) { if (v != field) { field = v; page.scroll.translationY = -v } }
     /** The editor, made ahead while nothing else is happening, so swiping up or Edit never waits for it. */
     private var ready: EditorScreen? = null
     private var readyFor = Long.MIN_VALUE
