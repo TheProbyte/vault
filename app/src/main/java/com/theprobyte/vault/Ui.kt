@@ -198,6 +198,9 @@ object Ui {
         val hs = HorizontalScrollView(ctx)
         hs.isHorizontalScrollBarEnabled = false
         hs.overScrollMode = View.OVER_SCROLL_NEVER
+        // Choices that run past the edge fade out there, so it reads as "more this way".
+        hs.isHorizontalFadingEdgeEnabled = true
+        hs.setFadingEdgeLength(dp(ctx, 28f))
         val row = LinearLayout(ctx)
         row.orientation = LinearLayout.HORIZONTAL
         var cur = current
