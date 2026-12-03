@@ -26,6 +26,12 @@ object DebugHooks {
             "not_web" -> { val l = list(); l.postDelayed({ l.demoView("Not a website") }, 600) }
             "show" -> { val l = list(); l.postDelayed({ l.demoShow() }, 900) }
             "detail" -> { list(); a.push(DetailScreen(a, loginWithCode().id)) }
+            "copied" -> {
+                list()
+                val dt = DetailScreen(a, Session.data!!.live().first { it.name == "Bike Share" }.id)
+                a.push(dt)
+                dt.postDelayed({ dt.demoCopy() }, 900)
+            }
             "address" -> { list(); a.push(DetailScreen(a, Session.data!!.live().first { it.name == "Forum" }.id)) }
             "editor" -> { list(); a.push(EditorScreen(a, loginWithCode().id, Kind.LOGIN)) }
             "picture" -> { list(); val e = EditorScreen(a, loginWithCode().id, Kind.LOGIN); a.push(e); e.postDelayed({ e.showPicture("bank") }, 600) }

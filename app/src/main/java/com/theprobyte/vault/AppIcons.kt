@@ -113,7 +113,18 @@ object AppIcons {
     }
 
     /** Locked: drop what was matched and drawn (it names the vault's items). */
+    /** The main colour of what an item's tile shows (for the glow behind its page), or null for a letter. */
+    fun tone(ctx: Context, item: Item): Int? {
+        val dr = forItem(ctx, item) ?: return null
+        if (dr is FlatArt) return dr.tone
+        val key = "tone:" + (packageFor(item) ?: return null)
+        tones[key]?.let { return it }
+        return Tone.of(dr).also { tones[key] = it }
+    }
+    private val tones = HashMap<String, Int>()
+
     fun forget() {
+        tones.clear()
         matched.clear()
         logos.clear()
         pictures.evictAll()

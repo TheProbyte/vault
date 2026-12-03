@@ -13,8 +13,9 @@ import java.text.DateFormat
 import java.util.Date
 
 /**
- * One item. The name sits up top for reading; the fields sit low, each its own pill: tap one to copy
- * it. Hold a password to see it (it hides again after 10 seconds). A 2FA code turns in the dial.
+ * One item. The name sits up top for reading, with a soft glow behind it in the colour of its logo or
+ * icon; the fields sit low, together in one pane of glass: tap one to copy it (it says "Copied" right
+ * there). Hold a password to see it (it hides again after 10 seconds). A 2FA code turns in the dial.
  * The dock has Back, the main copy (the password, for a login), Edit, and More around your thumb.
  */
 @SuppressLint("ViewConstructor")
@@ -24,6 +25,8 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     private val page = Page(context, bottomAlign = true)
     private val col get() = page.content
     private var seen = -1
+    /** Keeps the header glow centred on the tile as the page's content moves (it sits low, so it shifts when it grows). */
+    private var glowFollow: View.OnLayoutChangeListener? = null
     private var ring: ThumbRing? = null
 
     init {
@@ -67,6 +70,19 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         words.addView(subText, Ui.lp(top = (2 * d).toInt()))
         head.addView(words, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
         col.addView(head, Ui.lp())
+        // Light through tinted glass: the tile's own colour, glowing softly behind the header.
+        val tone = AppIcons.tone(context, it)
+        if (tone != null) {
+            val glow = (page.backdrop as? Glow) ?: Glow(d).also { g -> page.backdrop = g; if (animate) g.fadeIn() }
+            glow.color = tone
+            glowFollow?.let { l -> col.removeOnLayoutChangeListener(l) }
+            glowFollow = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> val (x, y) = page.centreOf(tile); glow.centre(x, y) }
+                .also { l -> col.addOnLayoutChangeListener(l) }
+        } else {
+            page.backdrop = null
+            glowFollow?.let { l -> col.removeOnLayoutChangeListener(l) }
+            glowFollow = null
+        }
         if (animate && from != null) {
             // Just before the first frame (once sizes are known), start the header where the row was.
             tile.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
@@ -79,64 +95,71 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         } else parts.add(head)
 
         fun add(v: View) { col.addView(v, Ui.lp(bottom = (10 * d).toInt())); parts.add(v) }
+        // Fields go into panes of glass, one row each with a fine line between.
+        var group: LinearLayout? = null
+        fun row(v: View) {
+            val g = group ?: panel().also { p -> group = p; add(p) }
+            if (g.childCount > 0) g.addView(divider(), LinearLayout.LayoutParams(Ui.MATCH, 1).apply {
+                leftMargin = (18 * d).toInt(); rightMargin = (18 * d).toInt()
+            })
+            g.addView(v, Ui.lp())
+        }
+        fun endGroup() { group = null }
 
         // ---- The fields ----
         it.login?.let { l ->
-            if (l.username.isNotEmpty()) add(field("Username", l.username, sensitive = false))
-            if (l.password.isNotEmpty()) add(secretField("Password", l.password))
-            Totp.parse(l.totp)?.let { t -> add(totp(t)) } ?: run {
-                if (l.totp.isNotEmpty()) add(field("2FA", "Saved, but not a code Vault can make", copy = false))
+            if (l.username.isNotEmpty()) row(field("Username", l.username, sensitive = false))
+            if (l.password.isNotEmpty()) row(secretField("Password", l.password))
+            Totp.parse(l.totp)?.let { t -> row(totp(t)) } ?: run {
+                if (l.totp.isNotEmpty()) row(field("2FA", "Saved, but not a code Vault can make", copy = false))
             }
             for (u in l.uris) {
                 val app = Domains.appPackage(u.value)
                 // An address that can't be a real site says so, in orange, right under it.
                 val problem = Domains.addressProblem(u.value)
-                val f = when {
+                row(when {
                     app != null -> field("App", app, sensitive = false)
                     problem == null && Domains.isWeb(u.value) ->
                         field("Website", u.value, sensitive = false, extra = Ui.link(context, "Open", Retro.MUSTARD) { QuickActions.openSite(host, u.value) })
-                    else -> field(if (problem != null) "Address · not a website" else "Address", u.value, sensitive = false)
-                }
-                if (problem == null) add(f)
-                else {
-                    val box = Ui.vbox(context)
-                    box.addView(f, Ui.lp())
-                    box.addView(Ui.text(context, problem, 13f, Fonts.body, Retro.ORANGE).apply {
-                        setPadding((18 * d).toInt(), (6 * d).toInt(), (18 * d).toInt(), 0)
-                    }, Ui.lp())
-                    add(box)
-                }
+                    else -> field(if (problem != null) "Address · not a website" else "Address", u.value, sensitive = false, note = problem)
+                })
             }
         }
         it.card?.let { c ->
-            if (c.holder.isNotEmpty()) add(field("Cardholder", c.holder, sensitive = false))
-            if (c.number.isNotEmpty()) add(secretField("Number", c.number, display = { s -> s.chunked(4).joinToString(" ") }))
+            if (c.holder.isNotEmpty()) row(field("Cardholder", c.holder, sensitive = false))
+            if (c.number.isNotEmpty()) row(secretField("Number", c.number, display = { s -> s.chunked(4).joinToString(" ") }))
             val exp = listOfNotNull(c.expMonth.padStart(2, '0').takeIf { c.expMonth.isNotEmpty() }, c.expYear.takeIf { y -> y.isNotEmpty() }).joinToString(" / ")
-            if (exp.isNotEmpty()) add(field("Expires", exp, sensitive = false))
-            if (c.code.isNotEmpty()) add(secretField("Security code", c.code))
-            if (c.brand.isNotEmpty()) add(field("Brand", c.brand, sensitive = false))
+            if (exp.isNotEmpty()) row(field("Expires", exp, sensitive = false))
+            if (c.code.isNotEmpty()) row(secretField("Security code", c.code))
+            if (c.brand.isNotEmpty()) row(field("Brand", c.brand, sensitive = false))
         }
         it.identity?.let { o ->
             for (k in o.keys()) {
                 val v = o.optString(k)
-                if (v.isNotEmpty()) add(field(k.replace(Regex("([a-z])([A-Z])"), "$1 $2").replaceFirstChar { ch -> ch.uppercase() }, v, sensitive = false))
+                if (v.isNotEmpty()) row(field(k.replace(Regex("([a-z])([A-Z])"), "$1 $2").replaceFirstChar { ch -> ch.uppercase() }, v, sensitive = false))
             }
         }
+        endGroup()
         for (f in it.fields) {
             when (f.type) {
-                FieldType.HIDDEN -> add(secretField(f.name.ifEmpty { "Field" }, f.value))
-                FieldType.BOOLEAN -> add(field(f.name.ifEmpty { "Field" }, if (f.value == "true") "Yes" else "No", copy = false))
-                FieldType.TEXT -> add(field(f.name.ifEmpty { "Field" }, f.value, sensitive = false))
+                FieldType.HIDDEN -> row(secretField(f.name.ifEmpty { "Field" }, f.value))
+                FieldType.BOOLEAN -> row(field(f.name.ifEmpty { "Field" }, if (f.value == "true") "Yes" else "No", copy = false))
+                FieldType.TEXT -> row(field(f.name.ifEmpty { "Field" }, f.value, sensitive = false))
             }
         }
-        if (it.notes.isNotEmpty()) add(field("Notes", it.notes, sensitive = it.kind == Kind.NOTE, multiline = true))
+        endGroup()
+        if (it.notes.isNotEmpty()) row(field("Notes", it.notes, sensitive = it.kind == Kind.NOTE, multiline = true))
+        endGroup()
 
         if (it.history.isNotEmpty()) {
-            val box = Ui.vbox(context)
+            val box = panel()
             box.visibility = View.GONE
             for (h in it.history) {
                 val when_ = if (h.date > 0) DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(h.date)) else "Earlier"
-                box.addView(secretField("Used until $when_", h.password), Ui.lp(bottom = (8 * d).toInt()))
+                if (box.childCount > 0) box.addView(divider(), LinearLayout.LayoutParams(Ui.MATCH, 1).apply {
+                    leftMargin = (18 * d).toInt(); rightMargin = (18 * d).toInt()
+                })
+                box.addView(secretField("Used until $when_", h.password), Ui.lp())
             }
             val toggle = Ui.link(context, "Password history (${it.history.size})", Retro.DIM) { v ->
                 box.visibility = if (box.visibility == View.VISIBLE) View.GONE else View.VISIBLE
@@ -258,27 +281,82 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         }
     }
 
-    private fun flash(p: View) {
-        val g = p.background as? Glass ?: return
-        g.fill = Retro.withAlpha(Retro.MUSTARD, 0.22f)
-        p.postDelayed({ g.fill = Retro.withAlpha(Retro.SHEET, 0.97f) }, 220)
+    /** For the screenshots: copy the first field, to show "Copied" where it was. */
+    fun demoCopy() {
+        for (i in 0 until col.childCount) {
+            val g = col.getChildAt(i) as? LinearLayout ?: continue
+            if (g.background !is Glass) continue
+            (0 until g.childCount).map { g.getChildAt(it) }.firstOrNull { it.hasOnClickListeners() }?.performClick()
+            return
+        }
     }
 
-    private fun field(caption: String, value: String, sensitive: Boolean = true, copy: Boolean = true, multiline: Boolean = false, extra: View? = null): View {
+    /** A pane of glass for a group of fields; rows' press washes are kept inside its round corners. */
+    private fun panel(): LinearLayout {
+        val g = Ui.vbox(context)
+        g.background = Glass(22 * d, d)
+        g.clipToOutline = true
+        g.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(v: View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, 22 * d)
+        }
+        return g
+    }
+
+    private fun divider() = View(context).apply { setBackgroundColor(Retro.withAlpha(Retro.INK, 0.07f)) }
+
+    /** One field in a pane: its caption, the value under it (and a note), something on the right. */
+    private fun rowView(caption: String, content: View, extra: View? = null, note: String? = null, h: Int = Ui.WRAP): Pair<LinearLayout, TextView> {
+        val r = Ui.hbox(context)
+        r.setPadding((18 * d).toInt(), (11 * d).toInt(), (10 * d).toInt(), (11 * d).toInt())
+        r.minimumHeight = (62 * d).toInt()
+        val words = Ui.vbox(context)
+        val cap = Ui.label(context, caption)
+        words.addView(cap)
+        words.addView(content, Ui.lp(h = h, top = (2 * d).toInt()))
+        if (note != null) words.addView(Ui.text(context, note, 13f, Fonts.body, Retro.ORANGE), Ui.lp(top = (4 * d).toInt()))
+        r.addView(words, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        if (extra != null) { Ui.detach(extra); r.addView(extra) }
+        // Pressing a row lights it softly (the pane keeps the light inside its corners).
+        r.background = android.graphics.drawable.StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), android.graphics.drawable.ColorDrawable(Retro.withAlpha(Retro.INK, 0.06f)))
+            setEnterFadeDuration(60)
+            setExitFadeDuration(240)
+        }
+        return r to cap
+    }
+
+    /**
+     * Copied: the row's caption says so for a moment (and when the clipboard clears, for a secret),
+     * and the row glows mustard and fades back. No note at the bottom: it's said where you looked.
+     */
+    private fun copiedHere(r: View, cap: TextView, caption: String, sensitive: Boolean) {
+        val secs = VaultApp.prefs(context).clipboardClearSec
+        (cap.tag as? Runnable)?.let { cap.removeCallbacks(it) }
+        cap.text = (if (sensitive && secs > 0) "Copied · clears in $secs s" else "Copied").uppercase()
+        cap.setTextColor(Retro.MUSTARD)
+        val back = Runnable { cap.text = caption.uppercase(); cap.setTextColor(Retro.DIM) }
+        cap.tag = back
+        cap.postDelayed(back, 1800)
+        val glow = android.graphics.drawable.ColorDrawable(Retro.withAlpha(Retro.MUSTARD, 0.16f))
+        r.foreground = glow
+        android.animation.ObjectAnimator.ofInt(glow, "alpha", 255, 0).apply { duration = 700; startDelay = 120 }.start()
+    }
+
+    private fun field(caption: String, value: String, sensitive: Boolean = true, copy: Boolean = true, multiline: Boolean = false,
+                      extra: View? = null, note: String? = null): View {
         val t = Ui.text(context, value, 16.5f, Fonts.body)
         if (!multiline) { t.isSingleLine = true; t.ellipsize = android.text.TextUtils.TruncateAt.END }
-        val p = if (extra != null) Ui.pill(context, caption, t, extra) else Ui.pill(context, caption, t)
-        p.minimumHeight = (62 * d).toInt()
+        val (r, cap) = rowView(caption, t, extra, note)
         if (copy) {
-            Ui.pressable(p, 0.97f)
-            p.setOnClickListener { v ->
-                Buzz.buzz(v, Buzz.Kind.CONFIRM); flash(p)
+            r.isClickable = true
+            r.setOnClickListener { v ->
+                Buzz.buzz(v, Buzz.Kind.CONFIRM)
                 Clip.copy(context, caption, value, sensitive)
-                if (sensitive) QuickActions.copied(host, caption) else host.note("$caption copied")
+                copiedHere(r, cap, caption, sensitive)
                 used()
             }
         }
-        return p
+        return r
     }
 
     /** Dots until you hold it; tap copies. It hides itself again after 10 seconds. */
@@ -288,8 +366,8 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
         val t = Ui.text(context, dots, 17f, Fonts.mono)
         t.isSingleLine = true
         t.ellipsize = android.text.TextUtils.TruncateAt.END
-        val p = Ui.pill(context, "$caption · hold to see", t)
-        p.minimumHeight = (62 * d).toInt()
+        val label = "$caption · hold to see"
+        val (p, cap) = rowView(label, t)
         val hide = Runnable { t.text = dots }
         var revealed = false
         val reveal = Runnable {
@@ -303,21 +381,22 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     revealed = false
-                    v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).setStartDelay(0).start()
+                    v.isPressed = true
                     v.postDelayed(reveal, 420)
                 }
                 MotionEvent.ACTION_UP -> {
                     v.removeCallbacks(reveal)
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(240).setStartDelay(0).setInterpolator(android.view.animation.OvershootInterpolator(3f)).start()
+                    v.isPressed = false
                     if (!revealed) {
-                        Buzz.buzz(v, Buzz.Kind.CONFIRM); flash(p)
+                        Buzz.buzz(v, Buzz.Kind.CONFIRM)
                         Clip.copy(context, caption, value)
-                        QuickActions.copied(host, caption)
+                        copiedHere(p, cap, label, true)
+                        used()
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     v.removeCallbacks(reveal)
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(200).setStartDelay(0).start()
+                    v.isPressed = false
                 }
             }
             true
@@ -327,18 +406,17 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
 
     /** The 2FA code: big monospace digits, and the dial draining beside them. Tap to copy. */
     private fun totp(t: Totp): View {
-        val box = Ui.hbox(context)
-        box.background = Glass(22 * d, d)
-        box.setPadding((18 * d).toInt(), (12 * d).toInt(), (12 * d).toInt(), (12 * d).toInt())
-        val left = Ui.vbox(context)
-        left.addView(Ui.label(context, "2FA code"))
-        left.addView(CodeText(context, t), Ui.lp(h = (44 * d).toInt(), top = (4 * d).toInt()))
-        box.addView(left, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        val (r, cap) = rowView("2FA code", CodeText(context, t), h = (44 * d).toInt())
         val dial = Dial(context).apply { mode = Dial.Mode.TOTP; totp = t; tickCount = 30 }
-        box.addView(dial, LinearLayout.LayoutParams((64 * d).toInt(), (64 * d).toInt()))
-        Ui.pressable(box, 0.97f)
-        box.setOnClickListener { v -> Buzz.buzz(v, Buzz.Kind.CONFIRM); flash(box); Clip.copy(context, "Code", t.code()); QuickActions.copied(host, "Code"); used() }
-        return box
+        r.addView(dial, LinearLayout.LayoutParams((56 * d).toInt(), (56 * d).toInt()))
+        r.isClickable = true
+        r.setOnClickListener { v ->
+            Buzz.buzz(v, Buzz.Kind.CONFIRM)
+            Clip.copy(context, "Code", t.code())
+            copiedHere(r, cap, "2FA code", true)
+            used()
+        }
+        return r
     }
 }
 

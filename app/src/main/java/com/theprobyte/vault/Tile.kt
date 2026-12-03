@@ -73,6 +73,7 @@ class TileView(ctx: Context, private val item: Item) : View(ctx) {
  * colour: filled (dark or light letters, whichever reads), soft (a wash of the colour) or outlined.
  */
 class BadgeDrawable(private val badge: Badge) : android.graphics.drawable.Drawable(), FlatArt {
+    override val tone: Int get() = badge.color
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val ink = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
@@ -129,4 +130,82 @@ class BadgeDrawable(private val badge: Badge) : android.graphics.drawable.Drawab
     override fun setColorFilter(cf: android.graphics.ColorFilter?) { ink.colorFilter = cf }
     @Deprecated("Deprecated in Java")
     override fun getOpacity() = android.graphics.PixelFormat.OPAQUE
+}
+
+/** The main colour of a picture or icon, for a glow: its average, lifted so it reads as light. */
+object Tone {
+    private val px = IntArray(12 * 12)
+
+    fun of(dr: android.graphics.drawable.Drawable): Int {
+        val bmp = android.graphics.Bitmap.createBitmap(12, 12, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val old = android.graphics.Rect(dr.bounds)
+        dr.setBounds(0, 0, 12, 12)
+        dr.draw(c)
+        dr.bounds = old
+        bmp.getPixels(px, 0, 12, 0, 0, 12, 12)
+        bmp.recycle()
+        var r = 0f; var g = 0f; var b = 0f; var w = 0f
+        for (p in px) {
+            val a = (p ushr 24) / 255f
+            if (a < 0.1f) continue
+            // Colourful pixels count more than grey ones, so a logo's colour wins over its white mark.
+            val pr = (p shr 16 and 0xFF) / 255f; val pg = (p shr 8 and 0xFF) / 255f; val pb = (p and 0xFF) / 255f
+            val sat = maxOf(pr, pg, pb) - minOf(pr, pg, pb)
+            val k = a * (0.15f + sat)
+            r += pr * k; g += pg * k; b += pb * k; w += k
+        }
+        if (w <= 0f) return Retro.INK
+        val hsv = FloatArray(3)
+        android.graphics.Color.RGBToHSV((r / w * 255).toInt(), (g / w * 255).toInt(), (b / w * 255).toInt(), hsv)
+        hsv[2] = maxOf(hsv[2], 0.75f)
+        return android.graphics.Color.HSVToColor(hsv)
+    }
+}
+
+/**
+ * A soft light behind the item page's header, in the colour of its tile (a logo's brand colour, your
+ * picture's, your icon's), like light through tinted glass. Centred on the tile; fades in.
+ */
+class Glow(private val density: Float) : android.graphics.drawable.Drawable() {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var cx = Float.NaN
+    private var cy = Float.NaN
+    var color: Int = 0
+        set(v) { field = v; cx = Float.NaN; invalidateSelf() }
+    private var at = Float.NaN to Float.NaN
+    private var level = 1f
+
+    fun centre(x: Float, y: Float) {
+        if (x == at.first && y == at.second) return
+        at = x to y
+        cx = Float.NaN
+        invalidateSelf()
+    }
+
+    /** Brightens from nothing over [ms]. */
+    fun fadeIn(ms: Long = 600L) {
+        val a = android.animation.ValueAnimator.ofFloat(0f, 1f)
+        a.duration = ms
+        a.interpolator = android.view.animation.DecelerateInterpolator(1.5f)
+        a.addUpdateListener { level = it.animatedValue as Float; invalidateSelf() }
+        a.start()
+    }
+
+    override fun draw(c: Canvas) {
+        if (color == 0 || at.first.isNaN()) return
+        if (cx.isNaN()) {
+            cx = at.first; cy = at.second
+            p.shader = android.graphics.RadialGradient(cx, cy, 240f * density,
+                intArrayOf(Retro.withAlpha(color, 0.22f), Retro.withAlpha(color, 0.07f), android.graphics.Color.TRANSPARENT),
+                floatArrayOf(0f, 0.45f, 1f), android.graphics.Shader.TileMode.CLAMP)
+        }
+        p.alpha = (255 * level).toInt()
+        c.drawRect(bounds, p)
+    }
+
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
 }

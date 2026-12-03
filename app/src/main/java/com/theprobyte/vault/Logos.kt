@@ -357,10 +357,14 @@ object SvgPath {
 }
 
 /** Something drawn edge to edge in a tile (a logo, your own picture), not an app icon with its own margins. */
-interface FlatArt
+interface FlatArt {
+    /** Its main colour, for the soft glow behind the item page's header; null for none. */
+    val tone: Int? get() = null
+}
 
 /** A logo's tile: the brand's colour, the shape in white (or near-black on a light colour). */
 class LogoDrawable(private val color: Int, private val path: Path) : Drawable(), FlatArt {
+    override val tone: Int get() = color
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -390,6 +394,7 @@ class LogoDrawable(private val color: Int, private val path: Path) : Drawable(),
 /** Your own picture for an item, kept in the vault (encrypted with everything else). */
 class PictureDrawable(private val bmp: Bitmap) : Drawable(), FlatArt {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    override val tone: Int by lazy { Tone.of(this) }
     override fun draw(c: Canvas) = c.drawBitmap(bmp, null, bounds, p)
     override fun setAlpha(alpha: Int) { p.alpha = alpha }
     override fun setColorFilter(cf: ColorFilter?) { p.colorFilter = cf }

@@ -34,8 +34,21 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
         override fun getBottomFadingEdgeStrength(): Float = 0f
     }
     private val holder = LinearLayout(ctx)
+    /** Drawn behind the content, the whole height of the page (the item page's glow). */
+    var backdrop: android.graphics.drawable.Drawable?
+        get() = holder.background
+        set(v) { holder.background = v }
     val content = Ui.vbox(ctx)
     val dock = Ui.vbox(ctx)
+
+    /** Where the middle of [v] (somewhere in the content) sits in the backdrop's own coordinates. */
+    fun centreOf(v: View): Pair<Float, Float> {
+        val a = IntArray(2)
+        val b = IntArray(2)
+        v.getLocationInWindow(a)
+        holder.getLocationInWindow(b)
+        return (a[0] - b[0] + v.width / 2f) to (a[1] - b[1] + v.height / 2f)
+    }
 
     init {
         holder.orientation = LinearLayout.VERTICAL
