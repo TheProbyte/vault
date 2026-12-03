@@ -1093,9 +1093,9 @@ class RowsView(ctx: Context) : View(ctx) {
                 if (extra.isNotEmpty()) leaving = leaving + extra
             }
             val f = flow.value.coerceIn(0f, 1f)
-            val out = (1f - f * 2.2f).coerceIn(0f, 1f)
+            val out = (1f - f * 3f).coerceIn(0f, 1f)
             if (out > 0f) for ((e, y0) in leaving) drawEntry(c, -1, e, y0 - win[1], out)
-            val arrive = ((f - 0.2f) / 0.8f).coerceIn(0f, 1f)
+            val arrive = ((f - 0.3f) / 0.7f).coerceIn(0f, 1f)
             for (j in entries.indices) {
                 val y = drawnTop(j, win[1])
                 if (y + heightOf(entries[j]) < clip.top || y > clip.bottom) continue
