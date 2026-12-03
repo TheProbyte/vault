@@ -747,7 +747,7 @@ object Hold {
                     ring = null
                     downX = e.rawX; downY = e.rawY; lastX = e.rawX; lastY = e.rawY
                     v.animate().scaleX(0.9f).scaleY(0.9f).setDuration(90).setStartDelay(0).start()
-                    v.postDelayed(fire, 360L)
+                    v.postDelayed(fire, Motion.HOLD_MS)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     lastX = e.rawX; lastY = e.rawY
@@ -1264,15 +1264,21 @@ class RowsView(ctx: Context) : View(ctx) {
             onTap(item)
             return true
         }
-        override fun onLongPress(e: MotionEvent) {
-            if (swiping) return
-            val i = indexAt(e.y)
-            val item = entries.getOrNull(i)?.item ?: return
-            holding = true
-            parent?.requestDisallowInterceptTouchEvent(true)
-            onHold(item, e.rawX, e.rawY)
-        }
-    })
+    }).apply { setIsLongpressEnabled(false) }
+
+    // The hold is timed here rather than by Android's (slower) long press, so the ring opens sooner.
+    private var holdX = 0f
+    private var holdY = 0f
+    private var holdRawX = 0f
+    private var holdRawY = 0f
+    private val holdFire = Runnable {
+        if (swiping) return@Runnable
+        val i = indexAt(holdY)
+        val item = entries.getOrNull(i)?.item ?: return@Runnable
+        holding = true
+        parent?.requestDisallowInterceptTouchEvent(true)
+        onHold(item, holdRawX, holdRawY)
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -1285,10 +1291,16 @@ class RowsView(ctx: Context) : View(ctx) {
             return true
         }
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; swiping = false; armed = false }
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.x; downY = e.y; swiping = false; armed = false
+                holdX = e.x; holdY = e.y; holdRawX = e.rawX; holdRawY = e.rawY
+                removeCallbacks(holdFire)
+                postDelayed(holdFire, Motion.HOLD_MS)
+            }
             MotionEvent.ACTION_MOVE -> {
                 val dx = e.x - downX
                 val dy = e.y - downY
+                if (abs(dx) > slop || abs(dy) > slop) removeCallbacks(holdFire) else { holdRawX = e.rawX; holdRawY = e.rawY }
                 if (!swiping && selected.isEmpty() && abs(dx) > slop && abs(dx) > abs(dy) * 1.6f) {
                     val i = indexAt(downY)
                     if (i >= 0 && entries[i].item != null) {
@@ -1331,6 +1343,7 @@ class RowsView(ctx: Context) : View(ctx) {
                 return true
             }
         }
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) removeCallbacks(holdFire)
         val r = gd.onTouchEvent(e)
         if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) clearPress()
         return r

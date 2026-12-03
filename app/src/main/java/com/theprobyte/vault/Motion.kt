@@ -24,6 +24,12 @@ object Motion {
     fun text(v: Float = 0f) = Spring(v, 260f, 1f)
     /** A sheet rising into place: quick, with only a breath of overshoot. */
     fun sheet(v: Float = 0f) = Spring(v, 340f, 0.84f)
+    /** Bubbles popping out under the thumb: quick, with a small bounce. */
+    fun pop(v: Float = 0f) = Spring(v, 560f, 0.66f)
+    /** Something going away: fast and straight, no bounce. */
+    fun leave(v: Float = 0f) = Spring(v, 640f, 1f)
+    /** How long a hold takes to count as a hold (the ring around your thumb). */
+    const val HOLD_MS = 300L
 
     /** The phone's animation speed (Developer options, or Remove animations in Accessibility): 0 means off. */
     val scale: Float get() = android.animation.ValueAnimator.getDurationScale()
@@ -96,10 +102,25 @@ object Motion {
         a.start()
     }
 
-    /** A soft blur behind something opened on top (the thumb ring, a sheet). */
+    private val blurNow = java.util.WeakHashMap<View, Float>()
+    private val blurRun = java.util.WeakHashMap<View, android.animation.ValueAnimator>()
+
+    /** A soft blur behind something opened on top (the thumb ring): it comes in quickly and clears quicker. */
     fun blurBehind(v: View, on: Boolean) {
         val d = v.resources.displayMetrics.density
-        v.setRenderEffect(if (on) RenderEffect.createBlurEffect(10 * d, 10 * d, Shader.TileMode.CLAMP) else null)
+        val from = blurNow[v] ?: 0f
+        val to = if (on) 10 * d else 0f
+        blurRun.remove(v)?.cancel()
+        val a = android.animation.ValueAnimator.ofFloat(from, to)
+        a.duration = if (on) 170L else 130L
+        a.interpolator = DecelerateInterpolator(1.6f)
+        a.addUpdateListener {
+            val r = it.animatedValue as Float
+            blurNow[v] = r
+            v.setRenderEffect(if (r < 0.5f) null else RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP))
+        }
+        blurRun[v] = a
+        a.start()
     }
 
     /** A little run of soft buzzes, one per thing appearing (Bloom's tickRise). */

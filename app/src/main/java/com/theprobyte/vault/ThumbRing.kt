@@ -40,7 +40,7 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
     private var radius = baseRadius
     private var spacing = baseSpacing
     private val angles = FloatArray(n)
-    private val bloom = Array(n) { Motion.bloom() }
+    private val bloom = Array(n) { Motion.pop() }
     private val hover = Array(n) { Motion.hover() }
     private val landAt = LongArray(n)
     private val clock = Motion.Clock()
@@ -88,8 +88,8 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
             layoutArc()
             placed = true
             val now = System.nanoTime() / 1_000_000
-            for (i in 0 until n) bloom[i].to(1f, delayMs = 40L * i, now = now)
-            Motion.ripple(this, n, 30)
+            for (i in 0 until n) bloom[i].to(1f, delayMs = 16L * i, now = now)
+            Motion.ripple(this, n, 18)
             clock.rest()
             invalidate()
         }
@@ -217,7 +217,9 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!placed || closing) return true
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> setHot(nearest(e.x, e.y))
+            // Tapping off the bubbles closes it straight away, not when the finger lifts.
+            MotionEvent.ACTION_DOWN -> { val i = nearest(e.x, e.y); if (i < 0) close() else setHot(i) }
+            MotionEvent.ACTION_MOVE -> setHot(nearest(e.x, e.y))
             MotionEvent.ACTION_UP -> {
                 val i = nearest(e.x, e.y)
                 if (i < 0) close() else if (actions[i].armMs == 0L) pick(i) else { setHot(-1); changeWords("Keep holding to ${actions[i].label.lowercase()}") }
@@ -236,18 +238,21 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
         return -1
     }
 
+    /**
+     * Closes quickly: the bubbles draw back in, and whatever is behind sharpens at the same time
+     * ([onClosed] runs now, not once they've gone). The ring takes itself away when they're in.
+     */
     fun close() {
         if (closing) return
         closing = true
-        val now = System.nanoTime() / 1_000_000
-        for (i in 0 until n) { bloom[i].to(0f, delayMs = 25L * (n - 1 - i), now = now); hover[i].to(0f) }
+        for (i in 0 until n) { bloom[i] = Motion.leave(bloom[i].value).also { it.to(0f) }; hover[i].to(0f) }
         clock.rest()
         invalidate()
-        postDelayed({
-            (parent as? ViewGroup)?.removeView(this)
-            onClosed()
-        }, 260L + 25L * n)
+        onClosed()
+        postDelayed({ remove() }, 320L)
     }
+
+    private fun remove() { (parent as? ViewGroup)?.removeView(this) }
 
     override fun onDraw(c: Canvas) {
         if (!placed) return
@@ -338,6 +343,7 @@ class ThumbRing(ctx: Context, private val title: String, private val actions: Li
         }
         c.drawText(sub, width / 2f, cy + 26 * d, hint)
 
+        if (closing && open < 0.02f) { post { remove() }; return }
         if (moving) postInvalidateOnAnimation() else clock.rest()
     }
 }
