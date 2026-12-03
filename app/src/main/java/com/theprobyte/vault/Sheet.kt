@@ -28,7 +28,11 @@ import kotlin.math.abs
  */
 class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
     private val d = resources.displayMetrics.density
-    val scroll = ScrollView(ctx)
+    val scroll: ScrollView = object : ScrollView(ctx) {
+        // Only the top edge fades here. At the bottom the dock fades what scrolls under it; a second
+        // fade here stopped at the dock's top edge and the rows came back under it, as a seam.
+        override fun getBottomFadingEdgeStrength(): Float = 0f
+    }
     private val holder = LinearLayout(ctx)
     val content = Ui.vbox(ctx)
     val dock = Ui.vbox(ctx)
@@ -38,7 +42,7 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
         holder.gravity = if (bottomAlign) Gravity.BOTTOM else Gravity.TOP
         holder.addView(content, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         scroll.isVerticalScrollBarEnabled = false
-        // What scrolls out at the top fades away softly instead of being cut off.
+        // What scrolls out at the top fades away softly instead of being cut off (the dock does the bottom).
         scroll.isVerticalFadingEdgeEnabled = true
         scroll.setFadingEdgeLength((48 * d).toInt())
         scroll.isFillViewport = true
@@ -48,7 +52,7 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
         addView(scroll, LayoutParams(Ui.MATCH, Ui.MATCH))
         content.setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
         dock.setPadding((14 * d).toInt(), (26 * d).toInt(), (14 * d).toInt(), (12 * d).toInt())
-        dock.background = DockFade((22 * d))
+        dock.background = DockFade(26 * d)
         dock.isClickable = true
         addView(dock, LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM))
         dock.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
@@ -58,18 +62,30 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
     }
 }
 
-/** The dock's background: clear at its very top, solid by [fade] pixels down, and solid from there on. */
+/**
+ * The dock's background: the screen's own backdrop (near-black with its film grain, see [Backdrop]),
+ * clear at the dock's very top and solid [fade] pixels down, so the list melts into it with no edge.
+ */
 private class DockFade(private val fade: Float) : android.graphics.drawable.Drawable() {
     private val p = Paint()
+    private val grain = Paint().apply { alpha = 10 }
     private var shaderFor = -1
+    private var bgFor = 0
     override fun draw(c: Canvas) {
         val b = bounds
-        if (shaderFor != b.top) {
+        if (shaderFor != b.top || bgFor != Retro.BG) {
             shaderFor = b.top
+            bgFor = Retro.BG
+            val clear = Retro.withAlpha(Retro.BG, 0f)
             p.shader = android.graphics.LinearGradient(0f, b.top.toFloat(), 0f, b.top + fade,
-                Retro.withAlpha(Retro.BG, 0f), Retro.BG, android.graphics.Shader.TileMode.CLAMP)
+                clear, Retro.BG, android.graphics.Shader.TileMode.CLAMP)
+            // The grain comes in with the colour, so the solid part looks exactly like the screen.
+            val mask = android.graphics.LinearGradient(0f, b.top.toFloat(), 0f, b.top + fade,
+                0x00FFFFFF, -0x1, android.graphics.Shader.TileMode.CLAMP)
+            grain.shader = android.graphics.ComposeShader(Glass.noise(), mask, android.graphics.PorterDuff.Mode.DST_IN)
         }
         c.drawRect(b, p)
+        c.drawRect(b, grain)
     }
     override fun setAlpha(alpha: Int) { p.alpha = alpha }
     override fun setColorFilter(cf: android.graphics.ColorFilter?) { p.colorFilter = cf }
