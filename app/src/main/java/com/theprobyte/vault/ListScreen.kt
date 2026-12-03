@@ -85,6 +85,8 @@ class ListScreen(host: MainActivity, private val reveal: Boolean = false) : Scre
         head.addView(Ui.title(context, "Vault", 34f))
         head.addView(count, Ui.lp(top = (2 * d).toInt()))
         head.setPadding((6 * d).toInt(), (28 * d).toInt(), 0, (14 * d).toInt())
+        // It fades as the list scrolls: each word fades on its own, with no extra layer to draw it into.
+        head.forceHasOverlappingRendering(false)
         page.content.addView(head, Ui.lp())
         empty.gravity = Gravity.CENTER
         page.content.addView(empty, Ui.lp())
