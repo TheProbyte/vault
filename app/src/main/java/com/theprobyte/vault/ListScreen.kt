@@ -1452,9 +1452,10 @@ class RowsView(ctx: Context) : View(ctx) {
         val ink = Retro.blend(Retro.blend(Retro.INK, accent, 0.25f * k), Retro.BG, a)
         val cx = rf.centerX()
         val cy = top + rowH / 2f
-        // The glyph comes in first; the word under it once there's room for it.
+        // The glyph comes in first; the word under it only once all of it fits, never cut off.
+        val word = if (right) "Password" else "Username"
         val glyphIn = ((gap - 18 * d) / (22 * d)).coerceIn(0f, 1f)
-        val wordIn = ((gap - 58 * d) / (22 * d)).coerceIn(0f, 1f)
+        val wordIn = ((gap - swipeText.measureText(word) - 16 * d) / (16 * d)).coerceIn(0f, 1f)
         c.save()
         c.clipRect(rf)
         val lift = 8 * d * wordIn
@@ -1465,7 +1466,7 @@ class RowsView(ctx: Context) : View(ctx) {
         if (wordIn > 0f) {
             swipeText.color = Retro.withAlpha(ink, wordIn)
             swipeText.textAlign = Paint.Align.CENTER
-            c.drawText(if (right) "Password" else "Username", cx, cy + 15 * d + 4 * d * (1f - wordIn), swipeText)
+            c.drawText(word, cx, cy + 15 * d + 4 * d * (1f - wordIn), swipeText)
         }
         c.restore()
     }
