@@ -56,6 +56,8 @@ measure() {
     echo "== $name"
     "$A" shell dumpsys gfxinfo com.theprobyte.vault | grep -E "Total frames rendered|Janky frames|percentile|Number Missed Vsync|Number High input latency|Number Slow UI thread|Number Slow bitmap uploads|Number Slow issue draw commands|Number Frame deadline missed" | head -12
   } >> "$OUT/frames.txt"
+  # Each frame's timeline (input, animation, layout, drawing, the render thread), to see where the time goes.
+  "$A" shell dumpsys gfxinfo com.theprobyte.vault framestats | sed -n '/---PROFILEDATA---/,/---PROFILEDATA---/p' | grep -v PROFILEDATA > "$OUT/framestats_$name.csv" || true
 }
 start() { wake; "$A" shell am start -n com.theprobyte.vault/.MainActivity --es shot "$1" > /dev/null; sleep "${2:-3}"; }
 scroll_list() {
