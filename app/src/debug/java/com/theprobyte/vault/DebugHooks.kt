@@ -32,7 +32,8 @@ object DebugHooks {
                 list()
                 val dt = DetailScreen(a, Session.data!!.live().first { it.name == "Bike Share" }.id)
                 a.push(dt)
-                dt.postDelayed({ dt.demoCopy() }, 900)
+                // Late, so the screenshot (4 s in) falls while it still says "Copied".
+                dt.postDelayed({ dt.demoCopy() }, 2800)
             }
             "address" -> { list(); a.push(DetailScreen(a, Session.data!!.live().first { it.name == "Forum" }.id)) }
             "editor" -> { list(); a.push(EditorScreen(a, loginWithCode().id, Kind.LOGIN)) }
