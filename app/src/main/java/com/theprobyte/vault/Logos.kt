@@ -72,6 +72,9 @@ object Logos {
         }
     }
 
+    /** True once the list of logos has been read (until then, [all] reads it, which takes a moment). */
+    val loaded: Boolean get() = list != null
+
     fun bySlug(ctx: Context, slug: String): Logo? { all(ctx); return synchronized(bySlug) { bySlug[slug] } }
 
     /** The logo that goes with an item on its own (by its site, card brand or name), if any. */

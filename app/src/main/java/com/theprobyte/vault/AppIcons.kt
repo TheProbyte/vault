@@ -26,6 +26,22 @@ object AppIcons {
     fun forItem(ctx: Context, item: Item, view: android.view.View? = null): Drawable? = Perf.time("tile lookup") { lookup(ctx, item, view) }
 
     private fun lookup(ctx: Context, item: Item, view: android.view.View?): Drawable? {
+        // While [prepare] is still working in the background, a tile being drawn shows only what's
+        // already known (the letter for the rest, for a moment, and it's redrawn once it's ready): the
+        // list never stops to read icons or logos itself.
+        val waiting = busy > 0 && view != null
+        val dr = if (waiting) known(ctx, item, view!!) else look(ctx, item, view)
+        if (waiting && dr === LATER) { held[view] = true; return null }
+        return dr
+    }
+
+    /** Stands for "not known yet" in [known]. */
+    private val LATER: Drawable = android.graphics.drawable.ColorDrawable(0)
+
+    /** Tiles drawn as their letter while [prepare] was busy, to redraw when it's done. */
+    private val held = java.util.WeakHashMap<android.view.View, Boolean>()
+
+    private fun look(ctx: Context, item: Item, view: android.view.View?): Drawable? {
         item.picture?.let { pic -> picture(item.id, pic)?.let { return it } }
         item.badge?.let { return badge(it) }
         when (val chosen = item.logo) {
@@ -42,6 +58,52 @@ object AppIcons {
         }
         val slug = autoLogo(ctx, item) ?: return null
         return Logos.drawable(ctx, slug, view)
+    }
+
+    /** [look], from what's already known only: [LATER] where it would have to stop and find out. */
+    private fun known(ctx: Context, item: Item, view: android.view.View): Drawable? {
+        item.picture?.let { pic -> return pictures.get(item.id + ":" + pic.hashCode()) ?: LATER }
+        item.badge?.let { return badge(it) }
+        when (val chosen = item.logo) {
+            Item.NO_LOGO -> return null
+            null -> {}
+            else -> return if (Logos.loaded) Logos.drawable(ctx, chosen, view) else LATER
+        }
+        val uris = item.login?.uris.orEmpty().map { it.value }
+        val pkg = packageFor(item, knownOnly = true)
+        if (pkg != null) {
+            val c = cache.get(pkg) ?: return LATER
+            if (c !== NONE) {
+                val icon = c as AppIcon
+                if (IconStyle.wantsMarks) AppMarks.want(pkg, icon.full, view)
+                return icon
+            }
+        } else if (apps.isNotEmpty() && matched[item.name + "\n" + uris.joinToString("\n")] == null) return LATER
+        val slug = logos[logoKey(item.name, item.card?.brand.orEmpty(), uris)] ?: return LATER
+        if (slug.isEmpty()) return null
+        return if (Logos.loaded) Logos.drawable(ctx, slug, view) else LATER
+    }
+
+    /** Redraws the tiles that showed their letter while [prepare] was busy. */
+    private fun release() {
+        if (busy > 0) return
+        val vs = held.keys.toList()
+        held.clear()
+        for (v in vs) v.invalidate()
+    }
+
+    /** How many [prepare]s are still working in the background. */
+    private var busy = 0
+    /** Asked for while one was working: what to get ready next, and who to tell. */
+    private var next: List<Item>? = null
+    private val nextDone = ArrayList<() -> Unit>()
+
+    private fun again(app: Context) {
+        val items = next ?: return
+        val tell = ArrayList(nextDone)
+        next = null
+        nextDone.clear()
+        prepare(app, items) { for (t in tell) t() }
     }
 
     private fun badge(b: Badge): Drawable {
@@ -86,6 +148,8 @@ object AppIcons {
      * pictures, and the logos' shapes. Then [done] (the list redraws).
      */
     fun prepare(ctx: Context, items: List<Item>, done: () -> Unit) {
+        // One at a time: asked again meanwhile (the list opening as the vault unlocks), it runs once this one is done.
+        if (busy > 0) { next = items; nextDone.add(done); return }
         val app = ctx.applicationContext
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         val gen = generation
@@ -97,48 +161,57 @@ object AppIcons {
         val wants = items.filter { it.badge == null }.map { i ->
             Want(i.id, i.name, i.card?.brand.orEmpty(), i.login?.uris.orEmpty().map { it.value }, i.logo, i.picture)
         }
+        busy++
         Thread {
-            val list = if (reread) readApps(app) else known
-            Logos.all(app)
-            val apped = HashMap<String, String>()
-            val logoed = HashMap<String, String>()
-            val icons = HashMap<String, Drawable?>()
-            val pics = HashMap<String, Drawable>()
-            val slugs = HashSet<String>()
-            for (w in wants) {
-                if (w.picture != null) {
-                    val key = w.id + ":" + w.picture.hashCode()
-                    if (pictures.get(key) == null) Pictures.decode(w.picture)?.let { pics[key] = PictureDrawable(it) }
-                    continue
+            try {
+                val list = if (reread) readApps(app) else known
+                Logos.all(app)
+                val apped = HashMap<String, String>()
+                val logoed = HashMap<String, String>()
+                val icons = HashMap<String, Drawable?>()
+                val pics = HashMap<String, Drawable>()
+                val slugs = HashSet<String>()
+                for (w in wants) {
+                    if (w.picture != null) {
+                        val key = w.id + ":" + w.picture.hashCode()
+                        if (pictures.get(key) == null) Pictures.decode(w.picture)?.let { pics[key] = PictureDrawable(it) }
+                        continue
+                    }
+                    when (w.logo) {
+                        Item.NO_LOGO -> continue
+                        null -> {}
+                        else -> { slugs.add(w.logo); continue }
+                    }
+                    val saved = w.uris.mapNotNull { Domains.appPackage(it) }
+                    val pkg = if (list.isEmpty()) saved.firstOrNull()
+                        else saved.firstOrNull { s -> list.any { it.first == s } }
+                            ?: matchFor(list, w.name, w.uris, saved).also { apped[w.name + "\n" + w.uris.joinToString("\n")] = it ?: "" }
+                    val icon = pkg?.let { p ->
+                        if (p !in icons) icons[p] = cache.get(p)?.let { c -> (c as? AppIcon)?.full } ?: try { app.packageManager.getApplicationIcon(p) } catch (e: Exception) { null }
+                        icons[p]
+                    }
+                    if (icon != null) continue
+                    val slug = logoFor(app, w.name, w.brand, w.uris)
+                    logoed[logoKey(w.name, w.brand, w.uris)] = slug ?: ""
+                    if (slug != null) slugs.add(slug)
                 }
-                when (w.logo) {
-                    Item.NO_LOGO -> continue
-                    null -> {}
-                    else -> { slugs.add(w.logo); continue }
+                main.post {
+                    busy--
+                    // Locked meanwhile: none of it is kept.
+                    if (gen != generation) { release(); again(app); return@post }
+                    if (reread) { apps = list; matched.clear() }
+                    matched.putAll(apped)
+                    logos.putAll(logoed)
+                    for ((p, dr) in icons) if (cache.get(p) == null) cache.put(p, dr?.let { AppIcon(p, it) } ?: NONE)
+                    for ((k, dr) in pics) pictures.put(k, dr)
+                    done()
+                    release()
+                    Logos.want(app, slugs, done = done)
+                    again(app)
                 }
-                val saved = w.uris.mapNotNull { Domains.appPackage(it) }
-                val pkg = if (list.isEmpty()) saved.firstOrNull()
-                    else saved.firstOrNull { s -> list.any { it.first == s } }
-                        ?: matchFor(list, w.name, w.uris, saved).also { apped[w.name + "\n" + w.uris.joinToString("\n")] = it ?: "" }
-                val icon = pkg?.let { p ->
-                    if (p !in icons) icons[p] = cache.get(p)?.let { c -> (c as? AppIcon)?.full } ?: try { app.packageManager.getApplicationIcon(p) } catch (e: Exception) { null }
-                    icons[p]
-                }
-                if (icon != null) continue
-                val slug = logoFor(app, w.name, w.brand, w.uris)
-                logoed[logoKey(w.name, w.brand, w.uris)] = slug ?: ""
-                if (slug != null) slugs.add(slug)
-            }
-            main.post {
-                // Locked meanwhile: none of it is kept.
-                if (gen != generation) return@post
-                if (reread) { apps = list; matched.clear() }
-                matched.putAll(apped)
-                logos.putAll(logoed)
-                for ((p, dr) in icons) if (cache.get(p) == null) cache.put(p, dr?.let { AppIcon(p, it) } ?: NONE)
-                for ((k, dr) in pics) pictures.put(k, dr)
-                done()
-                Logos.want(app, slugs, done = done)
+            } catch (e: Exception) {
+                // Whatever it couldn't do, the tiles look up as they're drawn.
+                main.post { busy--; done(); release(); again(app) }
             }
         }.start()
     }
@@ -149,7 +222,7 @@ object AppIcons {
         return pkg to (apps.firstOrNull { it.first == pkg }?.second ?: pkg)
     }
 
-    private fun packageFor(item: Item): String? {
+    private fun packageFor(item: Item, knownOnly: Boolean = false): String? {
         val uris = item.login?.uris.orEmpty().map { it.value }
         val saved = uris.mapNotNull { Domains.appPackage(it) }
         val list = apps
@@ -159,6 +232,7 @@ object AppIcons {
         saved.firstOrNull { s -> list.any { it.first == s } }?.let { return it }
         val key = item.name + "\n" + uris.joinToString("\n")
         matched[key]?.let { return it.ifEmpty { null } }
+        if (knownOnly) return null
         val pkg = matchFor(list, item.name, uris, saved)
         matched[key] = pkg ?: ""
         return pkg
@@ -192,6 +266,8 @@ object AppIcons {
     /** Locked: drop what was matched and drawn (it names the vault's items). */
     fun forget() {
         generation++
+        next = null
+        nextDone.clear()
         readAt = 0L
         tones.clear()
         matched.clear()
