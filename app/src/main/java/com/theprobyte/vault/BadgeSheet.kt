@@ -69,7 +69,7 @@ class BadgeSheet(private val host: MainActivity, private val item: Item, private
             }
             if (words == OWN) own.setText(had.text)
         } else {
-            // Start from the colour the plain letter already had, so it feels like the same tile.
+            // Start from a colour picked from its name, so different items start different.
             val accent = Retro.accentFor(item.site.ifEmpty { item.name })
             color = Badge.COLORS.firstOrNull { it == accent } ?: Badge.COLORS[0]
         }

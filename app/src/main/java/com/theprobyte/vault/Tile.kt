@@ -10,14 +10,21 @@ import android.view.View
 
 /**
  * An item's tile, the same everywhere (the list's rows, the detail page's header): a rounded square
- * with your own picture, an icon you made, a logo, the app's own icon, or the first letter in the
- * item's accent (see [AppIcons.forItem] for which).
+ * with your own picture, an icon you made, a logo, the app's own icon, or else its first letter on
+ * plain glass (see [AppIcons.forItem] for which). Letters stay neutral, so the only colour in the
+ * list comes from real logos and the icons you make.
  */
 object TileArt {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val letter = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val clip = Path()
+    // Light catching the top of the glass: one gradient in a 0..1 square, stretched onto each tile.
+    private val glint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glintShader = android.graphics.LinearGradient(0f, 0f, 0f, 1f,
+        intArrayOf(Retro.withAlpha(android.graphics.Color.WHITE, 0.10f), android.graphics.Color.TRANSPARENT), floatArrayOf(0f, 0.6f),
+        android.graphics.Shader.TileMode.CLAMP)
+    private val glintMatrix = android.graphics.Matrix()
 
     fun draw(c: Canvas, r: RectF, item: Item, icon: android.graphics.drawable.Drawable?, density: Float) {
         val radius = r.width() * 0.295f
@@ -35,13 +42,18 @@ object TileArt {
             c.restore()
             return
         }
-        val accent = Retro.accentFor(item.site.ifEmpty { item.name })
-        rim.strokeWidth = 1.5f * density
-        rim.color = Retro.withAlpha(accent, 0.55f)
+        // Plain glass: a soft light along the top, a faint edge, and the letter in warm ink.
+        glintMatrix.setScale(r.width(), r.height())
+        glintMatrix.postTranslate(r.left, r.top)
+        glintShader.setLocalMatrix(glintMatrix)
+        glint.shader = glintShader
+        c.drawRoundRect(r, radius, radius, glint)
+        rim.strokeWidth = density
+        rim.color = Retro.withAlpha(Retro.INK, 0.10f)
         c.drawRoundRect(r, radius, radius, rim)
         letter.typeface = Fonts.display
-        letter.textSize = r.width() * 0.455f
-        letter.color = accent
+        letter.textSize = r.width() * 0.44f
+        letter.color = Retro.withAlpha(Retro.INK, 0.86f)
         val ch = (item.name.firstOrNull { it.isLetterOrDigit() } ?: '•').uppercaseChar().toString()
         c.drawText(ch, r.centerX(), r.centerY() + letter.textSize * 0.35f, letter)
     }
