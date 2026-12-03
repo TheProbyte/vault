@@ -23,10 +23,21 @@ import kotlin.math.abs
 /**
  * A page laid out for one thumb: what you read scrolls in the middle (and sits low when there's not
  * much of it), and everything you press lives in [dock] at the bottom, above the keyboard. Content
- * scrolls under the dock: it fades out just above it, and the dock is solid behind its buttons, so
- * nothing shows through them.
+ * scrolls under the dock and fades into it. With [frosted] on (Settings, the default), it shows
+ * through the dock softly blurred, as through frosted glass; off, the dock is solid behind its buttons.
  */
 class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
+    companion object {
+        /** Settings › Frosted dock. */
+        var frosted = true
+
+        /** Redraws every page under [root] (after Frosted dock is switched). */
+        fun refreshAll(root: View) {
+            if (root is Page) { root.invalidate(); root.dock.background?.invalidateSelf() }
+            if (root is ViewGroup) for (i in 0 until root.childCount) refreshAll(root.getChildAt(i))
+        }
+    }
+
     private val d = resources.displayMetrics.density
     val scroll: ScrollView = object : ScrollView(ctx) {
         // Only the top edge fades here. At the bottom the dock fades what scrolls under it; a second
@@ -72,6 +83,51 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
             val want = bottom - top
             if (scroll.paddingBottom != want) scroll.setPadding(0, 0, 0, want)
         }
+        // The frost is redrawn as the content moves under it.
+        scroll.viewTreeObserver.addOnScrollChangedListener { if (frosted) invalidate() }
+    }
+
+    // ---- The frosted dock ----
+    // The scrolling content is drawn once into [contentNode]; the strip under the dock draws it again
+    // through a blur (on the screen's own colour, so it covers the sharp copy), fading in over the
+    // dock's clear top edge. Both are references to the same drawing, so nothing is drawn twice over.
+    private val contentNode = android.graphics.RenderNode("page")
+    private val frostNode = android.graphics.RenderNode("frost")
+    private var frostFor = -1
+    private val fade = 26 * d
+
+    private fun frostEffect(): android.graphics.RenderEffect {
+        val r = 22 * d
+        val blur = android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP)
+        val mask = android.graphics.RenderEffect.createShaderEffect(android.graphics.LinearGradient(0f, 0f, 0f, fade,
+            0x00000000, -0x1000000, android.graphics.Shader.TileMode.CLAMP))
+        return android.graphics.RenderEffect.createBlendModeEffect(blur, mask, android.graphics.BlendMode.DST_IN)
+    }
+
+    override fun dispatchDraw(c: Canvas) {
+        val top = (dock.top + dock.translationY).toInt()
+        if (!frosted || !c.isHardwareAccelerated || dock.visibility != View.VISIBLE || top >= height || width == 0) {
+            super.dispatchDraw(c)
+            return
+        }
+        contentNode.setPosition(0, 0, width, height)
+        val rc = contentNode.beginRecording()
+        drawChild(rc, scroll, drawingTime)
+        contentNode.endRecording()
+        c.drawRenderNode(contentNode)
+
+        val y = top.coerceAtLeast(0)
+        frostNode.setPosition(0, y, width, height)
+        if (frostFor != height - y) { frostFor = height - y; frostNode.setRenderEffect(frostEffect()) }
+        val fc = frostNode.beginRecording()
+        fc.drawColor(Retro.BG)
+        fc.translate(0f, -y.toFloat())
+        fc.drawRenderNode(contentNode)
+        frostNode.endRecording()
+        c.drawRenderNode(frostNode)
+
+        for (i in 0 until childCount) getChildAt(i).let { v -> if (v !== scroll && v !== dock) drawChild(c, v, drawingTime) }
+        drawChild(c, dock, drawingTime)
     }
 }
 
@@ -84,14 +140,18 @@ private class DockFade(private val fade: Float) : android.graphics.drawable.Draw
     private val grain = Paint().apply { alpha = 10 }
     private var shaderFor = -1
     private var bgFor = 0
+    private var frostFor: Boolean? = null
     override fun draw(c: Canvas) {
         val b = bounds
-        if (shaderFor != b.top || bgFor != Retro.BG) {
+        if (shaderFor != b.top || bgFor != Retro.BG || frostFor != Page.frosted) {
             shaderFor = b.top
             bgFor = Retro.BG
+            frostFor = Page.frosted
             val clear = Retro.withAlpha(Retro.BG, 0f)
+            // Frosted, it's tinted glass the blurred list shows through; otherwise solid.
+            val solid = if (Page.frosted) Retro.withAlpha(Retro.BG, 0.62f) else Retro.BG
             p.shader = android.graphics.LinearGradient(0f, b.top.toFloat(), 0f, b.top + fade,
-                clear, Retro.BG, android.graphics.Shader.TileMode.CLAMP)
+                clear, solid, android.graphics.Shader.TileMode.CLAMP)
             // The grain comes in with the colour, so the solid part looks exactly like the screen.
             val mask = android.graphics.LinearGradient(0f, b.top.toFloat(), 0f, b.top + fade,
                 0x00FFFFFF, -0x1, android.graphics.Shader.TileMode.CLAMP)

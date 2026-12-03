@@ -94,6 +94,11 @@ class Prefs(ctx: Context) {
         get() = bool("pureBlack", false)
         set(v) = put("pureBlack", v)
 
+    /** The list shows softly through the bottom bar, blurred, as through frosted glass. */
+    var frostedDock: Boolean
+        get() = bool("frostedDock", true)
+        set(v) = put("frostedDock", v)
+
     /** Open straight into search after unlocking. */
     var startInSearch: Boolean
         get() = bool("startInSearch", false)
