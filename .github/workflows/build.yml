@@ -45,6 +45,27 @@ jobs:
       - name: Build (unsigned release, and a debug build for screenshots)
         run: ./gradlew --no-daemon assembleRelease assembleDebug || { sleep 30; ./gradlew --no-daemon assembleRelease assembleDebug; }
 
+      # Vault for Zen (zen/), from the same tree. Argon2 is compiled here from the reference C, and the
+      # whole thing must open, match and search exactly as the phone does a vault the phone's own code
+      # just wrote (ZenFixtureTest, in Test above). clang is on the runner; its WebAssembly linker comes
+      # from Ubuntu's archive if it's missing.
+      - name: Vault for Zen
+        env:
+          VERSION: 0.1.${{ github.run_number }}
+          UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download/vault-zen-updates.json
+        run: |
+          command -v wasm-ld > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lld > /dev/null; }
+          clang --version | head -1
+          bash zen/build.sh
+          node zen/test/run.mjs
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zen
+          path: zen/build/vault-zen.zip
+          if-no-files-found: error
+          retention-days: 3
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned
@@ -179,3 +200,73 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "Vault 0.1.${{ github.run_number }}" \
             --notes-file notes.md
+
+  # Vault for Zen: Mozilla signs it as an unlisted add-on (only people with the file can install it; Zen
+  # installs nothing unsigned for good), and it's added to the same release, with the file installed
+  # copies check for updates. Signed only when what goes into it changed, and only once the
+  # AMO_JWT_ISSUER and AMO_JWT_SECRET secrets are there (addons.mozilla.org › Tools › Manage API keys).
+  # A separate job from the phone's, so neither key is ever in reach of the other.
+  zen:
+    needs: [build, release]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          path: src
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zen
+
+      - name: Sign with Mozilla, if it changed
+        id: sign
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.run_number }}
+        run: |
+          # The newest build that already has a signed copy, if any.
+          LAST=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '[.[] | select(any(.assets[]; .name | test("^vault-zen-.*\\.xpi$")))][0].tag_name // ""')
+          echo "last=$LAST" >> "$GITHUB_OUTPUT"
+          if [ -n "$LAST" ] && git -C src diff --quiet "$LAST" HEAD -- zen app/src/main/assets/psl.txt app/src/main/assets/fonts app/src/main/assets/logos; then
+            echo "Vault for Zen hasn't changed since $LAST."
+            exit 0
+          fi
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "::warning::Vault for Zen isn't signed yet: add AMO_JWT_ISSUER and AMO_JWT_SECRET (addons.mozilla.org API keys) under Settings → Secrets and variables → Actions."
+            exit 0
+          fi
+          node src/zen/tools/amo.mjs vault-zen.zip "vault-zen-0.1.$N.xpi"
+          gh release upload "build-$N" "vault-zen-0.1.$N.xpi" --repo "$GITHUB_REPOSITORY"
+          echo "signed=1" >> "$GITHUB_OUTPUT"
+
+      # Always, so the newest release has it: installed copies ask releases/latest for it.
+      - name: Add the update file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.run_number }}
+          LAST: ${{ steps.sign.outputs.last }}
+          SIGNED: ${{ steps.sign.outputs.signed }}
+        run: |
+          if [ "$SIGNED" = "1" ]; then TAG="build-$N"; else TAG="$LAST"; fi
+          if [ -n "$TAG" ]; then
+            XPI=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '[.assets[] | select(.name | test("^vault-zen-.*\\.xpi$"))][0].name')
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$XPI"
+            node src/zen/tools/updates.mjs "$XPI" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$XPI" > vault-zen-updates.json
+          else
+            echo '{"addons":{"vault-zen@theprobyte":{"updates":[]}}}' > vault-zen-updates.json
+          fi
+          cat vault-zen-updates.json
+          gh release upload "build-$N" vault-zen-updates.json --repo "$GITHUB_REPOSITORY" --clobber
+          if [ "$SIGNED" = "1" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/build-$N" --jq .body > notes.md
+            printf '\nOn your computer: download **%s**, then in Zen open about:addons, the gear, Install Add-on From File. It updates itself after that.\n' "$XPI" >> notes.md
+            ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/build-$N" --jq .id)
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F body=@notes.md > /dev/null
+          fi
