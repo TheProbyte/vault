@@ -257,14 +257,16 @@ jobs:
           if [ "$SIGNED" = "1" ]; then TAG="build-$N"; else TAG="$LAST"; fi
           if [ -n "$TAG" ]; then
             XPI=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '[.assets[] | select(.name | test("^vault-zen-.*\\.xpi$"))][0].name')
-            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$XPI"
+            [ -f "$XPI" ] || gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$XPI"
+            # The newest release always has the add-on too, so there's one place to get it.
+            [ "$TAG" = "build-$N" ] || gh release upload "build-$N" "$XPI" --repo "$GITHUB_REPOSITORY" --clobber
             node src/zen/tools/updates.mjs "$XPI" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$XPI" > vault-zen-updates.json
           else
             echo '{"addons":{"vault-zen@theprobyte":{"updates":[]}}}' > vault-zen-updates.json
           fi
           cat vault-zen-updates.json
           gh release upload "build-$N" vault-zen-updates.json --repo "$GITHUB_REPOSITORY" --clobber
-          if [ "$SIGNED" = "1" ]; then
+          if [ -n "$TAG" ]; then
             gh api "repos/$GITHUB_REPOSITORY/releases/tags/build-$N" --jq .body > notes.md
             printf '\nOn your computer: download **%s**, then in Zen open about:addons, the gear, Install Add-on From File. It updates itself after that.\n' "$XPI" >> notes.md
             ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/build-$N" --jq .id)
