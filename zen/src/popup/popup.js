@@ -49,7 +49,7 @@ function showEmpty() {
     h('h1', { text: 'Vault' }),
     h('div', { class: 'say', text: 'Bring your vault over from your phone' }),
     h('ol', { class: 'pane steps' },
-      step('1', 'On your phone: Settings › Backups', 'Turn on automatic backups to a folder.'),
+      step('1', 'On your phone: Settings › Backup and import', 'Turn on Automatic backups and pick a folder.'),
       step('2', 'Sync that folder to this computer', 'Syncthing does it over your Wi-Fi.'),
       step('3', 'Choose vault-backup.vault from it', 'It stays locked until you unlock it here.')),
     h('button', { class: 'lens main wide', onclick: openLoad }, glyph('file'), 'Choose your vault file'))));
