@@ -26,6 +26,7 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
   kept as `slow.txt` with the frame timings (`frames.txt`, `framestats_*.csv`).
 - When a build fails: `gh api repos/TheProbyte/vault/actions/jobs/<job id>/logs` and look for `e: file…` lines.
 - Local check (if an Android SDK is around): `./gradlew testReleaseUnitTest assembleRelease`.
+- Vault for Zen: `zen/build.sh && node zen/test/run.mjs` after the unit tests (needs clang, wasm-ld, node, zip).
 
 ## Code
 
@@ -67,6 +68,36 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
   on the phone. What was matched or drawn is forgotten on lock (`AppIcons.forget`).
 - Every window: `Secure.window` (hide overlay windows, accessibility-sensitive, filter obscured touches).
 - Crypto changes need a JVM unit test in `app/src/test` (see `CoreTest`). Never commit a real export or vault.
+
+## Vault for Zen (`zen/`)
+
+A Firefox extension for Zen on the person's computer: the same vault, read-only. It keeps the phone's encrypted
+backup (`vault-backup.vault`, synced over by Syncthing and picked on its load page) as it is, and fills, copies
+and shows from it. Editing from Zen is not built yet.
+
+- Plain JavaScript modules, no packages, no bundler. `zen/build.sh` copies `zen/src`, compiles Argon2 and takes
+  the fonts, logos and suffix list from `app/src/main/assets`, so both sides read sites and draw tiles the same way.
+- No network, same as the app: no host permissions, and the pages' CSP allows only the extension's own files
+  (`connect-src 'self'`). Permissions: storage, activeTab, scripting, clipboardWrite, idle, alarms. Nothing else
+  without asking.
+- Argon2id is the reference C at a fixed release (`zen/argon2/SOURCE.txt`), compiled to WebAssembly with no
+  imports; AES-GCM is WebCrypto. The file is read as `VaultFile.kt` writes it; no other format.
+- The vault key lives only in `storage.session` (memory; gone when Zen closes). It locks after 10 minutes away or
+  when the computer locks (`idle`), and after an hour unused; `expired()` runs before anything is shown or filled.
+  Copied secrets are cleared after 60 s.
+- `background.js` answers only Vault's own pages. The list carries no secrets; an item's secrets are sent only when
+  it's opened. Passkeys stay on the phone.
+- Filling: only after the person picks a login, only in the tab Vault was opened on (activeTab), only its top
+  frame, only when the saved site matches by registrable domain (`domains.js`, Domains.kt's rules), never an http
+  page for an https login, never a new-password field; `fillPage` checks the page's origin again before typing.
+- The phone's code is the reference. `ZenFixtureTest` writes a vault and what Kotlin says about it (2FA codes,
+  matches, search order) to `app/build/zen-fixture/`; `zen/test/run.mjs` must agree on every line (CI runs it).
+  A change to the file format, Domains.kt, Search.kt, Totp.kt or initials changes both sides.
+- CI builds `vault-zen.zip`. On the default branch, when what goes into it changed, Mozilla signs it as an
+  unlisted add-on (job `zen`, `zen/tools/amo.mjs`, secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`), and it's
+  attached to build-N with `vault-zen-updates.json`, which installed copies check (`update_url`).
+- To look at its pages without Zen: `zen/test/preview/` (a stand-in for the browser's APIs over the test vault;
+  `look.cjs` takes screenshots with Playwright and tries the fill on sample forms).
 
 ## Where things are
 
