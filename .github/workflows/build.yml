@@ -234,7 +234,7 @@ jobs:
           LAST=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '[.[] | select(any(.assets[]; .name | test("^vault-zen-.*\\.xpi$")))][0].tag_name // ""')
           echo "last=$LAST" >> "$GITHUB_OUTPUT"
-          if [ -n "$LAST" ] && git -C src diff --quiet "$LAST" HEAD -- zen app/src/main/assets/psl.txt app/src/main/assets/fonts app/src/main/assets/logos; then
+          if [ -n "$LAST" ] && git -C src diff --quiet "$LAST" HEAD -- zen/src zen/argon2 zen/build.sh zen/tools/manifest.mjs app/src/main/assets/psl.txt app/src/main/assets/fonts app/src/main/assets/logos; then
             echo "Vault for Zen hasn't changed since $LAST."
             exit 0
           fi
