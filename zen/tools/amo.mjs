@@ -6,9 +6,13 @@ import crypto from 'crypto';
 
 const API = 'https://addons.mozilla.org/api/v5';
 const [zipPath, outPath] = process.argv.slice(2);
-const issuer = process.env.AMO_JWT_ISSUER;
-const secret = process.env.AMO_JWT_SECRET;
+// Spaces or a line break picked up when pasting the secrets into GitHub are left out.
+const issuer = (process.env.AMO_JWT_ISSUER || '').trim();
+const secret = (process.env.AMO_JWT_SECRET || '').trim();
 if (!zipPath || !outPath || !issuer || !secret) { console.error('usage: AMO_JWT_ISSUER=… AMO_JWT_SECRET=… node amo.mjs in.zip out.xpi'); process.exit(2); }
+// Mozilla's keys look like user:12345678:123 and 64 letters and digits. Says only whether they do.
+if (!/^user:\d+:\d+$/.test(issuer)) console.log('::warning::AMO_JWT_ISSUER doesn\'t look like a JWT issuer (user:12345678:123).');
+if (!/^[0-9a-f]{64}$/i.test(secret)) console.log('::warning::AMO_JWT_SECRET doesn\'t look like a JWT secret (64 letters and digits). Copy it again from addons.mozilla.org › API keys.');
 
 const b64url = (b) => Buffer.from(b).toString('base64url');
 /** A fresh token for each request: Mozilla allows at most 5 minutes. */
@@ -28,7 +32,13 @@ async function call(method, path, body, { raw = false } = {}) {
   for (let attempt = 1; ; attempt++) {
     const r = await fetch(url, { method, headers, body: payload });
     if ((r.status === 429 || r.status >= 500) && attempt < 5) { await sleep(attempt * 10000); headers.Authorization = 'JWT ' + token(); continue; }
-    if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${(await r.text()).slice(0, 2000)}`);
+    if (!r.ok) {
+      const text = (await r.text()).slice(0, 2000);
+      if (r.status === 401 && /decoding signature/.test(text)) {
+        console.log('::error::Mozilla knows the key (AMO_JWT_ISSUER) but not the secret it was signed with: AMO_JWT_SECRET is not that key\'s JWT secret. Copy it again from addons.mozilla.org › API keys (if you made new keys since, both secrets need the new pair).');
+      }
+      throw new Error(`${method} ${path}: ${r.status} ${text}`);
+    }
     return raw ? Buffer.from(await r.arrayBuffer()) : r.json();
   }
 }
