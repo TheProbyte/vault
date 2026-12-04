@@ -1,0 +1,12 @@
+Argon2 reference implementation, release 20190702 (github.com/P-H-C/phc-winner-argon2, tag 20190702),
+taken from Debian's copy of that release:
+  http://deb.debian.org/debian/pool/main/a/argon2/argon2_0~20190702+dfsg.orig.tar.xz
+  sha256 815f1017b5b0033204778c2e32443257274bc5d9dd16d355c4f7db8189e23dcc
+
+Files in src/ are copied unchanged: include/argon2.h, src/core.c, src/core.h, src/ref.c, src/thread.h,
+src/blake2/blake2.h, src/blake2/blake2b.c, src/blake2/blake2-impl.h, src/blake2/blamka-round-ref.h.
+License: CC0 1.0 or Apache 2.0, at your option (LICENSE).
+
+zen_argon2.c and shim/ are Vault's: the entry point, argon2_ctx (as in the reference argon2.c, which
+isn't built because it brings the text encoding with it) and the few C library pieces it needs.
+Checked against RFC 9106's Argon2id test vector and against Bouncy Castle (zen/test/run.mjs).
