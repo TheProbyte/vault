@@ -1,0 +1,12 @@
+/* The load page: a tab, so the file picker can stay open (a popup closes when it opens). */
+html, body { width: auto; height: auto; min-height: 100%; overflow: auto; }
+body { display: grid; place-items: center; min-height: 100vh;
+  background: radial-gradient(50% 40% at 50% 0%, rgba(226, 112, 47, .09), transparent 70%), var(--bg); }
+#app { width: 420px; height: auto; padding: 40px 0; }
+.card { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 10px; }
+.drop { width: 100%; margin: 24px 0 16px; padding: 26px 20px; border-radius: 22px; color: var(--dim); font-size: 14px; transition: box-shadow .2s, background .2s; }
+.drop.over { box-shadow: inset 0 0 0 2px rgba(232, 181, 58, .5); background: rgba(232, 181, 58, .05); }
+.drop b { display: block; color: var(--ink); font-weight: 500; margin-bottom: 4px; font-size: 15px; }
+.done { margin-top: 18px; color: var(--teal); font-size: 14px; }
+.small { margin-top: 18px; font-size: 12.5px; color: var(--faint); line-height: 1.5; }
+input[type=file] { display: none; }

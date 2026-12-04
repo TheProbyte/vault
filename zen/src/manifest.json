@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Vault",
+  "version": "0.1.0",
+  "description": "Your phone's Vault in Zen: fills your logins and shows your 2FA codes from a copy of your vault. It never goes online.",
+  "author": "TheProbyte",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "vault-zen@theprobyte",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "permissions": ["storage", "activeTab", "scripting", "clipboardWrite", "idle", "alarms"],
+  "background": { "scripts": ["background.js"], "type": "module" },
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "Vault",
+    "default_icon": "icons/vault.svg"
+  },
+  "icons": { "48": "icons/vault.svg", "96": "icons/vault.svg" },
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+V" }, "description": "Open Vault" }
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  }
+}
