@@ -20,14 +20,13 @@ function token() {
   return head + '.' + body + '.' + sig;
 }
 
-async function call(method, path, body, { raw = false, ok404 = false } = {}) {
+async function call(method, path, body, { raw = false } = {}) {
   const headers = { Authorization: 'JWT ' + token() };
   let payload = body;
   if (body && !(body instanceof FormData)) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
   const url = path.startsWith('https://') ? path : API + path;
   for (let attempt = 1; ; attempt++) {
     const r = await fetch(url, { method, headers, body: payload });
-    if (ok404 && r.status === 404) return null;
     if ((r.status === 429 || r.status >= 500) && attempt < 5) { await sleep(attempt * 10000); headers.Authorization = 'JWT ' + token(); continue; }
     if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${(await r.text()).slice(0, 2000)}`);
     return raw ? Buffer.from(await r.arrayBuffer()) : r.json();
@@ -54,19 +53,9 @@ if (!up.valid) {
 }
 console.log(`Checked by Mozilla: version ${up.version}`);
 
-// 2. A new version of Vault for Zen, or Vault for Zen itself the first time.
-const existing = await call('GET', `/addons/addon/${encodeURIComponent(guid)}/`, null, { ok404: true });
-let version;
-if (existing) {
-  version = await call('POST', `/addons/addon/${encodeURIComponent(guid)}/versions/`, { upload: up.uuid });
-} else {
-  const made = await call('POST', '/addons/addon/', { version: { upload: up.uuid } });
-  version = made.latest_unlisted_version || made.current_version || made.version;
-  if (!version || !version.id) {
-    const list = await call('GET', `/addons/addon/${encodeURIComponent(guid)}/versions/?filter=all_with_unlisted`);
-    version = list.results.find((v) => v.version === up.version);
-  }
-}
+// 2. Submit it: one call makes Vault for Zen on Mozilla's side the first time, and a new version after.
+const made = await call('PUT', `/addons/addon/${encodeURIComponent(guid)}/`, { version: { upload: up.uuid } });
+const version = made.version;
 console.log(`Submitted version ${version.version} (${version.id})`);
 
 // 3. Wait for the signature, then fetch the signed file.
