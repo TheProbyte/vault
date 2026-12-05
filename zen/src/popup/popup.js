@@ -22,6 +22,8 @@ let ticker = null;
 let clipPill = null;
 let clipTick = null;
 const shapes = {};
+/** Opened by the fill key or Fill with Vault: fill straight away if exactly one login fits. */
+let quickFill = false;
 
 function openLoad() {
   browser.tabs.create({ url: browser.runtime.getURL('load/load.html') });
@@ -75,6 +77,16 @@ function showLocked(st) {
 async function showList(entering) {
   const [r, st] = await Promise.all([send('list', { tabId }), send('state')]);
   if (!r || r.locked) return showLocked(st);
+  let missed = null;
+  if (quickFill) {
+    quickFill = false;
+    const fit = r.items.filter((i) => i.fits);
+    if (fit.length === 1) {
+      const f = await send('fill', { id: fit[0].id, tabId });
+      if (f && f.ok) { window.close(); return; }
+      missed = f;
+    }
+  }
   model = r;
   query = '';
   sel = 0;
@@ -98,6 +110,7 @@ async function showList(entering) {
   renderRows(entering);
   searchInput.focus();
   if (st.clipAt && st.clipAt > Date.now()) showClip(st.clipAt);
+  if (missed) note((WHY[missed.why] || (() => "Couldn't fill it"))(missed));
 }
 
 async function lockNow() {
@@ -147,7 +160,7 @@ function renderRows(entering) {
 function row(it, canFill) {
   const kids = [tile(it.tile), h('div', { class: 'words' }, h('div', { class: 'name', text: it.name || 'No name' }), it.sub ? h('div', { class: 'sub', text: it.sub }) : null)];
   if (it.favorite) { const s = star(); s.setAttribute('class', 'fav'); kids.push(s); }
-  if (it.fits && canFill) kids.push(h('button', { class: 'lens main fill', title: 'Fill this login', onclick: (e) => { e.stopPropagation(); fill(it.id); } }, glyph('fill'), 'Fill'));
+  if (it.fits && canFill) kids.push(h('button', { class: 'lens main fill', title: 'Fill this login' + (fillKey ? ' (' + fillKey + ')' : ''), onclick: (e) => { e.stopPropagation(); fill(it.id); } }, glyph('fill'), 'Fill'));
   const r = h('div', { class: 'row', role: 'button', tabindex: '-1' }, ...kids);
   r.addEventListener('click', () => openItem(it.id));
   const at = shown.length;
@@ -429,7 +442,11 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+let fillKey = '';
+
 async function start() {
+  try { fillKey = ((await browser.commands.getAll()).find((c) => c.name === 'fill') || {}).shortcut || ''; } catch (e) { fillKey = ''; }
+  quickFill = (await send('takeQuick')).quick;
   try {
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
     tabId = tab ? tab.id : null;

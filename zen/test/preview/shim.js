@@ -28,6 +28,12 @@ globalThis.browser = {
     getCurrent: async () => null,
     remove: async () => {},
   },
-  scripting: { executeScript: async () => [{ result: { ok: true, filled: ['username', 'password'] } }] },
+  scripting: { executeScript: async () => { globalThis.__preview.filled++; return [{ result: { ok: true, filled: ['username', 'password'] } }]; } },
+  action: { openPopup: async () => {}, setBadgeText: (o) => { globalThis.__preview.badge = o.text; }, setBadgeBackgroundColor() {} },
+  commands: { onCommand: { addListener: (f) => commandListeners.push(f) }, getAll: async () => [{ name: 'fill', shortcut: 'Alt+Shift+L' }] },
+  menus: { removeAll: async () => {}, create() {}, onClicked: { addListener() {} } },
 };
-globalThis.__preview = { pageUrl };
+const commandListeners = [];
+globalThis.__preview = { pageUrl, filled: 0, badge: '', closed: false, command: (name) => commandListeners.forEach((f) => f(name)) };
+// The popup closes itself after filling; here that's only noted.
+window.close = () => { globalThis.__preview.closed = true; };

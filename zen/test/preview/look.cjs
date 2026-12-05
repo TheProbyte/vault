@@ -69,6 +69,24 @@ const FORMS = {
   p = await open('?view=load&empty', 1000, 700);
   await shot(p, '15-load');
 
+  // The fill key: locked first, so it asks; once unlocked, the one login for the page is filled and its
+  // 2FA code copied, and the popup closes.
+  p = await open('?quick');
+  await shot(p, '16-key-locked');
+  await p.fill('input.secret', PW); await p.click('button.lens.main');
+  await p.waitForFunction(() => __preview.closed, null, { timeout: 20000 }).catch(() => {});
+  const q = await p.evaluate(async () => ({ closed: __preview.closed, filled: __preview.filled, badge: __preview.badge, clip: await navigator.clipboard.readText() }));
+  const codeOk = /^\d{6}$/.test(q.clip);
+  console.log((q.closed && q.filled === 1 && q.badge === '2FA' && codeOk ? 'ok   ' : 'FAIL ') + 'fill key: unlock, fill, copy the 2FA code ' + JSON.stringify({ ...q, clip: codeOk ? '6 digits' : q.clip }));
+  if (!(q.closed && q.filled === 1 && q.badge === '2FA' && codeOk)) errors.push('fill key');
+  // Two logins could fit (none here does twice), or none: the list shows, nothing is filled.
+  p = await open('?quick&page=https://example.org/');
+  await p.fill('input.secret', PW); await p.click('button.lens.main'); await p.waitForSelector('.row', { timeout: 20000 }); await p.waitForTimeout(500);
+  const none = await p.evaluate(() => ({ closed: __preview.closed, filled: __preview.filled }));
+  console.log((!none.closed && none.filled === 0 ? 'ok   ' : 'FAIL ') + 'fill key on a site with nothing saved: shows the list');
+  if (none.closed || none.filled) errors.push('fill key, nothing saved');
+  await shot(p, '17-key-nothing');
+
   // The fill, on sample pages: [what it filled] must read as expected.
   const src = fs.readFileSync(path.join(__dirname, '../../src/lib/fill.js'), 'utf8').replace('export function', 'function');
   p = await b.newPage();

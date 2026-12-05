@@ -10,6 +10,7 @@ import * as domains from './lib/domains.js';
 import { tileFor, readLogoIndex } from './lib/tiles.js';
 import { subline, site } from './lib/items.js';
 import { fillPage } from './lib/fill.js';
+import * as totp from './lib/totp.js';
 
 /** Away from the computer this long (or it locks), and it locks too. */
 const IDLE_SEC = 10 * 60;
@@ -67,6 +68,7 @@ async function clearClip() {
   if (!s.clipAt) return;
   await browser.storage.session.remove('clipAt');
   browser.alarms.clear('clip');
+  browser.action.setBadgeText({ text: '' });
   // This may also clear something copied after it; that's the trade, as on the phone.
   try { await navigator.clipboard.writeText(''); } catch (e) {
     try {
@@ -205,6 +207,20 @@ async function item({ id }) {
   return { item: copy, tile: tileFor(i, await logos()) };
 }
 
+/**
+ * After a fill, the login's 2FA code goes on the clipboard, ready for the next page (cleared after
+ * 60 s, like anything copied). The toolbar button says 2FA while it's there.
+ */
+async function copyCode(login) {
+  const t = totp.parse(login.totp);
+  if (!t) return false;
+  try { await navigator.clipboard.writeText(await totp.code(t)); } catch (e) { return false; }
+  await copied();
+  browser.action.setBadgeBackgroundColor({ color: '#3E9E94' });
+  browser.action.setBadgeText({ text: '2FA' });
+  return true;
+}
+
 async function fill({ id, tabId }) {
   const d = await items();
   if (!d) return { locked: true };
@@ -223,7 +239,8 @@ async function fill({ id, tabId }) {
     const [r] = await browser.scripting.executeScript({
       target: { tabId, frameIds: [0] }, func: fillPage, args: [page.origin, i.login.username || '', i.login.password || ''],
     });
-    return r && r.result ? (r.result.ok ? r.result : { ok: false, why: r.result.why || 'nofields' }) : { ok: false, why: 'nofields' };
+    if (!(r && r.result && r.result.ok)) return { ok: false, why: (r && r.result && r.result.why) || 'nofields' };
+    return { ...r.result, code: await copyCode(i.login) };
   } catch (e) {
     return { ok: false, why: 'noaccess' };
   }
@@ -249,7 +266,26 @@ async function openSite({ url }) {
   return { ok: true };
 }
 
-const handlers = { state, load, unlock, lock: async () => { await lock(); return { ok: true }; }, list, item, fill, copied,
+// ---- One key, or a right click: fill this page ----
+// The popup opens straight away (it can only be opened right as the key is pressed) and fills on its
+// own when exactly one login fits the page; otherwise it shows them, or asks to unlock first.
+
+let quickAt = 0;
+function quick() {
+  quickAt = Date.now();
+  browser.action.openPopup().catch(() => {});
+}
+browser.commands.onCommand.addListener((name) => { if (name === 'fill') quick(); });
+browser.menus.onClicked.addListener((info) => { if (info.menuItemId === 'fill') quick(); });
+browser.menus.removeAll().then(() => browser.menus.create({ id: 'fill', title: 'Fill with Vault', contexts: ['editable', 'password'] }));
+
+async function takeQuick() {
+  const q = Date.now() - quickAt < 10000;
+  quickAt = 0;
+  return { quick: q };
+}
+
+const handlers = { state, load, unlock, takeQuick, lock: async () => { await lock(); return { ok: true }; }, list, item, fill, copied,
   clearClip: async () => { await clearClip(); return { ok: true }; }, logoShapes, openSite };
 
 browser.runtime.onMessage.addListener((msg, sender) => {
