@@ -6,16 +6,18 @@
 // that build or later is the same add-on, so it's fetched (or waited for) rather than sent again.
 // Mozilla usually signs in minutes but sometimes takes longer: then this says so and ends without a
 // file, and a later build fetches it.
+// FETCH_ONLY=1: never sends anything; only fetches the signed file if Mozilla has finished (no zip needed).
 import fs from 'fs';
 import crypto from 'crypto';
 
 const API = 'https://addons.mozilla.org/api/v5';
 const [zipPath] = process.argv.slice(2);
 const sameSince = parseInt(process.env.SAME_SINCE || '0', 10) || Infinity;
+const fetchOnly = process.env.FETCH_ONLY === '1';
 // Spaces or a line break picked up when pasting the secrets into GitHub are left out.
 const issuer = (process.env.AMO_JWT_ISSUER || '').trim();
 const secret = (process.env.AMO_JWT_SECRET || '').trim();
-if (!zipPath || !issuer || !secret) { console.error('usage: AMO_JWT_ISSUER=… AMO_JWT_SECRET=… SAME_SINCE=<run> node amo.mjs in.zip'); process.exit(2); }
+if ((!zipPath && !fetchOnly) || !issuer || !secret) { console.error('usage: AMO_JWT_ISSUER=… AMO_JWT_SECRET=… SAME_SINCE=<run> node amo.mjs in.zip'); process.exit(2); }
 // Mozilla's keys look like user:12345678:123 and 64 letters and digits. Says only whether they do.
 if (!/^user:\d+:\d+$/.test(issuer)) console.log('::warning::AMO_JWT_ISSUER doesn\'t look like a JWT issuer (user:12345678:123).');
 if (!/^[0-9a-f]{64}$/i.test(secret)) console.log('::warning::AMO_JWT_SECRET doesn\'t look like a JWT secret (64 letters and digits). Copy it again from addons.mozilla.org › API keys.');
@@ -79,7 +81,11 @@ async function already() {
 }
 
 let version = await already();
-let minutes = 10;
+let minutes = fetchOnly ? 0 : 10;
+if (!version && fetchOnly) {
+  console.log('Mozilla has no version of Vault for Zen as it is now.');
+  process.exit(0);
+}
 if (version) {
   console.log(`Mozilla already has this add-on as version ${version.version} (${version.file && version.file.status})`);
 } else {

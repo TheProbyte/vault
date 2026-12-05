@@ -1,0 +1,55 @@
+name: Vault for Zen, signed later
+
+# Mozilla sometimes takes hours to sign Vault for Zen (a person may look at it). The build doesn't wait
+# that long; this looks every 3 hours and, once the signed file is ready, adds it and the update file to
+# the newest release, so installed copies update. It never sends anything to Mozilla and never makes a
+# phone build.
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  fetch:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          path: src
+
+      - name: Fetch it, if Mozilla has signed it
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -n "$AMO_JWT_ISSUER" ] && [ -n "$AMO_JWT_SECRET" ] || { echo "No Mozilla keys."; exit 0; }
+          TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[].name' | grep -q '^vault-zen-.*\.xpi$'; then
+            echo "$TAG already has Vault for Zen."
+            exit 0
+          fi
+          # The first build with the add-on as it is in the newest release.
+          ZEN="zen/src zen/argon2 zen/build.sh zen/tools/manifest.mjs app/src/main/assets/psl.txt app/src/main/assets/fonts app/src/main/assets/logos"
+          SAME_SINCE=${TAG#build-}
+          for t in $(git -C src tag --list 'build-*' --sort=-v:refname); do
+            [ "${t#build-}" -le "${TAG#build-}" ] || continue
+            if git -C src diff --quiet "$t" "$TAG" -- $ZEN; then SAME_SINCE=${t#build-}; else break; fi
+          done
+          SAME_SINCE=$SAME_SINCE FETCH_ONLY=1 node src/zen/tools/amo.mjs
+          XPI=$(ls vault-zen-*.xpi 2>/dev/null | head -1)
+          [ -n "$XPI" ] || exit 0
+          gh release upload "$TAG" "$XPI" --repo "$GITHUB_REPOSITORY" --clobber
+          node src/zen/tools/updates.mjs "$XPI" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$XPI" > vault-zen-updates.json
+          cat vault-zen-updates.json
+          gh release upload "$TAG" vault-zen-updates.json --repo "$GITHUB_REPOSITORY" --clobber
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .body > notes.md
+          printf '\nOn your computer: download **%s**, then in Zen open about:addons, the gear, Install Add-on From File. It updates itself after that.\n' "$XPI" >> notes.md
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F body=@notes.md > /dev/null
