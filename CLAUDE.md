@@ -78,16 +78,18 @@ and shows from it. Editing from Zen is not built yet.
 - Plain JavaScript modules, no packages, no bundler. `zen/build.sh` copies `zen/src`, compiles Argon2 and takes
   the fonts, logos and suffix list from `app/src/main/assets`, so both sides read sites and draw tiles the same way.
 - No network, same as the app: no host permissions, and the pages' CSP allows only the extension's own files
-  (`connect-src 'self'`). Permissions: storage, activeTab, scripting, clipboardWrite, idle, alarms. Nothing else
-  without asking.
+  (`connect-src 'self'`). Permissions: storage, activeTab, scripting, clipboardWrite, idle, alarms, menus. Nothing
+  else without asking.
 - Argon2id is the reference C at a fixed release (`zen/argon2/SOURCE.txt`), compiled to WebAssembly with no
   imports; AES-GCM is WebCrypto. The file is read as `VaultFile.kt` writes it; no other format.
 - The vault key lives only in `storage.session` (memory; gone when Zen closes). It locks after 10 minutes away or
   when the computer locks (`idle`), and after an hour unused; `expired()` runs before anything is shown or filled.
-  Copied secrets are cleared after 60 s.
+  Copied secrets are cleared after 60 s; after a fill, the login's 2FA code is copied (the button says 2FA).
 - `background.js` answers only Vault's own pages. The list carries no secrets; an item's secrets are sent only when
   it's opened. Passkeys stay on the phone.
-- Filling: only after the person picks a login, only in the tab Vault was opened on (activeTab), only its top
+- Filling: only after the person picks a login, or presses the fill key (Alt+Shift+L) or Fill with Vault on a right
+  click when exactly one login fits (the popup opens and fills, `quick`/`takeQuick`); never by itself when a page
+  loads, and no access to any site until then. Only in the tab Vault was opened on (activeTab), only its top
   frame, only when the saved site matches by registrable domain (`domains.js`, Domains.kt's rules), never an http
   page for an https login, never a new-password field; `fillPage` checks the page's origin again before typing.
 - The phone's code is the reference. `ZenFixtureTest` writes a vault and what Kotlin says about it (2FA codes,
