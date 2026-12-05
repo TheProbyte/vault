@@ -234,7 +234,8 @@ jobs:
           LAST=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '[.[] | select(any(.assets[]; .name | test("^vault-zen-.*\\.xpi$")))][0].tag_name // ""')
           echo "last=$LAST" >> "$GITHUB_OUTPUT"
-          if [ -n "$LAST" ] && git -C src diff --quiet "$LAST" HEAD -- zen/src zen/argon2 zen/build.sh zen/tools/manifest.mjs app/src/main/assets/psl.txt app/src/main/assets/fonts app/src/main/assets/logos; then
+          ZEN="zen/src zen/argon2 zen/build.sh zen/tools/manifest.mjs app/src/main/assets/psl.txt app/src/main/assets/fonts app/src/main/assets/logos"
+          if [ -n "$LAST" ] && git -C src diff --quiet "$LAST" HEAD -- $ZEN; then
             echo "Vault for Zen hasn't changed since $LAST."
             exit 0
           fi
@@ -242,9 +243,17 @@ jobs:
             echo "::warning::Vault for Zen isn't signed yet: add AMO_JWT_ISSUER and AMO_JWT_SECRET (addons.mozilla.org API keys) under Settings → Secrets and variables → Actions."
             exit 0
           fi
-          node src/zen/tools/amo.mjs vault-zen.zip "vault-zen-0.1.$N.xpi"
-          gh release upload "build-$N" "vault-zen-0.1.$N.xpi" --repo "$GITHUB_REPOSITORY"
-          echo "signed=1" >> "$GITHUB_OUTPUT"
+          # The first build with the add-on as it is now: a version Mozilla has from then on is this one.
+          SAME_SINCE=$N
+          for t in $(git -C src tag --list 'build-*' --sort=-v:refname); do
+            if git -C src diff --quiet "$t" HEAD -- $ZEN; then SAME_SINCE=${t#build-}; else break; fi
+          done
+          SAME_SINCE=$SAME_SINCE node src/zen/tools/amo.mjs vault-zen.zip
+          XPI=$(ls vault-zen-*.xpi 2>/dev/null | head -1)
+          if [ -n "$XPI" ]; then
+            gh release upload "build-$N" "$XPI" --repo "$GITHUB_REPOSITORY" --clobber
+            echo "signed=1" >> "$GITHUB_OUTPUT"
+          fi
 
       # Always, so the newest release has it: installed copies ask releases/latest for it.
       - name: Add the update file

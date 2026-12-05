@@ -97,7 +97,9 @@ and shows from it. Editing from Zen is not built yet.
   A change to the file format, Domains.kt, Search.kt, Totp.kt or initials changes both sides.
 - CI builds `vault-zen.zip`. On the default branch, when what goes into it changed, Mozilla signs it as an
   unlisted add-on (job `zen`, `zen/tools/amo.mjs`, secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`), and it's
-  attached to build-N with `vault-zen-updates.json`, which installed copies check (`update_url`).
+  attached to build-N with `vault-zen-updates.json`, which installed copies check (`update_url`). Mozilla is
+  sometimes slow to sign: the job then warns instead of failing, and a later build fetches that same version
+  (`SAME_SINCE`) rather than sending it again.
 - To look at its pages without Zen: `zen/test/preview/` (a stand-in for the browser's APIs over the test vault;
   `look.cjs` takes screenshots with Playwright and tries the fill on sample forms).
 
