@@ -31,10 +31,6 @@ jobs:
         run: |
           [ -n "$AMO_JWT_ISSUER" ] && [ -n "$AMO_JWT_SECRET" ] || { echo "No Mozilla keys."; exit 0; }
           TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[].name' | grep -q '^vault-zen-.*\.xpi$'; then
-            echo "$TAG already has Vault for Zen."
-            exit 0
-          fi
           # The first build with the add-on as it is in the newest release.
           ZEN="zen/src zen/argon2 zen/build.sh zen/tools/manifest.mjs app/src/main/assets/psl.txt app/src/main/assets/fonts app/src/main/assets/logos"
           SAME_SINCE=${TAG#build-}
@@ -42,14 +38,22 @@ jobs:
             [ "${t#build-}" -le "${TAG#build-}" ] || continue
             if git -C src diff --quiet "$t" "$TAG" -- $ZEN; then SAME_SINCE=${t#build-}; else break; fi
           done
+          # It may carry an older signed copy (vault-zen-0.1.K.xpi, made by build-K); that one doesn't count.
+          HAVE=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '[.assets[].name | select(test("^vault-zen-.*\\.xpi$"))][0] // ""')
+          K=$(echo "$HAVE" | sed -nE 's/^vault-zen-[0-9]+\.[0-9]+\.([0-9]+)\.xpi$/\1/p')
+          if [ -n "$K" ] && [ "$K" -ge "$SAME_SINCE" ]; then
+            echo "$TAG already has Vault for Zen as it is now ($HAVE)."
+            exit 0
+          fi
           SAME_SINCE=$SAME_SINCE FETCH_ONLY=1 node src/zen/tools/amo.mjs
           XPI=$(ls vault-zen-*.xpi 2>/dev/null | head -1)
           [ -n "$XPI" ] || exit 0
+          [ -n "$HAVE" ] && [ "$HAVE" != "$XPI" ] && gh release delete-asset "$TAG" "$HAVE" --repo "$GITHUB_REPOSITORY" --yes
           gh release upload "$TAG" "$XPI" --repo "$GITHUB_REPOSITORY" --clobber
           node src/zen/tools/updates.mjs "$XPI" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$XPI" > vault-zen-updates.json
           cat vault-zen-updates.json
           gh release upload "$TAG" vault-zen-updates.json --repo "$GITHUB_REPOSITORY" --clobber
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .body > notes.md
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .body | grep -v '^On your computer: ' > notes.md || true
           printf '\nOn your computer: download **%s**, then in Zen open about:addons, the gear, Install Add-on From File. It updates itself after that.\n' "$XPI" >> notes.md
           ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F body=@notes.md > /dev/null

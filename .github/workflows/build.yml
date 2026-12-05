@@ -230,13 +230,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           N: ${{ github.run_number }}
         run: |
-          # The newest build that already has a signed copy, if any.
-          LAST=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq '[.[] | select(any(.assets[]; .name | test("^vault-zen-.*\\.xpi$")))][0].tag_name // ""')
-          echo "last=$LAST" >> "$GITHUB_OUTPUT"
+          # The newest signed copy (vault-zen-0.1.K.xpi, made by build-K) and the newest release carrying it.
+          read -r LASTTAG LASTXPI <<< "$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '[.[] | {t: .tag_name, x: ([.assets[].name | select(test("^vault-zen-.*\\.xpi$"))][0])} | select(.x != null)][0] // {} | "\(.t // "") \(.x // "")"')"
+          LAST=""
+          [ -n "$LASTXPI" ] && LAST="build-$(echo "$LASTXPI" | sed -E 's/^vault-zen-[0-9]+\.[0-9]+\.([0-9]+)\.xpi$/\1/')"
+          echo "last=$LASTTAG" >> "$GITHUB_OUTPUT"
           ZEN="zen/src zen/argon2 zen/build.sh zen/tools/manifest.mjs app/src/main/assets/psl.txt app/src/main/assets/fonts app/src/main/assets/logos"
           if [ -n "$LAST" ] && git -C src diff --quiet "$LAST" HEAD -- $ZEN; then
-            echo "Vault for Zen hasn't changed since $LAST."
+            echo "Vault for Zen hasn't changed since $LAST ($LASTXPI)."
             exit 0
           fi
           if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
@@ -276,7 +278,7 @@ jobs:
           cat vault-zen-updates.json
           gh release upload "build-$N" vault-zen-updates.json --repo "$GITHUB_REPOSITORY" --clobber
           if [ -n "$TAG" ]; then
-            gh api "repos/$GITHUB_REPOSITORY/releases/tags/build-$N" --jq .body > notes.md
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/build-$N" --jq .body | grep -v '^On your computer: ' > notes.md || true
             printf '\nOn your computer: download **%s**, then in Zen open about:addons, the gear, Install Add-on From File. It updates itself after that.\n' "$XPI" >> notes.md
             ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/build-$N" --jq .id)
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F body=@notes.md > /dev/null
