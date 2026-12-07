@@ -71,12 +71,12 @@ class VaultAutofillService : AutofillService() {
             r.addDataset(dataset(this, "Use a strong new password", "Vault will offer to save it", form.passwords,
                 FillActivity.intent(this, FillActivity.MODE_GENERATE, form, null), inline.next("Strong password", "New")))
         }
-        // Always a way to find any login by hand (or just unlock, when sites are hidden).
+        // Always a way to find any login by hand, or to unlock first when nothing is known while locked.
+        // A plain chip, never pinned: the keyboard squeezes a pinned one into its mic's spot, as a dot.
         val anyIds = (loginIds + form.otps).distinct()
-        val hidden = !Session.unlocked && VaultApp.prefs(this).hideSitesWhenLocked
-        val title = if (hidden) "Unlock Vault" else "Search Vault"
+        val title = if (!Session.unlocked && count == 0) "Unlock Vault" else "Search Vault"
         r.addDataset(dataset(this, title, if (count == 0) "Pick a login to fill" else "Something else",
-            anyIds, FillActivity.intent(this, FillActivity.MODE_PICK, form, null), inline.next(title, null, pinned = true)))
+            anyIds, FillActivity.intent(this, FillActivity.MODE_PICK, form, null), inline.next(title, null)))
 
         if (form.passwords.isNotEmpty()) {
             val save = SaveInfo.Builder(
@@ -343,7 +343,7 @@ class Inline(private val ctx: Context, request: FillRequest) {
     private val max = request.inlineSuggestionsRequest?.maxSuggestionCount ?: 0
     private var used = 0
 
-    fun next(title: String, sub: String?, pinned: Boolean = false): android.service.autofill.InlinePresentation? {
+    fun next(title: String, sub: String?): android.service.autofill.InlinePresentation? {
         if (specs.isEmpty() || used >= max) return null
         val spec = specs[minOf(used, specs.size - 1)]
         if (!androidx.autofill.inline.UiVersions.getVersions(spec.style).contains(androidx.autofill.inline.UiVersions.INLINE_UI_VERSION_1)) return null
@@ -354,6 +354,6 @@ class Inline(private val ctx: Context, request: FillRequest) {
             .setStartIcon(android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.ic_fill))
             .setContentDescription(listOfNotNull(title, sub).joinToString(", "))
         if (sub != null) b.setSubtitle(sub)
-        return android.service.autofill.InlinePresentation(b.build().slice, spec, pinned)
+        return android.service.autofill.InlinePresentation(b.build().slice, spec, false)
     }
 }
