@@ -98,7 +98,7 @@ html, body { width: 380px; height: 590px; overflow: hidden; }
   transition: opacity .2s, transform .3s var(--spring); cursor: pointer; z-index: 5; }
 .clip.in { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 .clip .ring { width: 24px; height: 24px; }
-.clip.warn { color: var(--orange); padding-left: 14px; }
+.clip.warn { color: var(--orange); padding-left: 14px; white-space: normal; width: max-content; max-width: 320px; text-align: center; line-height: 1.35; }
 
 /* Entrances: rows rise into place one after another. */
 .rise { animation: rise .42s var(--spring) both; }

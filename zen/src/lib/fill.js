@@ -35,7 +35,7 @@ export function fillPage(expectedOrigin, username, password) {
   // The current password, never a new one or its confirmation (a sign-up page gets nothing).
   const pw = passwords.find((el) => (el.autocomplete || '').includes('current-password'))
     || passwords.find((el) => !(el.autocomplete || '').includes('new-password'));
-  if (passwords.length && !pw) return { ok: false, why: 'nofields' };
+  if (passwords.length && !pw) return { ok: false, why: 'newpassword' };
   let userField = null;
   const before = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
   if (pw) {
@@ -51,5 +51,9 @@ export function fillPage(expectedOrigin, username, password) {
   }
   if (userField && username) { set(userField, username); filled.push('username'); }
   if (pw && password) { set(pw, password); filled.push('password'); }
-  return { ok: filled.length > 0, filled };
+  if (filled.length) return { ok: true, filled };
+  // Nothing typed: say why, so it isn't taken for the page's fault when the login is missing something.
+  if (!pw && userField) return { ok: false, why: 'nouser' };
+  if (pw && !password) return { ok: false, why: userField && !username ? 'empty' : 'nopassword' };
+  return { ok: false, why: 'nofields' };
 }

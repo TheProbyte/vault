@@ -19,6 +19,7 @@ const FORMS = {
   signup: ['<form><input name=username autocomplete=username><input type=password autocomplete=new-password name=np><input type=password autocomplete=new-password name=np2></form>', 'username= np= np2='],
   change: ['<form><input name=user><input type=password autocomplete=new-password name=np><input type=password name=cur autocomplete=current-password></form>', 'user=sam np= cur=pw123'],
   step1: ['<form><input name=search placeholder=Search><input name=identifier type=email autocomplete=username></form>', 'search= identifier=sam'],
+  step2: ['<form><input type=password name=p autocomplete=current-password></form>', 'p=pw123'],
   twoforms: ['<form><input name=q placeholder="Search site"></form><form><input name=phone_or_email><input type=password name=pass></form>', 'q= phone_or_email=sam pass=pw123'],
 };
 
@@ -101,6 +102,15 @@ const FORMS = {
   }
   const moved = await p.evaluate(([s]) => { const f = eval('(' + s + ')'); return f('https://other.test', 'sam', 'pw').why; }, [src]);
   console.log((moved === 'moved' ? 'ok   ' : 'FAIL ') + 'fill refuses a page that moved on');
+  // When nothing is typed, the reason names what's missing: [page, username, password, why].
+  const WHYS = [['step1', '', 'pw', 'nouser'], ['step2', 'sam', '', 'nopassword'], ['simple', '', '', 'empty'],
+    ['signup', 'sam', 'pw', 'newpassword'], ['twoforms', '', '', 'empty']];
+  for (const [name, u, pw, want] of WHYS) {
+    await p.goto('https://site.test/' + name);
+    const got = await p.evaluate(([s, u, pw]) => { const f = eval('(' + s + ')'); return f('https://site.test', u, pw).why; }, [src, u, pw]);
+    if (got !== want) bad++;
+    console.log((got === want ? 'ok   ' : 'FAIL ') + 'nothing filled on ' + name + ' says ' + want + (got === want ? '' : ' (got ' + got + ')'));
+  }
   console.log(errors.join('\n') || 'no page errors');
   console.log('Pictures in ' + OUT);
   await b.close();

@@ -191,6 +191,10 @@ const WHY = {
   notsite: () => 'Vault fills websites only',
   noaccess: () => 'Open Vault from the toolbar on this page to fill it',
   nofields: () => "Couldn't find where to type here. Copy it instead.",
+  nouser: () => 'No email or username is saved for this login. Add one on your phone.',
+  nopassword: () => 'No password is saved for this login. Add one on your phone.',
+  empty: () => 'Nothing to type is saved for this login yet.',
+  newpassword: () => "This page makes a new password, so Vault won't fill it.",
   moved: () => 'The page changed. Try again.',
   none: () => 'Nothing to fill',
 };
