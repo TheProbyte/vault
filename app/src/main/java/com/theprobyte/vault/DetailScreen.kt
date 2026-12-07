@@ -882,8 +882,9 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
     }
 
     /**
-     * Dots until you hold it (they ripple while you do, then the secret decodes itself); tap copies.
-     * It folds back into dots after 10 seconds.
+     * Dots until you hold it (they ripple while you do, then the secret decodes itself); tap copies;
+     * tap twice and it's shown big, to type on something else ([BigTypeScreen]). It folds back into
+     * dots after 10 seconds.
      */
     @SuppressLint("ClickableViewAccessibility")
     private fun secretField(caption: String, value: String, display: (String) -> String = { it }): View {
@@ -899,15 +900,31 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
             t.removeCallbacks(hide)
             t.postDelayed(hide, 10_000)
         }
+        val vc = android.view.ViewConfiguration.get(context)
+        var tappedAt = 0L
+        var tapX = 0f
+        var tapY = 0f
+        var twice = false
         p.setOnTouchListener { v, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    val near = Math.hypot((e.x - tapX).toDouble(), (e.y - tapY).toDouble()) < vc.scaledDoubleTapSlop
+                    twice = tappedAt > 0L && e.eventTime - tappedAt <= android.view.ViewConfiguration.getDoubleTapTimeout() && near
+                    tappedAt = 0L
+                    if (twice) {
+                        // The first tap copied it; you meant to look, so that copy is taken back.
+                        Clip.wipe(context)
+                        (cap.tag as? Runnable)?.let { cap.removeCallbacks(it); it.run() }
+                        showBig(caption, value, t)
+                        return@setOnTouchListener true
+                    }
                     revealed = false
                     v.isPressed = true
                     if (!t.shown) t.ripple(true)
                     v.postDelayed(reveal, 420)
                 }
                 MotionEvent.ACTION_UP -> {
+                    if (twice) { twice = false; return@setOnTouchListener true }
                     v.removeCallbacks(reveal)
                     v.isPressed = false
                     t.ripple(false)
@@ -916,6 +933,9 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
                         Clip.copy(context, caption, value)
                         copiedHere(p, cap, label, true)
                         used()
+                        tappedAt = e.eventTime
+                        tapX = e.x
+                        tapY = e.y
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
@@ -927,6 +947,29 @@ class DetailScreen(host: MainActivity, private val id: String, private val from:
             true
         }
         return p
+    }
+
+    /** [value] shown big over this page, its characters flying out of [t] (where it sits on this page). */
+    private fun showBig(caption: String, value: String, t: SecretText?) {
+        Session.checkExpiry(context)
+        if (!Session.unlocked || value.isEmpty() || host.top() !== this) return
+        val it = item() ?: return
+        Buzz.buzz(this, Buzz.Kind.LONG)
+        host.push(BigTypeScreen(host, it.name.ifEmpty { "Untitled" }, caption, value, t?.takeIf { v -> v.isAttachedToWindow }?.from(value)))
+    }
+
+    /** For the screenshots: the password shown big. */
+    fun demoBig() {
+        val l = item()?.login ?: return
+        fun find(g: android.view.ViewGroup): SecretText? {
+            for (i in 0 until g.childCount) {
+                val c = g.getChildAt(i)
+                if (c is SecretText) return c
+                if (c is android.view.ViewGroup) find(c)?.let { return it }
+            }
+            return null
+        }
+        showBig("Password", l.password, find(col))
     }
 
     /** The 2FA code: big monospace digits, and the dial draining beside them. Tap to copy. */
@@ -970,6 +1013,21 @@ class SecretText(ctx: Context, private val value: String, private val dots: Int)
     private val n = value.length
     private val step = minOf(0.024f, 0.28f / n.coerceAtLeast(1))
     private val hideStep = minOf(0.012f, 0.12f / n.coerceAtLeast(1))
+
+    /** Where the characters of [raw] sit right now (it may be shown with spaces added), for the big view to fly them out of. */
+    fun from(raw: String): BigType.From {
+        val at = IntArray(2)
+        getLocationInWindow(at)
+        val cw = paint.measureText("M")
+        val xs = FloatArray(raw.length)
+        var j = 0
+        for (i in raw.indices) {
+            while (j < value.length - 1 && value[j] != raw[i]) j++
+            xs[i] = at[0] + j.coerceAtMost(maxOf(0, value.length - 1)) * cw
+            j++
+        }
+        return BigType.From(xs, at[1] + height / 2f + paint.textSize * 0.34f, paint.textSize)
+    }
 
     fun show(on: Boolean) {
         if (on == shown) return

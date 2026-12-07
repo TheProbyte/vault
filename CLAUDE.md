@@ -127,6 +127,7 @@ and shows from it. Editing from Zen is not built yet.
 | `AutoBackup.kt`, `AppIcons.kt`, `AppMarks.kt` | Backups to a picked folder (and `Backups.saveCopy`); what a tile shows (`AppIcons.forItem`; `prepare` gets every tile ready in the background at unlock, and while it runs a tile shows only what's known, never looking up on the main thread); an app icon as one plain mark (its themed layer, or Bloom's glyph), made in the background, forgotten on lock |
 | `HealthScreen.kt`, `FoldersScreen.kt`, `UnlockScreen.kt` | Password health; folders (`FolderStack`: first 3 tiles fanned); the locked dial |
 | `WebAuthn.kt`, `PasskeyService.kt` | Passkeys: keys, signatures, the Credential Manager provider |
+| `BigType.kt` | A secret shown big to type on something else (tap a secret on the item page twice): its characters fly out of the field into groups of 4, letters cream, numbers mustard, symbols orange (Bloom's own, always), a group lit at a time; the screen stays on |
 | `QrRead.kt`, `DemoData.kt` | 2FA from a QR screenshot; the demo vault's made-up items |
 | `Logos.kt`, `PictureSheet.kt` | Built-in logos (SVG path reader, matching), your own pictures; the editor's picture picker |
 | `BadgeSheet.kt`, `ShowSheet.kt` | Making an icon (`Badge` in Model.kt, drawn by `BadgeDrawable` in Tile.kt); the list's Show sheet (kinds, Favorites, folders) |
