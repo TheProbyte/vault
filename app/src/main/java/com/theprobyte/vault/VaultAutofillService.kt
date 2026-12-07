@@ -120,6 +120,9 @@ class VaultAutofillService : AutofillService() {
         private var code = 0
         fun nextCode(): Int = synchronized(this) { ++code }
 
+        /** Whatever is already in a field: Vault's offers show over it. */
+        private val ANYTHING = java.util.regex.Pattern.compile(".*", java.util.regex.Pattern.DOTALL)
+
         @Suppress("DEPRECATION")
         fun dataset(ctx: Context, title: String, sub: String, ids: List<AutofillId>, auth: Intent,
                     inline: android.service.autofill.InlinePresentation? = null): Dataset {
@@ -130,8 +133,12 @@ class VaultAutofillService : AutofillService() {
             if (inline != null) pb.setInlinePresentation(inline)
             val pres = pb.build()
             val b = Dataset.Builder(pres)
-            // No values here: they arrive from FillActivity after unlocking.
-            for (id in ids) b.setValue(id, null)
+            // No values here: they arrive from FillActivity after unlocking, and replace whatever is in
+            // the fields. Each field matches any words already in it, so a remembered username doesn't
+            // hide Vault: without a filter of its own, Android hides an offer that has no value yet as
+            // soon as a field has anything in it.
+            val any = android.service.autofill.Field.Builder().setFilter(ANYTHING).build()
+            for (id in ids) b.setField(id, any)
             val pi = PendingIntent.getActivity(ctx, nextCode(), auth, PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_MUTABLE)
             b.setAuthentication(pi.intentSender)
             return b.build()
