@@ -9,6 +9,14 @@ object ExtraShots {
             // A login with no website, and the one found in its notes, ready to add.
             "site_hint" -> { list(); a.push(DetailScreen(a, Session.data!!.live().first { it.name == "Library" }.id)) }
             "folders" -> { list(); a.push(FoldersScreen(a)) }
+            // The password tapped twice: shown big in groups of 4, and then with the second group lit.
+            "big", "big_step" -> {
+                list()
+                val dt = DetailScreen(a, Session.data!!.live().first { it.login?.totp?.isNotEmpty() == true && it.favorite }.id)
+                a.push(dt)
+                dt.postDelayed({ dt.demoBig() }, 900)
+                if (shot == "big_step") dt.postDelayed({ (a.top() as? BigTypeScreen)?.demoStep(1) }, 1900)
+            }
             "chrome" -> { list(); a.push(ChromeSetupScreen(a)) }
             // Two rows part-way through a swipe: one just started, one far enough to copy.
             "swipe" -> { val l = list(); l.postDelayed({ l.demoSwipe() }, 700) }
