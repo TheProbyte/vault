@@ -33,6 +33,8 @@ object SettingsIndex {
         Entry(SettingsPage.AUTOFILL, "system", "System autofill", "autofill service fill apps passwords on off"),
         Entry(SettingsPage.AUTOFILL, "chrome", "Chrome", "browser chrome autofill another service"),
         Entry(SettingsPage.AUTOFILL, "hide", "Hide sites until unlocked", "privacy locked sites index dropdown"),
+        Entry(SettingsPage.AUTOFILL, "seen", "Ready while locked", "autofill locked list not showing nothing offered"),
+        Entry(SettingsPage.AUTOFILL, "asked", "Last time an app asked", "autofill last request why nothing showed chips keyboard"),
         Entry(SettingsPage.SECURITY, "lock", "Lock after leaving Vault", "lock timeout minutes screen off auto"),
         Entry(SettingsPage.SECURITY, "idle", "Lock if left untouched", "idle untouched lock minutes open"),
         Entry(SettingsPage.SECURITY, "finger", "Fingerprint unlock", "biometric fingerprint face unlock"),
@@ -283,6 +285,10 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
 
     private fun keep(key: String, v: View): View { keyed[key] = v; return v }
 
+    private fun appName(pkg: String): String = try {
+        context.packageManager.run { getApplicationLabel(getApplicationInfo(pkg, 0)).toString() }
+    } catch (e: Exception) { pkg }
+
     private fun note(text: String): View = Ui.text(context, text, 13f, Fonts.body, Retro.DIM).apply {
         setPadding((6 * d).toInt(), (8 * d).toInt(), (6 * d).toInt(), (14 * d).toInt())
     }
@@ -309,6 +315,21 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                 group(keep("hide", Ui.row(context, "Hide sites until unlocked",
                     "While locked, autofill shows only \"Unlock Vault\", so nothing about which sites you use is readable",
                     Toggle(context, prefs.hideSitesWhenLocked) { v -> prefs.hideSitesWhenLocked = v; Session.writeIndex(context) })))
+                gap()
+                // What autofill last did, so an offer that never showed up can be explained.
+                val sealed = FillStatus.sealed
+                val ready = when {
+                    prefs.hideSitesWhenLocked -> "Hidden: while locked, autofill offers only Unlock Vault"
+                    sealed == null -> "Saved each time you unlock Vault"
+                    sealed.ok -> "${sealed.count} logins, saved ${Ago.say(sealed.at)}" +
+                        (sealed.trouble?.let { ". The old key had stopped working ($it), so Vault made a new one" } ?: "")
+                    else -> "Couldn't be saved ${Ago.say(sealed.at)} (${sealed.trouble}). While locked, autofill offers Unlock Vault instead"
+                }
+                val asked = FillStatus.asked
+                val last = if (asked == null) "Nothing has asked since Vault started" else
+                    (if (asked.pkg.isEmpty()) "" else appName(asked.pkg) + ", ") + Ago.say(asked.at) + ". " + asked.what
+                group(keep("seen", Ui.row(context, "Ready while locked", ready)),
+                    keep("asked", Ui.row(context, "Last time an app asked", last)))
             }
             SettingsPage.SECURITY -> {
                 val lockOpts = listOf(0 to "Right away", 60 to "1 min", 300 to "5 min", 900 to "15 min", -1 to "Screen off only")

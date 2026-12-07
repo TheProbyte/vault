@@ -32,6 +32,7 @@ class VaultAutofillService : AutofillService() {
             callback.onSuccess(respond(request))
         } catch (e: Exception) {
             // Never throw from here: no answer is better than a crash in someone else's app.
+            FillStatus.asked = FillStatus.Asked(System.currentTimeMillis(), "", "Vault couldn't answer (${FillStatus.kind(e)}).")
             callback.onSuccess(null)
         }
     }
@@ -41,13 +42,17 @@ class VaultAutofillService : AutofillService() {
         Session.checkExpiry(this)
         val structure = request.fillContexts.lastOrNull()?.structure ?: return null
         val form = FormParser.parse(structure) { Browsers.trusted(this, it) }
-        if (form.pkg == packageName || form.isEmpty()) return null
-        if (form.pkg in NEVER_FILL) return null
+        if (form.pkg == packageName || form.pkg in NEVER_FILL) return null
+        if (form.isEmpty()) {
+            FillStatus.asked = FillStatus.Asked(System.currentTimeMillis(), form.pkg, "Vault found no sign-in fields there.")
+            return null
+        }
 
         val r = FillResponse.Builder()
         var count = 0
         // Suggestions can also show as chips on the keyboard (Gboard), when it asks for them.
         val inline = Inline(this, request)
+        val locked = !Session.unlocked
         val matches = Session.readIndex(this).filter { e -> e.uris.any { Domains.matches(it, form.webDomain, form.pkg) } }
             .sortedBy { it.name.lowercase() }
         val loginIds = form.usernames + form.passwords
@@ -74,9 +79,13 @@ class VaultAutofillService : AutofillService() {
         // Always a way to find any login by hand, or to unlock first when nothing is known while locked.
         // A plain chip, never pinned: the keyboard squeezes a pinned one into its mic's spot, as a dot.
         val anyIds = (loginIds + form.otps).distinct()
-        val title = if (!Session.unlocked && count == 0) "Unlock Vault" else "Search Vault"
+        val title = if (locked && count == 0) "Unlock Vault" else "Search Vault"
         r.addDataset(dataset(this, title, if (count == 0) "Pick a login to fill" else "Something else",
             anyIds, FillActivity.intent(this, FillActivity.MODE_PICK, form, null), inline.next(title, null)))
+        val found = if (count == 0) "nothing fit, so it offered $title" else if (count == 1) "1 login fit" else "$count logins fit"
+        val where = if (inline.shown > 0) "on the keyboard" else "in a list under the field"
+        FillStatus.asked = FillStatus.Asked(System.currentTimeMillis(), form.pkg,
+            (if (locked) "Vault was locked and ${FillStatus.read ?: "its list wasn't read"}: " else "Vault was open: ") + "$found, $where.")
 
         if (form.passwords.isNotEmpty()) {
             val save = SaveInfo.Builder(
@@ -143,6 +152,35 @@ class VaultAutofillService : AutofillService() {
             b.setAuthentication(pi.intentSender)
             return b.build()
         }
+    }
+}
+
+/**
+ * What autofill last did, for Settings › Autofill, so an offer that never showed up can be explained.
+ * Memory only: counts, times, the asking app and kinds of errors. Never a login's name, username or site.
+ */
+object FillStatus {
+    /** The sealed list autofill reads while Vault is locked, written at unlock and on every save. */
+    class Note(val ok: Boolean, val count: Int, val trouble: String?, val at: Long = System.currentTimeMillis())
+    @Volatile var sealed: Note? = null
+
+    /** How the last read of the sealed list went, in words ("its list had 143 logins"). */
+    @Volatile var read: String? = null
+
+    /** The last time an app asked for logins. */
+    class Asked(val at: Long, val pkg: String, val what: String)
+    @Volatile var asked: Asked? = null
+
+    /** An error as its kinds only ("InvalidKeyException ← KeyStoreException -26"): messages can quote data. */
+    fun kind(e: Throwable): String {
+        val parts = ArrayList<String>()
+        var t: Throwable? = e
+        while (t != null && parts.size < 4) {
+            val code = (t as? android.security.KeyStoreException)?.numericErrorCode
+            parts += t.javaClass.simpleName + (code?.let { " $it" } ?: "")
+            t = t.cause?.takeIf { it !== t }
+        }
+        return parts.joinToString(" ← ")
     }
 }
 
@@ -342,6 +380,8 @@ class Inline(private val ctx: Context, request: FillRequest) {
     private val specs = request.inlineSuggestionsRequest?.inlinePresentationSpecs.orEmpty()
     private val max = request.inlineSuggestionsRequest?.maxSuggestionCount ?: 0
     private var used = 0
+    /** How many chips went to the keyboard. */
+    val shown get() = used
 
     fun next(title: String, sub: String?): android.service.autofill.InlinePresentation? {
         if (specs.isEmpty() || used >= max) return null

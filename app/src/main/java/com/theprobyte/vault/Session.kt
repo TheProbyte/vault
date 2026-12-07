@@ -338,6 +338,7 @@ object Session {
         val d = data ?: return
         val f = indexFile(ctx)
         if (VaultApp.prefs(ctx).hideSitesWhenLocked) {
+            FillStatus.sealed = null
             disk.execute { f.delete() }
             return
         }
@@ -357,13 +358,17 @@ object Session {
             arr.put(JSONObject().put("id", i.id).put("name", i.name).put("user", l.username).put("uris", ua)
                 .put("totp", l.totp.isNotEmpty()).put("pk", pa))
         }
+        val count = arr.length()
         val plain = arr.toString().toByteArray()
         val app = ctx.applicationContext
         disk.execute {
-            try {
-                VaultFile.writeAtomic(f, Keys.sealIndex(app, plain))
+            var trouble: String? = null
+            FillStatus.sealed = try {
+                VaultFile.writeAtomic(f, Keys.sealIndex(app, plain) { trouble = FillStatus.kind(it) })
+                FillStatus.Note(true, count, trouble)
             } catch (e: Exception) {
                 f.delete()
+                FillStatus.Note(false, count, FillStatus.kind(e))
             } finally {
                 Crypto.wipe(plain)
             }
@@ -385,10 +390,17 @@ object Session {
             }
         }
         val f = indexFile(ctx)
-        if (!f.exists() || VaultApp.prefs(ctx).hideSitesWhenLocked) return emptyList()
-        return try {
-            val arr = JSONArray(String(Keys.openIndex(ctx, f.readBytes())))
-            (0 until arr.length()).map { n ->
+        if (VaultApp.prefs(ctx).hideSitesWhenLocked) { FillStatus.read = "sites are hidden until unlocked"; return emptyList() }
+        if (!f.exists()) { FillStatus.read = "no list was saved for it"; return emptyList() }
+        val arr = try {
+            JSONArray(String(Keys.openIndex(f.readBytes())))
+        } catch (e: Exception) {
+            FillStatus.read = "its list couldn't be opened (${FillStatus.kind(e)})"
+            return emptyList()
+        }
+        // One odd entry leaves out that login, not every other one.
+        val out = (0 until arr.length()).mapNotNull { n ->
+            try {
                 val o = arr.getJSONObject(n)
                 val ua = o.getJSONArray("uris")
                 val uris = (0 until ua.length()).map { k ->
@@ -401,9 +413,11 @@ object Session {
                     PasskeyMeta(p.optString("rp"), p.optString("user"), p.optString("cred"))
                 }
                 IndexEntry(o.getString("id"), o.optString("name"), o.optString("user"), uris, o.optBoolean("totp"), pks)
+            } catch (e: Exception) {
+                null
             }
-        } catch (e: Exception) {
-            emptyList()
         }
+        FillStatus.read = if (out.size == arr.length()) "its list had ${out.size} logins" else "its list had ${out.size} of ${arr.length()} logins readable"
+        return out
     }
 }
