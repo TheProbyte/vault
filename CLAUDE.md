@@ -51,7 +51,7 @@ It is Bloom's sibling (TheProbyte/kade-launcher): same look, same code habits. R
 - `allowBackup="false"`, FLAG_SECURE on every window, `IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS` on Vault's own windows,
   `IME_FLAG_NO_PERSONALIZED_LEARNING` on every text field.
 - Autofill: only real browsers (`Browsers` in VaultAutofillService.kt: preinstalled or from Play, certificate
-  remembered) may name a website; every other app is matched by package name plus a pinned signing
+  remembered; or Kite, `com.theprobyte.browser`, only while it's signed with Vault's own key, `Browsers.sibling`) may name a website; every other app is matched by package name plus a pinned signing
   certificate, and every fill goes through `FillActivity.guard`. Websites match by registrable domain
   (Public Suffix List in assets), only http(s) addresses count as sites, and only fields from the matched
   site are filled. The autofill service never decrypts the vault; FillActivity does, per fill.

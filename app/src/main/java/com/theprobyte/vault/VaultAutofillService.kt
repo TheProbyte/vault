@@ -299,9 +299,19 @@ object Browsers {
      * The trusted browsers, written the way Android's passkey helper wants them, so it hands over the
      * website a browser says it's showing only when the browser is one of these.
      */
+    /**
+     * Kite, the person's own browser: sideloaded, so never "from a trusted source", but signed with the
+     * very key Vault is signed with, so only their own builds count.
+     */
+    const val KITE = "com.theprobyte.browser"
+
+    /** A sibling is trusted only when its current certificate is one Vault itself is signed with. */
+    fun sibling(pkg: String, certs: List<String>, own: List<String>): Boolean =
+        pkg == KITE && certs.isNotEmpty() && own.isNotEmpty() && certs.first() in own
+
     fun allowlistJson(ctx: Context): String {
         val apps = org.json.JSONArray()
-        for (pkg in KNOWN) {
+        for (pkg in KNOWN + KITE) {
             if (!trusted(ctx, pkg)) continue
             val sigs = org.json.JSONArray()
             for (c in AppCerts.of(ctx, pkg)) sigs.put(org.json.JSONObject().put("build", "release")
@@ -312,6 +322,7 @@ object Browsers {
     }
 
     fun trusted(ctx: Context, pkg: String): Boolean {
+        if (pkg == KITE) return sibling(pkg, AppCerts.of(ctx, pkg), AppCerts.of(ctx, ctx.packageName))
         if (pkg !in KNOWN) return false
         if (!AppCerts.fromTrustedSource(ctx, pkg)) return false
         val certs = AppCerts.of(ctx, pkg)

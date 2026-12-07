@@ -174,6 +174,20 @@ class CoreTest {
         assertNull(Totp.parse("otpauth://hotp/x?secret=GEZDGNBV"))
     }
 
+    // ---- Kite, the person's own browser ----
+
+    @Test fun kiteIsTrustedOnlyWithVaultsOwnKey() {
+        val own = listOf("aa11", "bb22")
+        assertTrue(Browsers.sibling(Browsers.KITE, listOf("aa11"), own))
+        assertFalse(Browsers.sibling(Browsers.KITE, listOf("cc33"), own))
+        assertFalse(Browsers.sibling(Browsers.KITE, emptyList(), own))
+        assertFalse(Browsers.sibling(Browsers.KITE, listOf("aa11"), emptyList()))
+        // Another app signed with the same key still isn't a browser.
+        assertFalse(Browsers.sibling("com.theprobyte.notes", listOf("aa11"), own))
+        // An old key in Kite's history doesn't count: only the one it's signed with now.
+        assertFalse(Browsers.sibling(Browsers.KITE, listOf("cc33", "aa11"), own))
+    }
+
     // ---- Domain matching ----
 
     @Test fun registrableDomains() {
