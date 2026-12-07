@@ -85,7 +85,8 @@ class VaultAutofillService : AutofillService() {
         val found = if (count == 0) "nothing fit, so it offered $title" else if (count == 1) "1 login fit" else "$count logins fit"
         val where = if (inline.shown > 0) "on the keyboard" else "in a list under the field"
         FillStatus.asked = FillStatus.Asked(System.currentTimeMillis(), form.pkg,
-            (if (locked) "Vault was locked and ${FillStatus.read ?: "its list wasn't read"}: " else "Vault was open: ") + "$found, $where.")
+            (if (locked) "Vault was locked and ${FillStatus.read ?: "its list wasn't read"}: " else "Vault was open: ") + "$found, $where. " +
+                "It saw ${FillStatus.boxes(form.usernames.size, "username")} and ${FillStatus.boxes(form.passwords.size, "password")}.")
 
         if (form.passwords.isNotEmpty()) {
             val save = SaveInfo.Builder(
@@ -170,6 +171,9 @@ object FillStatus {
     /** The last time an app asked for logins. */
     class Asked(val at: Long, val pkg: String, val what: String)
     @Volatile var asked: Asked? = null
+
+    /** "no username box", "1 password box", "2 password boxes". */
+    fun boxes(n: Int, what: String) = when (n) { 0 -> "no $what box"; 1 -> "1 $what box"; else -> "$n $what boxes" }
 
     /** An error as its kinds only ("InvalidKeyException ← KeyStoreException -26"): messages can quote data. */
     fun kind(e: Throwable): String {

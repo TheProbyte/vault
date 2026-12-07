@@ -373,6 +373,9 @@ class FillActivity : Activity() {
             }
         }
         if (!any) { Toast.makeText(this, "That login has nothing to fill here", Toast.LENGTH_SHORT).show(); return cancel() }
+        // Some apps keep a remembered username locked (shown as ****): only the password can go in.
+        if (users.isEmpty() && l.username.isNotEmpty() && passes.isNotEmpty() && l.password.isNotEmpty())
+            Toast.makeText(this, "Password filled. Vault couldn't reach ${who()}'s username box", Toast.LENGTH_LONG).show()
         Session.used(this, item)
         done = true
         setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, b.build()))
