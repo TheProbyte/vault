@@ -21,7 +21,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.RemoteViews
 import android.widget.TextView
-import android.widget.Toast
 
 /**
  * The small glass card autofill opens. It unlocks (fingerprint, or the master password), then either
@@ -74,6 +73,7 @@ class FillActivity : Activity() {
     private var users: List<AutofillId> = emptyList()
     private var passes: List<AutofillId> = emptyList()
     private var otps: List<AutofillId> = emptyList()
+    private lateinit var root: FrameLayout
     private lateinit var card: LinearLayout
     private var d = 1f
     private var done = false
@@ -90,7 +90,7 @@ class FillActivity : Activity() {
         web = intent.getStringExtra(X_WEB)
         users = ids(X_USERS); passes = ids(X_PASSES); otps = ids(X_OTPS)
 
-        val root = FrameLayout(this)
+        root = FrameLayout(this)
         root.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         root.setOnClickListener { cancel() }
         card = Ui.vbox(this)
@@ -142,6 +142,35 @@ class FillActivity : Activity() {
         done = true
         setResult(RESULT_CANCELED)
         finish()
+    }
+
+    private var pill: UndoPill? = null
+
+    /**
+     * Ends with a short note in Vault's own pill over the app (not the system's grey toast). The answer
+     * goes back, and the fill happens, once the note has been read; a tap anywhere goes on at once.
+     */
+    private fun finishWith(note: String, code: Int, result: Intent? = null) {
+        done = true
+        if (result != null) setResult(code, result) else setResult(code)
+        // The card sinks away; an empty one (filling straight away, nothing to ask) isn't shown at all.
+        if (card.childCount == 0 || !card.isLaidOut) card.visibility = View.GONE
+        else Motion.run(card, Motion.leave(0f).also { it.to(1f) }, { k -> card.translationY = card.height * k; card.alpha = 1f - k }) {
+            card.visibility = View.GONE
+        }
+        val p = pill ?: UndoPill(this).also { p ->
+            p.isSingleLine = false
+            p.maxLines = 3
+            p.maxWidth = resources.displayMetrics.widthPixels - (48 * d).toInt()
+            root.addView(p, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+            pill = p
+        }
+        var gone = false
+        val go = Runnable { if (!gone) { gone = true; finish() } }
+        p.setOnClickListener { go.run() }
+        root.setOnClickListener { go.run() }
+        p.note(note, 10_000L)
+        root.postDelayed(go, (700L + 24L * note.length).coerceIn(1000L, 2400L))
     }
 
     /**
@@ -359,6 +388,7 @@ class FillActivity : Activity() {
     @Suppress("DEPRECATION")
     private fun fill(item: Item) {
         val l = item.login!!
+        var codeCopied = false
         val b = Dataset.Builder(presentation(item.name))
         var any = false
         for (id in users) if (l.username.isNotEmpty()) { b.setValue(id, AutofillValue.forText(l.username)); any = true }
@@ -369,14 +399,22 @@ class FillActivity : Activity() {
             else {
                 // The site will ask for the code next: it's on the clipboard, ready to paste.
                 Clip.copy(this, "Code", t.code())
-                Toast.makeText(this, "2FA code copied", Toast.LENGTH_SHORT).show()
+                codeCopied = true
             }
         }
-        if (!any) { Toast.makeText(this, "That login has nothing to fill here", Toast.LENGTH_SHORT).show(); return cancel() }
+        if (!any) return finishWith("That login has nothing to fill here", RESULT_CANCELED)
         Session.used(this, item)
-        done = true
-        setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, b.build()))
-        finish()
+        val result = Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, b.build())
+        // Some apps keep a remembered username locked (shown as ****): only the password can go in.
+        val partial = users.isEmpty() && l.username.isNotEmpty() && passes.isNotEmpty() && l.password.isNotEmpty()
+        val notes = listOfNotNull(
+            if (partial) "Only the password can go in: Vault can't reach ${who()}'s username box" else null,
+            if (codeCopied) "2FA code copied" else null)
+        if (notes.isEmpty()) {
+            done = true
+            setResult(RESULT_OK, result)
+            finish()
+        } else finishWith(notes.joinToString(" · "), RESULT_OK, result)
     }
 
     @Suppress("DEPRECATION")
@@ -387,10 +425,8 @@ class FillActivity : Activity() {
         val pw = Generator.characters(Generator.Options(useWords = false, length = prefs.genLength.coerceAtLeast(16), digits = true, symbols = true))
         val b = Dataset.Builder(presentation("Strong password"))
         for (id in passes) b.setValue(id, AutofillValue.forText(pw))
-        Toast.makeText(this, "Strong password filled · Vault will offer to save it", Toast.LENGTH_LONG).show()
-        done = true
-        setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, b.build()))
-        finish()
+        finishWith("A strong new password · Vault will offer to save it", RESULT_OK,
+            Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, b.build()))
     }
 
     @Suppress("DEPRECATION")
@@ -494,10 +530,7 @@ class FillActivity : Activity() {
                 data.items.add(it)
             }
             Session.save(this)
-            Toast.makeText(this, if (existing != null) "Password updated" else "Saved to Vault", Toast.LENGTH_SHORT).show()
-            done = true
-            setResult(RESULT_OK)
-            finish()
+            finishWith(if (existing != null) "Password updated" else "Saved to Vault", RESULT_OK)
         })
         row.addView(View(this), LinearLayout.LayoutParams((10 * d).toInt(), 1))
         row.addView(Ui.button(this, "Not now") { cancel() })
@@ -546,10 +579,7 @@ class FillActivity : Activity() {
             androidx.credentials.exceptions.CreateCredentialUnknownException(message))
         else androidx.credentials.provider.PendingIntentHandler.setGetCredentialException(r,
             androidx.credentials.exceptions.GetCredentialUnknownException(message))
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-        done = true
-        setResult(RESULT_OK, r)
-        finish()
+        finishWith(message, RESULT_OK, r)
     }
 
     /** Saving a new passkey: where it's for and which account, then your fingerprint. */
@@ -594,10 +624,7 @@ class FillActivity : Activity() {
                 val r = Intent()
                 androidx.credentials.provider.PendingIntentHandler.setCreateCredentialResponse(r,
                     androidx.credentials.CreatePublicKeyCredentialResponse(WebAuthn.registrationJson(credId, clientData, auth, made.publicKey)))
-                Toast.makeText(this, "Passkey saved in Vault", Toast.LENGTH_SHORT).show()
-                done = true
-                setResult(RESULT_OK, r)
-                finish()
+                finishWith("Passkey saved in Vault", RESULT_OK, r)
             }
         }.apply { minHeight = (52 * d).toInt() }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
         card.addView(row, Ui.lp(top = (8 * d).toInt()))

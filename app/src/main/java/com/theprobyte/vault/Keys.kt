@@ -53,8 +53,8 @@ object Keys {
         return b.build()
     }
 
-    private fun generate(ctx: Context, alias: String, bio: Boolean): SecretKey {
-        val strong = ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+    private fun generate(ctx: Context, alias: String, bio: Boolean, strongBox: Boolean = true): SecretKey {
+        val strong = strongBox && ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
         if (strong) {
             try {
                 val g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
@@ -110,15 +110,44 @@ object Keys {
         return generate(ctx, INDEX, bio = false)
     }
 
-    fun sealIndex(ctx: Context, plain: ByteArray): ByteArray {
+    private fun seal(key: SecretKey, plain: ByteArray): ByteArray {
         val c = Cipher.getInstance(GCM)
-        c.init(Cipher.ENCRYPT_MODE, indexKey(ctx))
+        c.init(Cipher.ENCRYPT_MODE, key)
         return c.iv + c.doFinal(plain)
     }
 
-    fun openIndex(ctx: Context, sealed: ByteArray): ByteArray {
+    /**
+     * Seals the list autofill reads while Vault is locked. If the key stopped working (the screen lock
+     * changed, or the secure chip turned it away), a new one takes its place: the list is rebuilt from the
+     * open vault every time, so nothing is lost. First in the secure chip again, then in the phone's
+     * regular secure hardware. [trouble] hears what went wrong with the old key.
+     */
+    fun sealIndex(ctx: Context, plain: ByteArray, trouble: (Exception) -> Unit = {}): ByteArray {
+        try {
+            return seal(indexKey(ctx), plain)
+        } catch (e: Exception) {
+            trouble(e)
+        }
+        var last: Exception? = null
+        for (strongBox in listOf(true, false)) {
+            try { store().deleteEntry(INDEX) } catch (e: Exception) {}
+            try {
+                return seal(generate(ctx, INDEX, bio = false, strongBox = strongBox), plain)
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        throw last!!
+    }
+
+    /** No index key yet (or it was lost): nothing sealed can be opened until Vault is unlocked again. */
+    class NoIndexKey : Exception()
+
+    /** Opens the sealed list. Never makes a key: autofill must answer fast, and a new key opens nothing. */
+    fun openIndex(sealed: ByteArray): ByteArray {
+        val key = store().getKey(INDEX, null) as? SecretKey ?: throw NoIndexKey()
         val c = Cipher.getInstance(GCM)
-        c.init(Cipher.DECRYPT_MODE, indexKey(ctx), GCMParameterSpec(128, sealed, 0, 12))
+        c.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, sealed, 0, 12))
         return c.doFinal(sealed, 12, sealed.size - 12)
     }
 }
